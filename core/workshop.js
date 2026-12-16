@@ -1,0 +1,344 @@
+const fs = require('fs');
+const path = require('path');
+const { randomUUID } = require('crypto');
+const { digest } = require('./archive-text');
+const { drawingSubject } = require('./proactive');
+const { localDateKey, validCalendarDay } = require('./util');
+const { subjectKey, drawingStopped, generatedImagePath, saveImage, toDataUrl, IMAGE_DIR_NAME, EDITABLE_PIXEL_SIZES, storedImageRoot } = require('./image');
+const { storedImagePath } = require('./imagefs');
+const { validRoom, visitRoom } = require('./room');
+
+const WORKSHOP_FILE = 'workshop.json';
+const POTS = ['clay','green','blue'];
+const STAGES = ['刚种下','发芽了','长出小叶','枝叶茂盛','开花了'];
+const ORIGINAL = /^图片\/像素画-[^/\\:\x00-\x1f]{1,100}\.png$/u;
+const EDITION = /^图片\/共创-\d{8}-\d{6}(?:-\d+)?\.png$/u;
+const PNG_HEADER = Buffer.from('89504e470d0a1a0a','hex');
+const MAX_PNG_BYTES = 4 * Math.max(...EDITABLE_PIXEL_SIZES) ** 2 + 64 * 1024;
+const SIZE_ERROR = '只接受 128×128、256×256 或 512×512 的 PNG 像素画';
+const states = ['waiting','failed','finished'];
+const byNewestName = new Intl.Collator(undefined, {numeric:true});
+
+function workshopDefaults() {
+  return { plant:null, wishes:[], editions:[], topics:[], room:null };
+}
+
+function validPlant(plant) {
+  return plant === null || !!(plant && typeof plant.name === 'string' && POTS.includes(plant.pot) &&
+    validCalendarDay(plant.planted) && (plant.watered === null || validCalendarDay(plant.watered)) &&
+    Number.isSafeInteger(plant.waters) && plant.waters >= 0);
+}
+const validWish = w => w && ['id','subject','quote','time'].every(k => typeof w[k] === 'string' && w[k]) &&
+  states.includes(w.status) && (w.status !== 'finished' || validDrawing(w.image));
+const validEdition = e => e && ORIGINAL.test(e.original) && EDITION.test(e.image) && typeof e.note === 'string' && typeof e.time === 'string';
+const validTopic = topic => topic && typeof topic.id === 'string' && topic.id && typeof topic.text === 'string' &&
+  topic.text.length > 0 && topic.text.length <= 240 && typeof topic.proactive === 'boolean' &&
+  typeof topic.done === 'boolean' && typeof topic.offered === 'boolean' && typeof topic.created === 'string';
+
+function recoverList(items, valid, identity) {
+  if (!Array.isArray(items)) return [];
+  const seen = new Set();
+  return items.filter(item => {
+    if (!valid(item) || seen.has(item[identity])) return false;
+    seen.add(item[identity]);
+    return true;
+  });
+}
+
+function validWorkshop(value) {
+  if (!value || !Array.isArray(value.wishes) || !Array.isArray(value.editions)) return false;
+  const { plant, wishes, editions, topics, room } = value;
+  return validPlant(plant) && validRoom(room) &&
+    recoverList(wishes, validWish, 'id').length === wishes.length &&
+    recoverList(editions, validEdition, 'image').length === editions.length &&
+    (topics === undefined || (Array.isArray(topics) && topics.length <= 50 &&
+      recoverList(topics, validTopic, 'id').length === topics.length));
+}
+
+function loadWorkshop(store) {
+  const defaults = workshopDefaults();
+  const source = { ...defaults, ...store._load(WORKSHOP_FILE, defaults) };
+  if (validWorkshop(source)) return source;
+  const repaired = { ...source,
+    plant: validPlant(source.plant) ? source.plant : null, room: validRoom(source.room) ? source.room : null,
+    wishes:recoverList(source.wishes, validWish, 'id'), editions:recoverList(source.editions, validEdition, 'image'),
+    topics:recoverList(source.topics, validTopic, 'id').slice(0,50)
+  };
+  const file = path.join(store.dir, WORKSHOP_FILE);
+  try { fs.copyFileSync(file, file + '.broken-' + randomUUID(), fs.constants.COPYFILE_EXCL); }
+  catch (err) {
+    store.workshopSaveBlocked = true;
+    console.log('[小屋] 原件暂未留底，只读取可恢复的数据：' + err.message);
+    return repaired;
+  }
+  try { store._save(WORKSHOP_FILE,repaired,true); }
+  catch (err) { console.log('[小屋] 修复结果暂未保存：' + err.message); }
+  return repaired;
+}
+
+
+function validDrawing(rel) {
+  return typeof rel === 'string' && rel.startsWith('图片/') && generatedImagePath(rel);
+}
+
+function calendarDay(day) {
+  return Date.parse(day + 'T00:00:00Z') / 86400000;
+}
+
+function plantView(plant, now) {
+  if (!plant) return null;
+  const today = localDateKey(now);
+  const days = Math.max(0, calendarDay(today) - calendarDay(plant.planted));
+  const growth = days + Math.min(plant.waters, 4);
+  const stage = [1,3,6,10].filter(limit => growth >= limit).length;
+  return { ...plant, days, stage, label:STAGES[stage], wateredToday:plant.watered === today };
+}
+
+function candidateWishes(messages) {
+  const candidates = [];
+  for (const turn of messages.slice(-160).reverse()) {
+    if (turn?.role !== 'assistant' || turn.image || turn.drawingCancelledAt || !Number.isFinite(Date.parse(turn.time))) continue;
+    const subject = drawingSubject(turn.content);
+    if (subject) candidates.push({
+      id:turn.archiveId || digest(turn), subject, quote:String(turn.content).slice(0,180), time:turn.time
+    });
+  }
+  return candidates;
+}
+
+function withinPNG(buffer, exact) {
+  if (buffer.length < 24 || buffer.length > MAX_PNG_BYTES || !buffer.subarray(0,8).equals(PNG_HEADER) ||
+      buffer.toString('ascii',12,16) !== 'IHDR') return false;
+  const width = buffer.readUInt32BE(16), height = buffer.readUInt32BE(20);
+  return width === height && width > 0 && (EDITABLE_PIXEL_SIZES.includes(width) || (!exact && width < 128));
+}
+
+class Workshop {
+  constructor(store) {
+    this.store = store;
+    this.state = loadWorkshop(store);
+    store.workshopRoom = this.state.room;
+    this.dir = path.join(store.dir, IMAGE_DIR_NAME);
+  }
+
+  topics() { return this.state.topics; }
+
+  changeTopic(action, value) {
+    let topics = this.topics();
+    if (action === 'add') {
+      const text = typeof value?.text === 'string' ? value.text.trim().slice(0, 240) : '';
+      if (!text) throw new Error('请先写下想接着聊的事');
+      if (topics.length >= 50) throw new Error('便签已满，请先清理一张旧便签');
+      topics = [...topics, { id:randomUUID(), text, proactive:value.proactive === true, done:false, offered:false, created:new Date().toISOString() }];
+    } else {
+      const existing = topics.find(topic => topic.id === value);
+      if (!existing) throw new Error('这张便签已经移除了');
+      if (action === 'remove') topics = topics.filter(topic => topic !== existing);
+      else if (action === 'done' || action === 'reopen' || action === 'offer') {
+        if (action === 'offer' && existing.offered) return topics;
+        const next = action === 'offer' ? { ...existing, offered:true } :
+          { ...existing, done:action === 'done', offered:action === 'done' && existing.offered };
+        topics = topics.map(topic => topic === existing ? next : topic);
+      } else throw new Error('不认识这项便签操作');
+    }
+    this.commit({ ...this.state, topics });
+    return topics;
+  }
+
+  topicCue() {
+    return this.topicCues()[0] || null;
+  }
+
+  topicCues() {
+    return this.topics().filter(item => item.proactive && !item.done && !item.offered)
+      .map(item => ({ type:'topic', id:item.id, text:item.text }));
+  }
+
+  topicStillAllowed(id) {
+    return this.topics().some(item => item.id === id && item.proactive && !item.done && !item.offered);
+  }
+
+  furnishRoom(action, value, now) {
+    const result = visitRoom(this.state.room, action, value, now);
+    if (JSON.stringify(this.state.room) !== JSON.stringify(result.room)) {
+      this.commit({ ...this.state, room:result.room });
+    }
+    return result;
+  }
+
+  commit(next) {
+    if (this.store.locked) throw new Error('正在切换记忆，请重新打开程序');
+    if (this.store.workshopSaveBlocked) throw new Error('小屋记录损坏且暂时无法留底，已暂停保存');
+    this.store._save(WORKSHOP_FILE, next, true);
+    this.state = next;
+    this.store.workshopRoom = next.room;
+  }
+
+  stopWish(key, before, until) {
+    let changed = false;
+    const wishes = this.state.wishes.map(w => {
+      if (w.status === 'finished' || w.cancelledAt || Date.parse(w.time) > before || subjectKey(w.subject) !== key) return w;
+      changed = true;
+      return until ? {...w,pausedUntil:until} : {...w,cancelledAt:new Date(before).toISOString()};
+    });
+    if (changed) this.commit({...this.state,wishes});
+  }
+
+  getWishes() {
+    const now = new Date();
+    const pinned = new Set(this.state.wishes.map(w => w.id));
+    const visible = w => !w.cancelledAt && !drawingStopped(this.store, w.subject, w.time, now, false);
+    const pauses = this.store.emotion?.drawingStops;
+    const withPause = w => {
+      if (w.status === 'finished' || !Array.isArray(pauses)) return w;
+      const pause = pauses.findLast(s => s?.until > now.getTime() && s.before >= Date.parse(w.time) && s.key === subjectKey(w.subject));
+      return pause ? {...w,pausedUntil:pause.until} : w;
+    };
+    return { wishes:this.state.wishes.filter(w => w.status === 'finished' || visible(w)).map(withPause),
+      suggestions:candidateWishes(this.store.history.messages).filter(w => !pinned.has(w.id) && visible(w)).slice(0,12).map(withPause) };
+  }
+
+  pin(id) {
+    if (this.state.wishes.some(w => w.id === id)) return this.getWishes();
+    const source = candidateWishes(this.store.history.messages).find(item => item.id === id);
+    if (!source || drawingStopped(this.store, source.subject, source.time, new Date(), false)) throw new Error('这条想法已离开近期聊天，请刷新想法列表');
+    const alreadyDrawn = this.store.history.messages.findLast(m =>
+      m?.role === 'assistant' && validDrawing(m.image) && Date.parse(m.time) >= Date.parse(source.time) &&
+      (m.drawingSubject ? subjectKey(m.drawingSubject) === subjectKey(source.subject) : String(m.content || '').includes(source.subject)));
+    const wish = alreadyDrawn
+      ? { ...source, status:'finished', image:alreadyDrawn.image }
+      : { ...source, status:'waiting' };
+    this.commit({ ...this.state, wishes:[...this.state.wishes,wish] });
+    return this.getWishes();
+  }
+
+  unpin(id) {
+    this.commit({ ...this.state, wishes:this.state.wishes.filter(w => w.id !== id) });
+    return this.getWishes();
+  }
+
+  recordDrawing(subject, image) {
+    const key = subjectKey(subject);
+    if (!key || (image && !validDrawing(image))) return;
+    let changed = false;
+    const wishes = this.state.wishes.map(w => {
+      if (w.status === 'finished' || w.cancelledAt || drawingStopped(this.store, w.subject, w.time, new Date(), false) || subjectKey(w.subject) !== key || (!image && w.status === 'failed')) return w;
+      changed = true;
+      return image ? { ...w, status:'finished', image } : { ...w, status:'failed' };
+    });
+    if (changed) this.commit({ ...this.state, wishes });
+    return changed;
+  }
+
+  nextWish(now) {
+    const scheduled = new Set((this.store.promises?.items || []).filter(p =>
+      p && !p.done && !p.expiredAt && !p.cancelledAt && (p.by || 'child') === 'child' && Date.parse(p.dueAt) > now.getTime()
+    ).map(p => subjectKey(drawingSubject(p.text, true))));
+    return this.state.wishes.find(w => w.status === 'waiting' && !w.cancelledAt && !(w.pausedUntil > now.getTime()) && !scheduled.has(subjectKey(w.subject)) &&
+      !drawingStopped(this.store, w.subject, w.time, now)) || null;
+  }
+
+  getPlant(now = new Date()) {
+    return plantView(this.state.plant,now);
+  }
+
+  tendPlant(action, value, now = new Date()) {
+    const today = localDateKey(now);
+    let plant = this.state.plant;
+    if (action === 'plant') {
+      plant ||= { name:'小苗', pot:'clay', planted:today, watered:null, waters:0 };
+    } else {
+      if (!plant) throw new Error('先种下一盆植物');
+      plant = { ...plant };
+      if (action === 'water') {
+        if (plant.watered === today) return this.getPlant(now);
+        if (plant.watered && plant.watered > today) throw new Error('电脑时间早于上次浇水，请核对日期');
+        plant.watered = today;
+        plant.waters++;
+      } else if (action === 'rename') {
+        const name = typeof value === 'string' && value.trim().slice(0,18);
+        if (!name) throw new Error('请填一个名字');
+        plant.name = name;
+      } else if (action === 'pot' && POTS.includes(value)) {
+        plant.pot = value;
+      } else throw new Error('无法执行这项花盆操作');
+    }
+    this.commit({ ...this.state, plant });
+    return this.getPlant(now);
+  }
+
+  imageRoot() {
+    return storedImageRoot(this.dir);
+  }
+
+  imageFile(rel) {
+    if (!ORIGINAL.test(rel) && !EDITION.test(rel)) throw new Error('请选择画册里的像素画');
+    return storedImagePath(this.dir, rel);
+  }
+
+  readDrawing(rel) {
+    let file;
+    try { file = this.imageFile(rel); }
+    catch (err) { if (err.code === 'ENOENT') throw new Error('这张像素画已移动或缺失'); throw err; }
+    if (fs.statSync(file).size > MAX_PNG_BYTES) throw new Error('像素画文件过大');
+    const image = fs.readFileSync(file);
+    if (!withinPNG(image,EDITION.test(rel))) throw new Error('这张像素画的格式或尺寸不支持');
+    return toDataUrl(image,'image/png');
+  }
+
+  async getGallery() {
+    let originals = [];
+    try {
+      const root = this.imageRoot();
+      const stat = await fs.promises.stat(root);
+      const key = [stat.dev,stat.ino,stat.mtimeMs,stat.ctimeMs].join(':');
+      if (key === this.galleryIndex?.key) originals = this.galleryIndex.originals;
+      else {
+        const files = await fs.promises.readdir(root, {withFileTypes:true});
+        originals = files.filter(f=>f.isFile()).map(f=>IMAGE_DIR_NAME+'/'+f.name).filter(rel=>ORIGINAL.test(rel));
+        originals.sort((a,b)=>byNewestName.compare(b,a));
+        this.galleryIndex = { key, originals };
+      }
+    }
+    catch (e) { if (e.code !== 'ENOENT') throw e; }
+    const titles = new Map();
+    for (const m of this.store.history.messages) {
+      if (m?.role === 'assistant' && m.image && (m.drawingSubject || !titles.has(m.image))) {
+        titles.set(m.image, m.drawingSubject || String(m.content || '').slice(0,36));
+      }
+    }
+    for (const wish of this.state.wishes) if (wish.image && !titles.has(wish.image)) titles.set(wish.image,wish.subject);
+    if (originals.some(rel => !titles.has(rel))) {
+      const { archivedArtworks } = require('./historyview');
+      const missing = new Set(originals.filter(rel => !titles.has(rel)));
+      const old = await archivedArtworks(this.store).catch(() => []);
+      for (const m of old) if (missing.has(m.image)) {
+        const title = m.drawingSubject || String(m.content || '').slice(0,36);
+        if (title) titles.set(m.image, title);
+      }
+    }
+    return { originals:originals.map(rel=>({rel,title:titles.get(rel)||path.basename(rel,'.png')})), editions:this.state.editions };
+  }
+
+  async saveEdition({ original, dataUrl, note }, nativeImage) {
+    if (typeof original !== 'string' || !ORIGINAL.test(original)) throw new Error('请先选一张原画');
+    this.imageFile(original);
+    const prefix = 'data:image/png;base64,';
+    if (typeof dataUrl !== 'string' || dataUrl.length > prefix.length + Math.ceil(MAX_PNG_BYTES/3)*4 || !dataUrl.startsWith(prefix)) {
+      throw new Error(SIZE_ERROR);
+    }
+    const bytes = Buffer.from(dataUrl.slice(prefix.length),'base64');
+    if (!withinPNG(bytes,true)) throw new Error(SIZE_ERROR);
+    const decoded = nativeImage.createFromBuffer(bytes);
+    const size = decoded.getSize();
+    if (decoded.isEmpty() || size.width !== bytes.readUInt32BE(16) || size.height !== size.width) throw new Error('像素画文件无法解码');
+    const now = new Date();
+    const image = await saveImage(this.dir,decoded.toPNG(),'.png',now,'共创');
+    const edition = { image:image.rel, original, note:typeof note === 'string' ? note.trim().slice(0,120) : '', time:now.toISOString() };
+    try { this.commit({ ...this.state, editions:[...this.state.editions,edition] }); }
+    catch (err) { await fs.promises.unlink(image.abs).catch(()=>{}); throw err; }
+    return edition;
+  }
+}
+
+module.exports = { Workshop, WORKSHOP_FILE, validWorkshop };

@@ -1,0 +1,385 @@
+const fs = require('fs');
+const path = require('path');
+const { randomUUID } = require('crypto');
+const { MARKER, HEADER, archiveMeta, archiveTextLine, archiveFingerprint, recentMarkers, includeArchiveRecord, MAX_ARCHIVE_LINE_BYTES } = require('./archive-text');
+const { localDateKey } = require('./util');
+
+const PREVIEW_CHARS = 400;
+const UNKNOWN = '未知月份';
+const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+const sessions = new WeakMap();
+const HISTORY_PAGE_CHARS = 512 * 1024;
+const indexes = new WeakMap();
+const largeRecords = new WeakMap();
+function localMonth(time, fallback = UNKNOWN) {
+  const d = time ? new Date(time) : null;
+  return d && Number.isFinite(d.getTime()) ? localDateKey(d).slice(0, 7) : fallback;
+}
+
+async function archiveDir(store) {
+  const root = await fs.promises.realpath(store.dir);
+  const dir = path.join(root, '归档');
+  try {
+    if (await fs.promises.realpath(dir) !== dir || !(await fs.promises.lstat(dir)).isDirectory()) {
+      throw new Error('聊天归档目录不是数据目录里的普通文件夹');
+    }
+    return dir;
+  } catch (err) { if (err.code === 'ENOENT') return null; throw err; }
+}
+
+async function archiveNames(store, knownDir) {
+  const dir = knownDir || await archiveDir(store);
+  if (!dir) return [];
+  return (await fs.promises.readdir(dir, { withFileTypes: true })).filter(e => e.isFile() && e.name.endsWith('.md'))
+    .map(e => e.name.slice(0,-3)).filter(m => m === UNKNOWN || MONTH.test(m)).sort();
+}
+
+async function openMonth(store, month, knownDir) {
+  const dir = knownDir || await archiveDir(store);
+  if (!dir) return null;
+  const filename = path.join(dir, month + '.md');
+  let handle;
+  try {
+    const stat = await fs.promises.lstat(filename);
+    if (!stat.isFile()) throw new Error('这份聊天归档不是普通文件');
+    handle = await fs.promises.open(filename, 'r');
+    const opened = await handle.stat();
+    if (opened.ino !== stat.ino || opened.dev !== stat.dev || await fs.promises.realpath(filename) !== filename) {
+      throw new Error('聊天归档位置已变动，请重新打开历史记录');
+    }
+    return { handle, stat: opened };
+  } catch (err) {
+    if (handle) await handle.close();
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+// Byte offsets survive UTF-8, LF/CRLF, and multibyte characters spanning disk reads.
+async function* lines(handle, start, end) {
+  let pieces = [], length = 0, pos = start, lineStart = start;
+  while (pos < end) {
+    const buf = Buffer.allocUnsafe(Math.min(65536, end - pos));
+    const { bytesRead: n } = await handle.read(buf, 0, buf.length, pos);
+    if (!n) throw new Error('归档已变动，请重新打开历史记录');
+    let i = 0;
+    while (i < n) {
+      const lf = buf.subarray(0, n).indexOf(10, i);
+      const stop = lf < 0 ? n : lf;
+      const fragment = buf.subarray(i, stop);
+      length += fragment.length;
+      if (length > MAX_ARCHIVE_LINE_BYTES) {
+        const err = new Error('归档中有一行超过 16 MB，请用文本编辑器打开该月归档');
+        err.code = 'ARCHIVE_LINE_TOO_LONG';
+        throw err;
+      }
+      pieces.push(fragment);
+      if (lf < 0) break;
+      yield { pos: lineStart, text: (pieces.length === 1 ? pieces[0] : Buffer.concat(pieces, length)).toString('utf8').replace(/\r$/, '') };
+      lineStart = pos + lf + 1;
+      pieces = []; length = 0; i = lf + 1;
+    }
+    pos += n;
+  }
+  if (pieces.length) yield { pos: lineStart, text: Buffer.concat(pieces, length).toString('utf8').replace(/\r$/, '') };
+}
+
+// Old archives delimit by a localized header. Once a modern marker appears, header-like
+// lines inside the message are ordinary content. Unrecognized preamble is kept as text.
+async function* records(handle, start, end, modern, indexOnly) {
+  let current;
+  for await (const line of lines(handle, start, end)) {
+    const mark = MARKER.exec(line.text);
+    const oldHeader = !modern && HEADER.test(line.text);
+    if (mark || oldHeader || !current) {
+      if (current) yield current;
+      if (mark) modern = true;
+      current = { pos: line.pos, modern, mark, body: [] };
+      if (mark) continue;
+    }
+    if (current.mark && !current.body.length && !current.meta) {
+      current.meta = archiveMeta(line.text);
+      if (current.meta) continue;
+    }
+    if (indexOnly && !current.previewDone) {
+      const head = !current.body.length ? HEADER.exec(line.text.slice(0, PREVIEW_CHARS+128)) : null;
+      if (!current.body.length && head?.[2] !== '他') current.previewDone = true;
+      else {
+        const part = archiveTextLine(head ? head[3] : line.text.slice(0, PREVIEW_CHARS));
+        const preview = (current.preview === undefined ? '' : current.preview+'\n') + part;
+        current.preview = preview.split('附件《',1)[0].slice(0, PREVIEW_CHARS);
+        current.previewDone = current.preview.length >= PREVIEW_CHARS || preview.includes('附件《');
+      }
+    }
+    if (!indexOnly || !current.body.length) current.body.push(indexOnly ? line.text.slice(0, 256) : line.text);
+    else if (modern) { current.penultimate = current.last; current.last = line.text.slice(0,256); }
+  }
+  if (current) yield current;
+}
+
+function decodeRecord(record) {
+  const header = HEADER.exec(record.body[0] || '');
+  if (!header) {
+    const raw = record.mark ? [record.mark[0], ...record.body] : record.body;
+    return { role: 'note', content: raw.join('\n'), time: '' };
+  }
+  const body = record.body.slice(1);
+  const item = { role: header[2] === '他' ? 'user' : 'assistant', time: '', content: '' };
+  if (record.meta) {
+    if (typeof record.meta.archiveId === 'string' && record.meta.archiveId.length <= 100) item.archiveId = record.meta.archiveId;
+    if (record.meta.time && Number.isFinite(Date.parse(record.meta.time))) item.time = record.meta.time;
+    else if (header[1]) item.timeLabel = header[1];
+    if (/^图片[/\\][^/\\:\x00-\x1f]+\.(?:png|jpe?g|webp|gif)$/i.test(record.meta.image) && !record.meta.image.includes('..')) {
+      item.image = record.meta.image;
+      if (item.role === 'assistant' && record.meta.subject) item.drawingSubject = record.meta.subject;
+    }
+    item.content = [header[3], ...body].map(archiveTextLine).join('\n');
+    return item;
+  }
+  if (header[1]) {
+    const t = new Date(header[1]);
+    if (Number.isFinite(t.getTime())) item.time = t.toISOString();
+    else item.timeLabel = header[1];
+  }
+  const image = record.mark && /^  图片：(图片[/\\][^/\\:\x00-\x1f]+\.(?:png|jpe?g|webp|gif))$/i.exec(body.at(-1) || '');
+  if (image && !image[1].includes('..')) {
+    item.image = image[1]; body.pop();
+    if (item.role === 'assistant' && body.at(-1)?.startsWith('  画题：')) item.drawingSubject = body.pop().slice(5);
+  }
+  item.content = [header[3], ...body].join('\n');
+  return item;
+}
+
+async function archiveIndex(store, selectedMonths, errors = new Map()) {
+  let cache = indexes.get(store);
+  if (!cache) { cache = new Map(); indexes.set(store, cache); }
+  const dir = await archiveDir(store);
+  const names = dir ? await archiveNames(store, dir) : [];
+  const present = new Set(names);
+  for (const name of cache.keys()) if (!present.has(name)) cache.delete(name);
+  const result = [];
+  for (const name of names) {
+    if (selectedMonths && !selectedMonths.has(name)) continue;
+    let file, key;
+    try {
+      const stat = await fs.promises.lstat(path.join(dir, name + '.md'));
+      key = archiveFingerprint(stat);
+      let page = cache.get(name);
+      if (page?.key === key) {
+        if (page.error) errors.set(name, page.error);
+        else result.push(page);
+        continue;
+      }
+      file = await openMonth(store, name, dir);
+      if (file) {
+        key = archiveFingerprint(file.stat);
+        const rows = [], byMonth = new Map(), artworks = [], users = [];
+        for await (const r of records(file.handle, 0, file.stat.size, false, true)) {
+          const header = HEADER.exec(r.body[0] || '');
+          const time = r.meta ? r.meta.time : header?.[1] || '';
+          if (rows.length) rows[rows.length-1].end = r.pos;
+          const row = { name, key, start:r.pos, end:file.stat.size, modern:r.modern, marker:r.mark?.[0],
+            month:localMonth(time, name), timestamp:Date.parse(time) };
+          if (r.preview?.trim()) users.push({text:r.preview.trim(), timestamp:row.timestamp, id:r.meta?.archiveId});
+          if (header?.[2] === '我' && typeof r.meta?.archiveId === 'string') row.archiveId = r.meta.archiveId;
+          if (header?.[2] === '我' && !row.archiveId) row.preview = archiveTextLine(header[3]).trim().slice(0, 100);
+          if (header?.[2] === '我' && (r.meta?.image || r.last?.startsWith('  图片：'))) {
+            const body = r.meta ? r.body : [...r.body, ...(r.penultimate?.startsWith('  画题：') ? [r.penultimate] : []), r.last];
+            const art = decodeRecord({ ...r, body });
+            if (art.image) artworks.push(art);
+          }
+          rows.push(row);
+          // 旧月档可能跨本地月份，按消息时间分组一次，翻页时复用。
+          if (!byMonth.has(row.month)) byMonth.set(row.month, []);
+          byMonth.get(row.month).push(row);
+        }
+        page = { key, rows, byMonth, artworks, users };
+        cache.set(name, page);
+        result.push(page);
+      }
+    } catch (err) {
+      if (err.code === 'ENOENT') continue;
+      const error = name + ' 的聊天归档暂时无法读取。' + err.message;
+      if (key && err.code === 'ARCHIVE_LINE_TOO_LONG') cache.set(name, { key, error });
+      errors.set(name, error);
+    } finally { if (file) await file.handle.close(); }
+  }
+  return result;
+}
+
+async function listHistoryMonths(store) {
+  const months = new Set(store.history.messages.filter(Boolean).map(m => localMonth(m.time)));
+  const errors = new Map();
+  for (const {byMonth} of await archiveIndex(store, null, errors)) for (const month of byMonth.keys()) months.add(month);
+  for (const month of errors.keys()) months.add(month);
+  const unknown = months.delete(UNKNOWN);
+  return [...months].sort().reverse().concat(unknown ? [UNKNOWN] : []);
+}
+
+function recentMessage(m) {
+  const item = { role: m.role === 'user' ? 'user' : 'assistant', time: m.time || '', content: String(m.content ?? '') };
+  if (typeof m.image === 'string') item.image = m.image;
+  if (typeof m.archiveId === 'string') item.archiveId = m.archiveId;
+  return item;
+}
+
+async function readHistoryPage(store, month, cursor = null, limit = 50, includeIds = false) {
+  if (typeof month !== 'string' || !(month === UNKNOWN || MONTH.test(month))) throw new Error('历史月份无效');
+  const pageSize = Math.max(1, Math.min(100, Math.trunc(Number(limit)) || 50));
+  let session;
+  let requests = sessions.get(store);
+  if (!requests) { requests = new Map(); sessions.set(store, requests); }
+  let before;
+  let offset = null;
+  if (cursor == null) {
+    const errors = new Map();
+    const archives = await archiveIndex(store, null, errors);
+    const recent = store.history.messages.filter(m => m && localMonth(m.time) === month);
+    const seen = recentMarkers(recent);
+    const rows = [];
+    for (const {byMonth} of archives) for (const row of byMonth.get(month) || []) {
+      if (!includeArchiveRecord(row.marker, seen)) continue;
+      rows.push(row);
+    }
+    for (const m of recent) rows.push({ item:recentMessage(m), timestamp:Date.parse(m.time) });
+    if (errors.has(month) && !rows.length) throw new Error(errors.get(month));
+    // 旧归档的时间只有秒。保留相同时间的原顺序；未知时间同样保留。
+    const order = row => Number.isFinite(row.timestamp) ? row.timestamp : -Infinity;
+    rows.sort((a,b) => order(a) - order(b));
+    session = { id:randomUUID(), month, rows, warning:errors.get(month) };
+    requests.set(session.id, session);
+    while (requests.size > 6) requests.delete(requests.keys().next().value);
+    before = rows.length;
+  } else {
+    const hit = typeof cursor === 'string' && /^([0-9a-f-]{36})\.(\d+)(?:\.(\d+))?$/.exec(cursor);
+    session = hit && requests.get(hit[1]);
+    if (!session || month !== session.month) throw new Error('历史列表已刷新，请重新选择月份');
+    before = Number(hit[2]);
+    offset = hit[3] !== undefined ? Number(hit[3]) : null;
+    if (!Number.isSafeInteger(before) || before > session.rows.length) throw new Error('历史页码无效');
+    if (offset !== null && (!before || !Number.isSafeInteger(offset))) throw new Error('历史页码无效');
+  }
+  const files = new Map(), messages = [];
+  let chars = 0;
+  try {
+    while (before && messages.length < pageSize && chars < HISTORY_PAGE_CHARS) {
+      const row = session.rows[before - 1];
+      let item = row.item;
+      if (!item) {
+        let file = files.get(row.name);
+        if (!file) {
+          file = await openMonth(store, row.name);
+          if (file) files.set(row.name, file);
+          if (!file || archiveFingerprint(file.stat) !== row.key) throw new Error('聊天归档已更新，请重新选择月份');
+        }
+        const cached = largeRecords.get(store);
+        if (cached?.row === row) item = cached.item;
+        else for await (const record of records(file.handle, row.start, row.end, row.modern, false)) {
+          item = decodeRecord(record);
+          if (item.content.length > HISTORY_PAGE_CHARS && item.content.length <= MAX_ARCHIVE_LINE_BYTES) {
+            largeRecords.set(store, { row, item });
+          }
+          break;
+        }
+        if (!item) throw new Error('聊天归档已更新，请重新选择月份');
+      }
+      const end = offset ?? item.content.length;
+      if (end > item.content.length) throw new Error('历史页码无效');
+      if (end + chars > HISTORY_PAGE_CHARS && chars) break;
+      let start = Math.max(0, end - HISTORY_PAGE_CHARS);
+      if (start && /[\udc00-\udfff]/u.test(item.content[start])) start++;
+      const hideId = !includeIds && item.archiveId !== undefined;
+      const piece = start || offset !== null || hideId ? { ...item, content:item.content.slice(start,end) } : item;
+      if (offset !== null) delete piece.image;
+      if (hideId) delete piece.archiveId;
+      messages.push(piece);
+      chars += piece.content.length;
+      if (start) {
+        offset = start;
+        break;
+      }
+      before--;
+      offset = null;
+    }
+    return { messages:messages.reverse(), nextCursor: before ? session.id + '.' + before + (offset === null ? '' : '.' + offset) : null,
+      ...(session.warning ? { warning:session.warning } : {}) };
+  } finally { await Promise.all([...files.values()].map(file => file.handle.close())); }
+}
+
+async function archivedArtworks(store) {
+  const art = [];
+  for (const {artworks} of await archiveIndex(store)) for (const item of artworks) art.push(item);
+  return art.sort((a,b) => Date.parse(a.time) - Date.parse(b.time));
+}
+
+async function locateHistoryMessage(store, note) {
+  if (typeof note?.id !== 'string' || note.id.length > 100) return null;
+  const exact = store.history.messages.find(item => item?.archiveId === note.id);
+  if (exact) return { month:localMonth(exact.time), time:exact.time };
+  const stamp = Date.parse(note.time);
+  const text = typeof note.text === 'string' ? note.text.trim().slice(0,100) : '';
+  let match;
+  for (const {rows} of await archiveIndex(store)) for (const row of rows) {
+    if (row.archiveId === note.id) return { month:row.month, time:note.time };
+    if (text && row.preview && (row.preview.startsWith(text) || text.startsWith(row.preview + '\n')) &&
+        (!Number.isFinite(stamp) || row.timestamp === stamp) && (!match || row.timestamp >= match.timestamp)) match = row;
+  }
+  if (match) return { month:match.month, time:Number.isFinite(match.timestamp) ? new Date(match.timestamp).toISOString() : '' };
+  return null;
+}
+
+async function archiveActivityDays(store, days) {
+  const wanted = new Set(days);
+  const months = new Set();
+  for (const day of wanted) {
+    // 兼容旧版按 UTC 写入的月档。月初、月末的本地活动可能在相邻文件。
+    for (const offset of [-1,0,1]) {
+      const date = new Date(day + 'T12:00:00');
+      date.setDate(date.getDate() + offset);
+      months.add(localMonth(date));
+    }
+  }
+  const found = new Set();
+  for (const {rows} of await archiveIndex(store, months)) {
+    for (const row of rows) {
+      if (!Number.isFinite(row.timestamp)) continue;
+      const day = localDateKey(new Date(row.timestamp));
+      if (wanted.has(day)) found.add(day);
+    }
+  }
+  return found;
+}
+// 只按点名的关键词查找用户旧话的首行，不取附件正文或整月原文。
+async function recallArchive(store, query, included = store._chatWindow?.('')?.included || new Set()) {
+  const {tokenize}=require('./prompt');
+  const words=tokenize(String(query).slice(0,120)).filter(w=>!['你还','还记','记得','之前','上次','以前','那次','我们','那个','什么','时候','说的'].includes(w)).slice(0,24);
+  if (!words.length) return [];
+  const best=[];
+  const seen = new Set();
+  function consider(text,time) {
+    if (!text || !Number.isFinite(time) || seen.has(text)) return;
+    const lower=text.toLowerCase();
+    const score=words.reduce((n,w)=>n+Number(lower.includes(w)),0);
+    if (!score || best.length===4 && score<=best[3].score) return;
+    seen.add(text);
+    best.push({score,text,date:localDateKey(new Date(time))});
+    best.sort((a,b)=>b.score-a.score);
+    if(best.length>4) best.pop();
+  }
+  const includedIds = new Set([...included].map(item=>item.archiveId).filter(Boolean));
+  const full = () => best.length === 4 && best[3].score === words.length;
+  for (let i=store.history.messages.length-1; i>=0 && !full(); i--) {
+    const item = store.history.messages[i];
+    if (item.role==='user' && !included.has(item))
+      consider(String(item.content||'').slice(0,PREVIEW_CHARS).split('附件《',1)[0].trim(),Date.parse(item.time));
+  }
+  if (!full()) for (const {users} of (await archiveIndex(store)).reverse()) {
+    for (let i=users.length-1; i>=0 && !full(); i--) {
+      const item = users[i];
+      if (!includedIds.has(item.id)) consider(item.text,item.timestamp);
+    }
+    if (full()) break;
+  }
+  return best.map(item=>item.date+' '+JSON.stringify(item.text));
+}
+module.exports = { recallArchive, listHistoryMonths, readHistoryPage, localMonth, archivedArtworks, archiveActivityDays, locateHistoryMessage };

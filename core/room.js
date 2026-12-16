@@ -1,0 +1,146 @@
+const { localDateKey, validCalendarDay } = require('./util');
+
+const FURNITURE = Object.freeze([
+  { id:'plant', name:'绿植', price:12 },
+  { id:'stool', name:'小凳', price:16 },
+  { id:'table', name:'边桌', price:18 },
+  { id:'lamp', name:'落地灯', price:20 },
+  { id:'sofa', name:'软沙发', price:24 },
+  { id:'shelf', name:'书架', price:28 }
+]);
+const SLOTS = ['窗边','左墙','右墙','门左','门右','书角'];
+// 固定布置对应 renderer/room.js 绘制的房间；家具从存档读取。
+const FIXED_DECOR = '墙是偏紫的，地板是木色的，有扇带窗帘的窗户，中间铺着地毯。';
+const ROOM_FUNCTIONS = '小屋的房间里，你能来回走。房间用虚拟零钱买家具、搬位置或互换位置，还能点「让它挑一件」或开启每日自选。每个本地日首次进房间添 8 零钱。';
+
+function validRoom(room) {
+  if (room == null) return true;
+  if (!Number.isSafeInteger(room.coins) || room.coins < 0 || room.coins > 999 ||
+      typeof room.autoBuy !== 'boolean' || !validCalendarDay(room.lastVisit) ||
+      !(room.lastChoice === '' || validCalendarDay(room.lastChoice)) ||
+      !Array.isArray(room.items) || room.items.length > SLOTS.length) return false;
+  const ids = new Set(), slots = new Set();
+  for (const item of room.items) {
+    if (!item || !FURNITURE.some(f => f.id === item.id) || !Number.isInteger(item.slot) ||
+        item.slot < 0 || item.slot >= SLOTS.length || ids.has(item.id) || slots.has(item.slot)) return false;
+    ids.add(item.id);
+    slots.add(item.slot);
+  }
+  return true;
+}
+
+function pickFurniture(room) {
+  return FURNITURE.filter(item => item.price <= room.coins && !room.items.some(owned => item.id === owned.id));
+}
+
+function buy(room, item) {
+  if (!item || !pickFurniture(room).includes(item)) throw new Error('这件家具已拥有，或房间零钱不够');
+  const slot = SLOTS.findIndex((_name, index) => !room.items.some(owned => owned.slot === index));
+  room.items.push({ id:item.id, slot });
+  room.coins -= item.price;
+  return item.name;
+}
+
+function visitRoom(previous, action, value, now = new Date(), random = Math.random) {
+  const today = localDateKey(now);
+  const room = previous ? { ...previous, items:previous.items.slice() } :
+    { coins:35, lastVisit:today, lastChoice:'', autoBuy:false, items:[] };
+  let message = '';
+  if (room.lastVisit < today) {
+    room.coins = Math.min(999, room.coins + 8);
+    room.lastVisit = today;
+  }
+  if (action === 'buy') {
+    message = '添了一件' + buy(room, FURNITURE.find(item => item.id === value)) + '。';
+  } else if (action === 'move') {
+    const index = room.items.findIndex(item => item.id === value?.id);
+    const slot = value?.slot;
+    if (index < 0 || !Number.isInteger(slot) || slot < 0 || slot >= SLOTS.length) throw new Error('这个位置放不了这件家具');
+    const other = room.items.findIndex((item,i) => item.slot === slot && i !== index);
+    if (other >= 0) room.items[other] = { ...room.items[other], slot:room.items[index].slot };
+    room.items[index] = { ...room.items[index], slot };
+    message = other >= 0 ? '两件家具已经互换位置。' : '家具搬好啦。';
+  } else if (action === 'auto') {
+    room.autoBuy = value === true;
+    message = room.autoBuy ? '下次进房间时，它可以挑一件。当天已经挑过就等第二天。' : '已暂停自己添家具。';
+  } else if (action !== 'visit' && action !== 'choose') {
+    throw new Error('不认识这项房间操作');
+  }
+  const mayChoose = action === 'choose' || (action === 'visit' && room.autoBuy && room.lastChoice < today);
+  if (mayChoose) {
+    const options = pickFurniture(room);
+    if (options.length) {
+      const chosen = options[Math.floor(random() * options.length)];
+      const name = buy(room, chosen);
+      if (room.lastChoice < today) room.lastChoice = today;
+      message = '它给房间挑了一件' + name + '。';
+    } else if (action === 'choose') {
+      message = room.items.length === FURNITURE.length ? '家具都添齐了。' : '房间零钱还不够。';
+    }
+  }
+  return { room, catalog:FURNITURE, slots:SLOTS, message };
+}
+
+function furnishedLayout(room) {
+  return (room?.items || []).map(({id,slot}) => FURNITURE.find(item => item.id === id).name + '在' + SLOTS[slot]).join('、');
+}
+
+function roomLayout(room) {
+  if (!room) return '还没添家具，首次打开有 35 零钱。';
+  return '房间现在有 ' + room.coins + ' 零钱，' + (furnishedLayout(room) || '还没添家具') + '。';
+}
+
+function describeRoom(room, includeLayout = true) {
+  return ROOM_FUNCTIONS + (includeLayout ? roomLayout(room) : '') +
+    (room ? '每日自选' + (room.autoBuy ? '已开启' : '已关闭') + '。' : '') + '添家具可在房间操作。';
+}
+
+const itemNames = FURNITURE.map(item => item.name).join('|');
+const roomNouns = '(?:房间|小屋|家具|桌|椅|床|地毯|灯|盆栽|' + itemNames + ')';
+const priceQuestion = new RegExp(roomNouns + '.{0,12}(?:多少|价格|买|挑|选|划算|够)|(?:买|挑|选|价格).{0,12}' + roomNouns);
+function realRoom(text) {
+  return /(?:我(?:家|的|家的)|现实(?:中|里的)?|现实世界的)(?:小屋|房间)|(?:小屋|房间).{0,12}(?:漏水|装修施工|怎么修|维修)/.test(text);
+}
+function asksFurniturePrice(text) {
+  return !realRoom(text) && priceQuestion.test(text || '');
+}
+function isRoomTopic(text) {
+  if (realRoom(text)) return false;
+  return /小屋|(?:你(?:自己的|的|这间|那间)?|虚拟|程序里的)房间|^\s*房间(?:里|内|现在|布置|怎么|[？?。]*$)/.test(String(text || ''));
+}
+
+function roomViewFacts(room) {
+  return [
+    roomLayout(room),
+    FIXED_DECOR
+  ];
+}
+
+function localRoomAnswer(text, room) {
+  const query = String(text || '').replace(/[\s，,：:]/g, '').replace(/(?:(?<!什)么|[吗呢呀啊吧啦了。！？?!])+$/, '')
+    .replace(/^(?:孩子|宝贝|对了|我想问一下|我想问|请问)+/, '');
+  if (realRoom(query)) return '';
+  if (/^(?:你|你现在|你的小屋|你的房间|小屋|房间)(?:里|里头)?(?:现在|还)?(?:有|剩|还有|剩下)?多少(?:房间)?零钱$/.test(query)) {
+    return room ? '我现在有 ' + room.coins + ' 零钱。' : roomLayout(room);
+  }
+  const named = query.replace(/^(?:你的小屋里|你的房间里|小屋里|房间里|你的)/, '');
+  for (const item of FURNITURE) {
+    if (!named.startsWith(item.name)) continue;
+    const rest = named.slice(item.name.length);
+    if (/^(?:放|摆)?在(?:哪|哪里|哪儿|什么位置)$/.test(rest)) {
+      const owned = room?.items.find(entry => entry.id === item.id);
+      return owned ? item.name + '在' + SLOTS[owned.slot] + '。' : '我还没添' + item.name + '。';
+    }
+    if (/^(?:要|卖)?多少(?:钱|零钱)$/.test(rest)) return item.name + '要 ' + item.price + ' 房间零钱。';
+  }
+  const look = /^(?:(?:我|再)?看看)?你?(?:现在|这会儿|这边|这回|这下|这儿|这|还|已经){0,3}(?:能不能|能|可不可以|可以)?(?:自己)?(?:去)?(?:看到|看见|看得见|看得到|看不到|看不见|看一下|看一看|看看)(?:你(?:自己的|的)?|自己的|这个|那个)?(?:小屋子?|房间)(?:里|里面)?$/;
+  const contents = /^(?:看看|说说|告诉我)?(?:你(?:自己的|的)?|自己的)?(?:小屋子?|房间)(?:里|里面)?(?:现在)?(?:都)?(?:(?:摆了|放了|有)(?:什么|哪些|啥)(?:家具)?|什么样|长什么样|是什么样子)$/;
+  if (!look.test(query) && !contents.test(query)) return '';
+  return (query.includes('啥') ? '' : '我能看小屋里的布置。') + roomViewFacts(room).join('');
+}
+
+function furniturePrices() {
+  return FURNITURE.map(item => item.name + ' ' + item.price).join('、');
+}
+
+module.exports = { validRoom, visitRoom, describeRoom, furniturePrices, asksFurniturePrice, isRoomTopic, roomViewFacts, localRoomAnswer };

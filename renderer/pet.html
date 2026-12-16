@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
+  <title>桌面小人</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+    #pet {
+      width: 100%; height: 100%;
+      object-fit: contain;
+      object-position: bottom center;
+      cursor: grab;
+      user-select: none;
+      -webkit-user-drag: none;
+      filter: drop-shadow(0 8px 14px rgba(0, 0, 0, .45));
+      animation: breathe 4s ease-in-out infinite;
+    }
+    #pet.pop { animation: pet-pop .3s ease; }
+    /* 注意：dragging 必须写在 pop 之后。两者权重相同，后写的胜出；
+       否则拖动时一旦播 pop（换表情/轮询触发），animation:none 会被盖掉，小人在手里自己放大 */
+    #pet.dragging { cursor: grabbing; animation: none; }
+    #pet-note {
+      position: absolute; inset: 4px 4px auto; z-index: 1; box-sizing: border-box;
+      background: #fff1cd; color: #36293a; border: 1px solid #be986c; border-radius: 9px;
+      padding: 6px; font: 12px/1.25 system-ui, sans-serif; box-shadow: 0 3px 8px #120c1c48;
+    }
+    #pet-note p { margin: 0 0 5px; overflow-wrap: anywhere; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+    .pet-note-actions { display: flex; gap: 3px; justify-content: flex-end; flex-wrap: wrap; }
+    .pet-note-actions button { color: inherit; font-size: 11px; background: #ffe3aa; border: 1px solid #c39a6c; border-radius: 4px; cursor: pointer; padding: 2px 4px; }
+    @keyframes breathe {
+      0%, 100% { transform: translateY(0) scale(1); }
+      50% { transform: translateY(-6px) scale(1.012); }
+    }
+    @keyframes pet-pop {
+      0% { transform: scale(1); }
+      40% { transform: scale(1.07) rotate(-1.5deg); }
+      100% { transform: scale(1); }
+    }
+  </style>
+</head>
+<body>
+  <img id="pet" alt="" draggable="false">
+  <aside id="pet-note" aria-label="它留的纸条" hidden>
+    <p id="pet-note-text"></p>
+    <div class="pet-note-actions">
+      <button type="button" id="pet-note-later" title="30 分钟后再显示这张纸条">晚点</button>
+      <button type="button" id="pet-note-open">去看</button>
+    </div>
+  </aside>
+  <script src="pet.js"></script>
+</body>
+</html>

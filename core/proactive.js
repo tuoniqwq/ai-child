@@ -1,0 +1,401 @@
+// proactive.js - 主动冒泡：定时让孩子自己判断要不要找养育者说话（无上限，用户已确认）
+
+const { subjectKey, drawingStopped } = require('./image');
+const { Brain } = require('./brain');
+const { buildProactivePrompt, collectCues } = require('./prompt');
+const { localDateKey, recordedDate } = require('./util');
+
+function hasBeenAway(store, now, hours) {
+  const last = recordedDate(store.emotion.lastInteraction, now);
+  return !!last && now - last >= hours * 3600000;
+}
+
+// 勿扰时段：支持跨零点（如 23 点到次日 8 点）
+function inQuietHours(cfg, now = new Date()) {
+  const c = Object.assign({ enabled: false, from: 23, to: 8 }, cfg || {});
+  if (!c.enabled) return false;
+  const h = now.getHours();
+  const from = Number(c.from);
+  const to = Number(c.to);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || from === to) return false;
+  return from < to ? (h >= from && h < to) : (h >= from || h < to);
+}
+
+// 太久没说话会有点失落：48 小时起，每天最多 1 点，不低于 0
+function driftPlan(store, now = new Date()) {
+  const cfg = Object.assign({ enabled: true }, store.settings.moodDrift || {});
+  if (!cfg.enabled) return null;
+  if (!hasBeenAway(store, now, 48)) return null;
+  const today = localDateKey(now);
+  if (store.emotion.lastDriftDate === today) return null;
+  if (Number(store.emotion.intimacy) <= 0) return null;
+  return { drop: 1, today };
+}
+
+// 太久不理它会闹别扭：48 小时起。亲密度不扣（用户定过），只是"不太想主动"。
+// 你一开口就过去了（清理在 memory.js 的 addMessage 里）。
+function sulkPlan(store, now = new Date()) {
+  const cfg = Object.assign({ enabled: true }, store.settings.sulk || {});
+  if (!cfg.enabled) return null;
+  if (!hasBeenAway(store, now, 48)) return null;
+  if (store.emotion.sulkSince) return null; // 已经在别扭了
+  return { since: now.toISOString(), mood: '有点别扭' };
+}
+
+// 有话题时使用设置中的最短间隔。没有新内容时降低评估频率。
+function isSulking(store) {
+  return store.settings.sulk?.enabled !== false && !!store.emotion.sulkSince;
+}
+
+function proactiveGate(store, now, cues) {
+  const interval = Math.max(5, Math.min(120, Number(store.settings.proactiveMinutes) || 15));
+  const minutes = (value) => value && Number.isFinite(Date.parse(value)) ? Math.max(0, (now - Date.parse(value)) / 60000) : Infinity;
+  const hasCue = Array.isArray(cues) && cues.length > 0;
+  const wait = isSulking(store) ? Math.max(120, interval) : interval;
+  if (minutes(store.emotion.lastInteraction) < wait) return { ask: false, why: '距上次聊天还不到 ' + wait + ' 分钟' };
+  if (minutes(store.emotion.lastProactiveTry) < wait) return { ask: false, why: '距上次主动评估还不到 ' + wait + ' 分钟' };
+  const recent = store.emotion.recentProactive;
+  const lastSent = Array.isArray(recent) && recent.at(-1)?.time;
+  const unanswered = lastSent && (!store.emotion.lastInteraction || Date.parse(lastSent) >= Date.parse(store.emotion.lastInteraction));
+  if (!hasCue && unanswered && minutes(lastSent) < Math.max(45, wait * 2)) return { ask:false, why:'上一条主动消息还在等回复' };
+  return { ask: true, why: hasCue ? '有新的话题' : '隔够了，可以试一次' };
+}
+
+function proactiveText(reply) {
+  const text = String(reply || '').trim();
+  if (!text || /^(?:SILENT|false|null)$/i.test(text)) return '';
+  if (/^[{`\[]/.test(text) || /"wantToSpeak"\s*:/.test(text)) {
+    const result = Brain.extractJSON(text);
+    return result?.wantToSpeak === true && typeof result.message === 'string' ? result.message.trim() : '';
+  }
+  return text;
+}
+
+function similarMessage(a, b) {
+  const clean = value => String(value || '').normalize('NFKC').toLowerCase().replace(/[\p{P}\p{S}\s]/gu, '');
+  const x = clean(a), y = clean(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  if (Math.min(x.length, y.length) < 6) return false;
+  const pairs = str => new Set(Array.from({length:str.length - 1}, (_, i) => str.slice(i, i + 2)));
+  const left = pairs(x), right = pairs(y);
+  const overlap = [...left].filter(pair => right.has(pair)).length;
+  return 2 * overlap / (left.size + right.size) >= 0.76;
+}
+
+function recentMessages(store) {
+  if (Array.isArray(store.emotion.recentProactive)) return store.emotion.recentProactive.filter(e => e && typeof e.message === 'string');
+  // 旧版只保存事件时间；在同一秒附近找回对应消息，让升级后的第一轮也能避开旧话。
+  const events = (store.emotion.timeline || []).filter(e => e?.type === 'proactive').slice(-8);
+  const messages = store.history.messages.slice(-100).filter(m => m.role === 'assistant');
+  return events.flatMap(e => {
+    const m = messages.find(m => Math.abs(Date.parse(m.time) - Date.parse(e.time)) < 1500);
+    return m ? [{ time: e.time, message: String(m.content || '').slice(0, 240) }] : [];
+  });
+}
+
+// 旧版本只把「我想画一只鸟」存作普通消息。只追认孩子自己的明确想法，
+// 避开引述、向用户提问和已经画好的配文，不再用模型猜一遍主题。
+function drawingSubject(text, promise = false) {
+  const clauses = String(text || '').slice(0, 2400).split(/[。！；，,;!\n]/u);
+  for (const clause of clauses) {
+    const line = clause.trim();
+    if (!line || /[？?「」『』“”"]/.test(line)) continue;
+    const wish = line.match(/^(?:(?:下次|等会儿?|回头|待会儿?|这次|接下来)\s*)?(?:我(?:还|也|突然|有点|一直|刚好|好)?(?:想要?|打算|准备|要|会|答应|决定|来)|(?:想要?|打算|准备))\s*(?:(?:给|为|帮)(?:你|您|他|她|养育者|主人))?画(.+)$/u);
+    const named = wish || (promise && line.match(/^(?:答应)?(?:(?:给|为|帮)(?:你|您|他|她|养育者|主人))?画(.+)$/u));
+    if (!named) continue;
+    const subject = named[1].replace(/^(?:一?[张幅只个条朵棵]|一下)/u, '')
+      .replace(/(?:给你看|送给你|给你|给他看)?[啦吧呀呢啊哦～~]*$/u, '').trim().slice(0, 100);
+    if (subject && !/^(?:画|图|一?幅画|一?张图|些什么|什么|了|过|完|好)/u.test(subject)) return subject;
+  }
+  return '';
+}
+
+function pendingDrawing(store, now, includePaused = false) {
+  const history = store.history.messages.slice(-100);
+  const completed = new Map(), legacy = [], commitments = new Map();
+  for (const [index, m] of history.entries()) {
+    if (m?.role !== 'assistant' || !m.image) continue;
+    const key = subjectKey(m.drawingSubject);
+    const time = Date.parse(m.time);
+    if (key) completed.set(key, {index, time:Math.max(completed.get(key)?.time ?? -Infinity, time || 0)});
+    else legacy.push({index, time, text:String(m.content || '')});
+  }
+  const promises = store.promises?.items || [];
+  const due = new Set(store.duePromises?.(now) || []);
+  for (const p of promises) {
+    if (!p || p.by === 'user' || p.cancelledAt) continue;
+    const subject = drawingSubject(p.text, true);
+    if (!subject) continue;
+    const key = subjectKey(subject), time = Date.parse(p.saidAt) || 0;
+    if (due.has(p) && !drawingStopped(store, subject, p.saidAt, now, !includePaused) &&
+        !(completed.get(key)?.time >= time) && !legacy.some(pic => pic.time >= time && pic.text.includes(subject))) {
+      return {subject, promise:p};
+    }
+    commitments.set(key, Math.max(commitments.get(key) || 0, time || Infinity));
+  }
+  for (let i = history.length - 1; i >= 0; i--) {
+    const m = history[i];
+    if (m?.role !== 'assistant' || m.image || m.drawingCancelledAt) continue;
+    const subject = drawingSubject(m.content);
+    if (!subject || drawingStopped(store, subject, m.time, now, !includePaused)) continue;
+    const key = subjectKey(subject);
+    if (completed.get(key)?.index > i || legacy.some(pic => pic.index > i && pic.text.includes(subject))) continue;
+    if (commitments.get(key) >= (Date.parse(m.time) || 0)) continue;
+    return { subject };
+  }
+  return null;
+}
+
+function proactiveChoices(store, hooks, now) {
+  const recent = recentMessages(store);
+  store.emotion.recentProactive = recent;
+  const keyOf = c => c.type + ':' + (c.type === 'topic' ? c.id : c.text);
+  const seen = new Set(recent.filter(e => now - Date.parse(e.time) < 86400000).map(e => e.cue));
+  const priorTries = (Array.isArray(store.emotion.topicTries) ? store.emotion.topicTries : [])
+    .filter(item => item?.id && now - Date.parse(item.time) < 45 * 60000);
+  const tried = new Set(priorTries.map(item => item.id));
+  const topics = hooks.topicCues?.() || [hooks.topicCue?.()].filter(Boolean);
+  const candidates = collectCues(store, now);
+  candidates.push(...topics.filter(topic => !tried.has(topic.id) && !seen.has('topic:' + topic.text)));
+  const cues = candidates.filter(c => !seen.has(keyOf(c)));
+  const sources = [];
+  if (hooks.tryWebCue && store.settings.web?.enabled && store.settings.web.autonomous) sources.push(hooks.tryWebCue);
+  if (hooks.tryFileCue && store.settings.fileAccess?.enabled && store.settings.fileAccess.autonomousDirs?.length) sources.push(hooks.tryFileCue);
+  if (hooks.tryDrawCue && store.settings.image?.enabled && store.settings.image.autonomous) sources.push(hooks.tryDrawCue);
+  return { recent, keyOf, priorTries, cues, sources };
+}
+
+// 只停止这次指令以前的画题，之后新提的同名愿望仍可执行。
+function stopDrawingWish(store, text, pinned, now = new Date(), workshop) {
+  const pause = /先|暂时|现在|暂停/.test(text) && !/以后|今后/.test(text);
+  const named = String(text).split(/画(?:图)?/).at(-1).replace(/[了啦吧啊。！!\s]+$/u,'').trim();
+  const specific = text.includes('画') && !/^(?:这[个张幅]|它|那个|一张图|图|画|一幅画|一下)?$/.test(named);
+  const waiting = store.emotion.undeliveredDrawing;
+  const subject = specific ? named : waiting?.subject || pendingDrawing(store, now, true)?.subject ||
+    pinned?.subject || [...(store.promises?.items || [])].reverse()
+      .map(p => !p.done && !p.expiredAt && !p.cancelledAt && p.by !== 'user' && drawingSubject(p.text, true)).find(Boolean);
+  if (!subject) return;
+  const key = subjectKey(subject), before = now.getTime();
+  const stamp = now.toISOString(), until = before + 4 * 3600000;
+  store._withRollback(['emotion','promises','history'], () => {
+    const previous = store.emotion.drawingStops;
+    const stops = Array.isArray(previous) ? previous.filter(s => s?.key && (!s.until || s.until > before) &&
+      (s.key !== key || (pause && !s.until))) : [];
+    stops.push(pause ? {key,before,until} : {key,before});
+    store.emotion.drawingStops = stops.slice(-160);
+    if (!pause && waiting && subjectKey(waiting.subject) === key) delete store.emotion.undeliveredDrawing;
+    if (!pause && Array.isArray(store.emotion.pausedDrawings)) {
+      store.emotion.pausedDrawings=store.emotion.pausedDrawings.filter(item=>item && subjectKey(item.subject)!==key);
+    }
+    let changed = false;
+    store.promises.items = store.promises.items.map(p => {
+      if (p.done || p.expiredAt || p.cancelledAt || p.by === 'user' || Date.parse(p.saidAt) > before ||
+          subjectKey(drawingSubject(p.text,true)) !== key) return p;
+      changed = true;
+      return pause ? {...p,pausedUntil:until} : {...p,cancelledAt:stamp};
+    });
+    if (changed) store.savePromises();
+    if (!pause) {
+      let marked = false;
+      store.history.messages = store.history.messages.map(m => {
+        if (m.role !== 'assistant' || m.image || m.drawingCancelledAt || Date.parse(m.time) > before ||
+            subjectKey(drawingSubject(m.content)) !== key) return m;
+        marked = true;
+        return {...m,drawingCancelledAt:stamp};
+      });
+      if (marked) store.saveHistory();
+    }
+    store.saveEmotion();
+    workshop?.stopWish(key, before, pause ? until : 0);
+  });
+}
+
+function updateLocalMood(store, now) {
+  // 太久不理它：先低落一点（纯本地，不花请求）。勿扰只是别吵，不代表关系冻结，所以放在勿扰判断之前
+  const drift = driftPlan(store, now);
+  if (drift) {
+    store.emotion.intimacy = Math.max(0, Number(store.emotion.intimacy) - drift.drop);
+    store.emotion.lastDriftDate = drift.today;
+    if (store.emotion.intimacy < 20) store.emotion.mood = '有点失落';
+    store.addEvent('drift', '好久没说话了，有点失落');
+  }
+  // 别扭：只在本地改心情与标记，不扣亲密度，也不多发消息
+  const sulk = sulkPlan(store, now);
+  if (sulk) {
+    store.emotion.sulkSince = sulk.since;
+    store.emotion.mood = sulk.mood;
+    store.addEvent('sulk', '好久没人理，有点别扭');
+  }
+}
+
+function repairClock(store, now) {
+  let changed = false;
+  const emotion = store.emotion;
+  for (const field of ['lastInteraction','lastProactiveTry','lastWebTry','lastDrawTry']) {
+    if (Date.parse(emotion[field]) > now.getTime() + 60000) {
+      emotion[field] = now.toISOString();
+      changed = true;
+    }
+  }
+  if (Array.isArray(emotion.recentProactive)) {
+    for (const item of emotion.recentProactive) {
+      if (Date.parse(item?.time) > now.getTime() + 60000) {
+        item.time = now.toISOString();
+        changed = true;
+      }
+    }
+  }
+  if (changed) store.saveEmotion();
+}
+
+function chooseSource(store, sources, hooks, now) {
+  // 一轮普通聊天与各个工具轮流执行。
+  sources.push(null);
+  const index = Math.max(0, Math.trunc(Number(store.emotion.proactiveSource) || 0)) % sources.length;
+  const selected = sources[index];
+  const wish = selected && selected === hooks.tryDrawCue
+    ? pendingDrawing(store, now) || hooks.nextDrawingWish?.(now) : null;
+  return {index, selected, wish};
+}
+
+function markSharedFile(store, key) {
+  const e = store.emotion;
+  e.readFileKeys = [...(Array.isArray(e.readFileKeys) ? e.readFileKeys : []), key].slice(-64);
+  e.fileTries = (e.fileTries || []).filter(item => item.key !== key);
+  store.saveEmotion();
+}
+
+function blockedCueReason(store,hooks,cue) {
+  if (cue?.type === 'file' && !hooks.fileStillAllowed?.(cue)) return '文件授权已变动';
+  if (cue?.type === 'web' && (!(store.settings.web?.enabled && store.settings.web.autonomous) ||
+      hooks.webStillAllowed?.(cue) === false)) return '联网授权已变动';
+  if (cue?.type === 'topic' && !hooks.topicStillAllowed?.(cue.id)) return '那张便签已经收起来了';
+  return '';
+}
+
+// 返回 { stop, tickNow }：tickNow 给托盘里的"现在试着说一句"和排查用
+function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
+  let running = false; // 互斥：托盘手动触发撞上定时那一次时，别同时问两遍模型
+  let stopped = false;
+  const tick = async () => {
+    if (stopped) return '主动消息循环已停止';
+    if (store.locked) return '正在切换记忆';
+    if (running) return '已经在评估了';
+    running = true;
+    try {
+      const now = new Date();
+      repairClock(store, now);
+      if (typeof store.expirePromises === 'function') store.expirePromises(now);
+      if (!store.settings.proactive) return '设置里的主动联系已关闭';
+      updateLocalMood(store, now);
+      const lastTalk = store.emotion.lastInteraction;
+      const unavailable = () => {
+        if (store.locked) return '正在切换记忆';
+        if (stopped || !store.settings.proactive) return '主动联系已关闭';
+        if (inQuietHours(store.settings.quiet)) return '目前是勿扰时段';
+        if (store.emotion.lastInteraction !== lastTalk) return '刚收到你的消息';
+        if (!brain.hasUsable()) return '还没有可用的服务商';
+        return '';
+      };
+      const blocked = unavailable();
+      if (blocked) return blocked;
+      const minimumGap = proactiveGate(store, now, [true]);
+      if (!minimumGap.ask) return minimumGap.why;
+      if (hooks.live) {
+        try { await hooks.live(now,()=>!unavailable()); }
+        catch (err) { log('[生活] 本轮未记录：'+err.message); }
+        const after=unavailable();
+        if(after) return after;
+      }
+      const { recent, keyOf, priorTries, cues, sources } = proactiveChoices(store, hooks, now);
+      let source = null;
+      let wish = null;
+      if (sources.length) {
+        const choice = chooseSource(store, sources, hooks, now);
+        const {index, selected} = choice;
+        wish = choice.wish;
+        if (selected) {
+          try { source = await selected(now, wish?.subject || ''); }
+          catch { log('[冒泡] 本轮工具不可用，继续尝试文字聊天'); }
+        }
+        const blockedAfterTool = unavailable();
+        if (blockedAfterTool) return blockedAfterTool;
+        if (source?.type === 'draw' && !(store.settings.image?.enabled && store.settings.image.autonomous)) return '自主画图已关闭';
+        store.emotion.proactiveSource = (index + 1) % sources.length;
+        const plainGap = proactiveGate(store, now, []);
+        if (!selected && !cues.length && !plainGap.ask) {
+          // 短冷却先到时仍保留这轮普通对话，避免下一次醒来又被工具抢走。
+          if (!isSulking(store)) store.emotion.proactiveSource = index;
+          return plainGap.why;
+        }
+      }
+      const cursor = Number(store.emotion.proactiveTopic) || 0;
+      const cue = source || cues[cursor % Math.max(1, cues.length)];
+      const cueBlocked = () => blockedCueReason(store,hooks,cue);
+      const list = cue ? [cue] : [];
+      const gap = proactiveGate(store, now, list);
+      if (!gap.ask) return gap.why;
+      const blockedCue = cueBlocked();
+      if (blockedCue) return blockedCue;
+      if (!source && cues.length) store.emotion.proactiveTopic = (cursor + 1) % cues.length;
+      store.emotion.lastProactiveTry = now.toISOString();
+      if (cue?.type === 'file') {
+        const attempts = Array.isArray(store.emotion.fileTries) ? store.emotion.fileTries : [];
+        store.emotion.fileTries = [...attempts.filter(item => item?.until > now.getTime() && item.key !== cue.key),
+          {key:cue.key,until:now.getTime() + 45 * 60000}].slice(-64);
+      }
+      if (cue?.type === 'topic') store.emotion.topicTries = [...priorTries, { id:cue.id, time:now.toISOString() }].slice(-50);
+      store.saveEmotion();
+      let message;
+      let reason;
+      if (cue?.type === 'draw') {
+        message = cue.text;
+        reason = '自己画了一张';
+      } else {
+        const canContinue = () => !unavailable() && !cueBlocked();
+        const plan=await hooks.planContact?.(store,brain,cue,canContinue);
+        if(!canContinue()) return unavailable() || cueBlocked();
+        if(/^SILENT[。.!！]?$/i.test(plan || '')) return '这次没有合适的新话题';
+        if(plan) list.push({type:'plan',text:plan});
+        const { reply } = await brain.chat([{ role: 'user', content: buildProactivePrompt(store, now, list) }], null, { canContinue });
+        const blockedAfterReply = unavailable() || cueBlocked();
+        if (blockedAfterReply) return blockedAfterReply;
+        message = proactiveText(reply);
+        if (!message || recent.some(e => similarMessage(message, e.message))) {
+          log('[冒泡] 跳过空白或重复消息');
+          return '这次没有新的合适内容';
+        }
+      }
+      if (await deliver(message, cue) === false) return '本轮还没有投递成功';
+      if (cue?.type === 'file') markSharedFile(store, cue.key);
+      log('[冒泡] 已发送' + (cue?.type === 'draw' ? '图片' : '文字'));
+      if (cue?.type === 'draw' && wish?.promise && subjectKey(cue.drawn?.subject) === subjectKey(wish.subject)) {
+        wish.promise.done = true;
+        store.savePromises();
+      }
+      store.emotion.recentProactive = [...recent, { time: new Date().toISOString(), message: message.slice(0, 240), cue: cue ? keyOf(cue) : '' }].slice(-8);
+      store.addEvent('proactive', reason || '主动说了一句');
+    } catch (e) {
+      log('[冒泡] 评估失败（静默，下轮再试）：' + e.message);
+      return '这次评估失败，稍后会再试';
+    } finally {
+      running = false;
+    }
+  };
+
+  const fixedMs = Number(process.env.AI_CHILD_PROACTIVE_MS) || 0;
+  let timer;
+  const schedule = () => {
+    if (stopped) return;
+    const delay = fixedMs > 0 ? fixedMs : 60000;
+    timer = setTimeout(async () => { await tick(); schedule(); }, delay);
+  };
+  schedule();
+  return {
+    stop: () => { stopped = true; clearTimeout(timer); },
+    tickNow: tick
+  };
+}
+
+module.exports = { stopDrawingWish, startProactive, proactiveGate, inQuietHours, driftPlan, sulkPlan, drawingSubject };

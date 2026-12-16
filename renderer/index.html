@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
+  <title>AI 孩子</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="workshop.css">
+</head>
+<body>
+  <header>
+    <div class="name-area">
+      <span id="child-name">它还没有名字</span>
+      <button id="btn-rename" class="mini" title="给它取个名字">取名</button>
+        <button id="btn-workshop" class="mini" title="房间、想做的事、小花盆、一起画和续聊便签">小屋</button>
+    </div>
+    <div class="status-area">
+      <span id="prompt-size" class="prompt-size"></span>
+      <span id="status-dot" class="dot idle"></span>
+      <button id="btn-history" class="mini" title="浏览最近和已归档的聊天">聊天记录</button>
+      <button id="btn-todos" class="mini" title="待办 / 提醒">📋</button>
+      <button id="btn-timeline" class="mini" title="成长时间轴">🕒</button>
+      <button id="btn-settings" class="mini" title="设置">⚙</button>
+    </div>
+  </header>
+
+  <div id="rename-bar" class="rename-bar hidden">
+    <input id="rename-input" type="text" maxlength="20" placeholder="给它取个名字…">
+    <button id="rename-ok" class="mini">确定</button>
+    <button id="rename-cancel" class="mini">取消</button>
+  </div>
+
+  <div id="workshop-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="workshop-title">
+    <section class="modal-box workshop-box">
+      <div class="workshop-heading">
+        <h2 id="workshop-title">小屋</h2>
+        <button id="workshop-close" class="mini">关闭</button>
+      </div>
+      <nav class="workshop-tabs" aria-label="小屋功能">
+        <button type="button" class="mini" data-room="wishes" aria-pressed="true">想做的事</button>
+        <button type="button" class="mini" data-room="plant" aria-pressed="false">小花盆</button>
+        <button type="button" class="mini" data-room="paint" aria-pressed="false">一起画</button>
+        <button type="button" class="mini" data-room="topics" aria-pressed="false">续聊便签</button>
+        <button type="button" class="mini" data-room="home" aria-pressed="false">房间</button>
+      </nav>
+      <p id="workshop-status" role="status" aria-live="polite"></p>
+      <section id="room-wishes">
+        <div id="wish-cards" class="workshop-list"></div>
+        <h3>它最近提过的想法</h3>
+        <div id="wish-suggestions" class="workshop-list"></div>
+      </section>
+      <section id="room-plant" class="hidden">
+        <div class="plant-stage">
+          <canvas width="72" height="72" id="plant-canvas" role="img" aria-label="小花盆"></canvas>
+          <p id="plant-status"></p>
+          <button id="plant-seed" class="mini">种下一盆</button>
+        </div>
+        <div id="plant-controls" class="hidden">
+          <form id="plant-name-form" class="workshop-row">
+            <label for="plant-name">植物名字</label><input id="plant-name" maxlength="18" required>
+            <button class="mini" type="submit">改名</button>
+          </form>
+          <div class="workshop-row">
+            <label for="plant-pot">花盆</label>
+            <select id="plant-pot"><option value="clay">陶土红</option><option value="green">苔绿</option><option value="blue">靛青</option></select>
+            <button id="plant-water" type="button" class="mini">浇水</button>
+          </div>
+        </div>
+      </section>
+      <section id="room-paint" class="hidden">
+        <p id="paint-empty">画好一张像素画后，就能在这里添上你的一笔。</p>
+        <div id="paint-controls" class="hidden">
+          <div class="workshop-row paint-selects">
+            <label>原画 <select id="paint-source"></select></label>
+            <label>修改版 <select id="paint-edition"></select></label>
+          </div>
+          <div class="paint-pair">
+            <figure><figcaption>原画</figcaption><img id="paint-original" alt="原来的像素画"></figure>
+            <figure>
+              <figcaption id="paint-size">共创画布</figcaption>
+              <div id="paint-stage"><canvas id="paint-canvas" width="256" height="256" tabindex="0" aria-label="像素画布，拖动画笔可添笔"></canvas><div id="paint-selection" class="hidden" aria-hidden="true"></div></div>
+            </figure>
+          </div>
+          <div class="workshop-row paint-tools">
+            <label>颜色 <input type="color" id="paint-color" value="#ffd287"></label>
+            <select id="paint-width" aria-label="画笔和橡皮粗细"><option value="auto">自动粗细</option><option value="1">1 像素</option><option value="2">2 像素</option><option value="4">4 像素</option></select>
+            <button id="paint-brush" class="mini" type="button" aria-pressed="true">画笔</button>
+            <button id="paint-erase" class="mini" type="button" aria-pressed="false">橡皮</button>
+            <button id="paint-bg" class="mini" type="button" title="用选中的颜色改变和左上角相连的底色">换底色</button>
+            <button id="paint-undo" class="mini" type="button" disabled>撤销</button>
+            <button id="paint-pick-area" class="mini" type="button" aria-pressed="false">框选</button>
+          </div>
+          <form id="paint-hand" class="workshop-row">
+            <label for="paint-idea">请它添一笔</label><input id="paint-idea" maxlength="100" placeholder="比如：在这儿加颗星星">
+            <button id="paint-take-turn" class="mini" type="submit" title="默认发送选区尺寸、颜色和描述，开启共创看图后还会发送完整画布" disabled>轮到它</button>
+          </form>
+          <p id="paint-vision-note" class="hidden"></p>
+          <form id="paint-save-form" class="workshop-row">
+            <label for="paint-note">留言</label><input id="paint-note" maxlength="120" placeholder="可以留空">
+            <button id="paint-save" class="mini" type="submit">另存修改版</button>
+          </form>
+        </div>
+      </section>
+      <section id="room-topics" class="hidden">
+        <form id="topic-form">
+          <label for="topic-text">下次想接着聊什么</label>
+          <textarea id="topic-text" rows="2" maxlength="240" placeholder="比如：等我拍到楼下的鸟，再一起认认"></textarea>
+          <div class="workshop-row topic-actions">
+            <label title="这张便签可在现有的主动聊天轮次中发给对话服务商"><input type="checkbox" id="topic-proactive" checked>允许它主动提起</label>
+            <button type="button" id="topic-use-draft" class="mini">用聊天草稿</button>
+            <button type="submit" id="topic-save" class="mini">留张便签</button>
+          </div>
+        </form>
+        <div id="topic-list" class="workshop-list"></div>
+      </section>
+      <section id="room-home" class="hidden">
+        <div class="room-board" id="room-board">
+          <canvas id="room-scene" width="240" height="150" role="img" aria-label="小人的房间和家具"></canvas>
+          <img id="room-walker" alt="" class="room-walker">
+        </div>
+        <p id="room-activity" class="hidden"></p>
+        <div class="workshop-row room-wallet">
+          <strong id="room-coins">房间零钱</strong>
+          <button type="button" id="room-motion" class="mini" aria-pressed="false">走动</button>
+          <button type="button" id="room-choose" class="mini">让它挑一件</button>
+          <label><input id="room-auto" type="checkbox">进房间时每天让它挑一件</label>
+        </div>
+        <div id="room-catalog" class="room-catalog" aria-label="家具"></div>
+      </section>
+    </section>
+  </div>
+
+  <div id="teach-bar" class="rename-bar hidden">
+    <input id="teach-input" type="text" maxlength="200" placeholder="要它记住的一件事（例如：我下周三上午体检）">
+    <button id="teach-ok" class="mini">让它记住</button>
+    <button id="teach-cancel" class="mini">取消</button>
+  </div>
+
+  <div id="banner" class="banner hidden">
+    还没有可用的服务商，它暂时说不了话。点右上角 ⚙ 添加一家并填入钥匙（例如免费的 <a href="#" id="banner-link">Agnes</a>）
+  </div>
+
+  <div id="avatar-panel" class="avatar-panel right hidden">
+    <img id="avatar-img" alt="她的样子" draggable="false">
+  </div>
+
+  <main id="messages"></main>
+  <div id="history-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="history-title">
+    <section class="modal-box history-box">
+      <h2 id="history-title">聊天记录</h2>
+      <div class="history-tools">
+        <label>月份 <select id="history-month"></select></label>
+        <button id="history-older" class="mini" disabled>更早</button>
+        <button id="history-newer" class="mini" disabled>较新</button>
+        <button id="history-close" class="mini">关闭</button>
+      </div>
+      <div id="history-status" role="status"></div>
+      <div id="history-list" tabindex="0" aria-label="所选月份的聊天"></div>
+    </section>
+  </div>
+
+  <div id="retry-bar" class="attach-bar hidden">
+    <span id="retry-info"></span>
+    <button id="retry-send" class="mini">重发</button>
+    <button id="retry-dismiss" class="mini">不用了</button>
+  </div>
+
+  <div id="attach-bar" class="attach-bar hidden">
+    <div class="file-summary"><span id="attach-info"></span>
+      <details id="attach-details" class="hidden"><summary>查看待发送正文</summary><pre id="attach-preview"></pre></details>
+    </div>
+    <button id="attach-send" class="mini">发送给它</button>
+    <button id="attach-cancel" class="mini">取消</button>
+  </div>
+
+  <div id="image-bar" class="attach-bar hidden">
+    <img id="image-preview" class="preview-thumb" alt="预览">
+    <span id="image-name"></span>
+    <label id="vision-once-label" class="hidden"><input type="checkbox" id="vision-once"> 仅这次发给看图模型</label>
+    <button id="image-cancel" class="mini">撤掉</button>
+  </div>
+
+  <footer>
+    <button id="btn-draw" class="mini" title="把输入框里的描述画成图片">画图</button>
+    <button id="btn-pick-image" class="mini" title="给它看一张图（也可以直接粘贴截图，或把图片拖进窗口）">🖼</button>
+    <button id="btn-read-file" class="mini" title="添加文件或图片，也可以直接拖进窗口">📎</button>
+    <button id="btn-teach" class="mini" title="教它一件事（直接写进长期记忆）">✎</button>
+    <input id="input" type="text" placeholder="说点什么…" autocomplete="off">
+    <button id="btn-send">送出</button>
+  </footer>
+
+  <!-- 待办 / 提醒 -->
+  <div id="todos-modal" class="modal hidden">
+    <div class="modal-box">
+      <h2>待办 / 提醒</h2>
+      <div id="todos-list"></div>
+      <p class="hint">这里显示它替你记下的提醒；到点会提醒一次，勾选后才算完成。想加新的，直接在聊天里说"提醒我……"就行。</p>
+      <div class="modal-actions">
+        <button id="todos-close">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 成长时间轴 -->
+  <div id="timeline-modal" class="modal hidden">
+    <div class="modal-box">
+      <h2>成长时间轴</h2>
+      <div id="timeline-list"></div>
+      <p class="hint">年表、日记、和它自己的小心情（第一次有名字、被摸头、闹别扭、自己上网查东西）都在这条线上，只读，不会改动任何数据。</p>
+      <div class="modal-actions">
+        <button id="timeline-close">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 看大图 -->
+  <div id="image-modal" class="modal image-modal hidden">
+    <div class="modal-box">
+      <img id="image-full" alt="大图">
+      <div class="modal-actions">
+        <button id="image-ask" class="hidden">就这张画提问</button>
+        <button id="image-workshop" class="hidden">一起画</button>
+        <button id="image-close">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 第一次打开的引导 -->
+  <div id="welcome-modal" class="modal hidden">
+    <div class="modal-box">
+      <h2>先做三件事</h2>
+      <p class="welcome-step">1）在 <b>⚙ 设置</b> 里添加一家能用的服务商，填上钥匙——没有它，孩子说不了话。</p>
+      <p class="welcome-step">2）点右上角 <b>取名</b>，给它一个名字，它会回应你。</p>
+      <p class="welcome-step">3）随便说一句话。它是从一张白纸开始的，性格会慢慢长出来。</p>
+      <p class="hint">上网、读本机文件、朗读都在 ⚙ 里，默认全部关闭；你不同意，它碰不到外面。</p>
+      <div class="modal-actions">
+        <button id="welcome-settings" class="primary">去设置</button>
+        <button id="welcome-ok">知道了</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 设置弹窗 -->
+  <div id="settings-modal" class="modal hidden">
+    <div class="modal-box">
+      <h2>设置</h2>
+
+      <details class="group" open>
+        <summary>模型与日常</summary>
+
+      <div class="field-row add-row">
+        <label>添加服务商</label>
+        <select id="preset-select"></select>
+        <button id="btn-add-provider" class="mini">添加</button>
+      </div>
+
+      <div id="provider-list"></div>
+      <p class="hint">想接哪家就加哪家。标「默认」的那家连不上时，会自动按列表顺序换下一家。地址是本机的（如 Ollama）不用填钥匙。</p>
+
+      <div class="field-row">
+        <label>托盘常驻（关窗不退出）</label>
+        <input type="checkbox" id="set-resident">
+      </div>
+      <div class="field-row">
+        <label>允许它主动找你</label>
+        <input type="checkbox" id="set-proactive">
+      </div>
+      <div class="field-row">
+        <label for="set-proactive-minutes">主动联系最短间隔（分钟）</label>
+        <input type="number" id="set-proactive-minutes" min="5" max="120">
+      </div>
+      <div class="field-row">
+        <label>每几条消息反思一次</label>
+        <input type="number" id="set-reflect" min="3" max="50">
+      </div>
+      <div class="field-row">
+        <label for="set-speech-preference">说话偏好</label>
+        <input type="text" id="set-speech-preference" maxlength="120" placeholder="比如：像发微信，少问我问题" autocomplete="off">
+      </div>
+      <div class="field-row">
+        <label>每次发送的字数上限</label>
+        <input type="number" id="set-prompt-max" min="1200" max="20000" step="200">
+      </div>
+      <div class="field-row">
+        <label title="聊天记录这一块最多带多少字；模型上下文小就调小，别让它一次吃太多">聊天记录字数上限</label>
+        <input type="number" id="set-prompt-window" min="2000" max="40000" step="500">
+      </div>
+      <p class="hint">记忆、档案、日记会越攒越多，超过上限时从最不值钱的开始裁（早期摘要 → 日记 → 旧记忆）；当前话题相关的旧事和“关于你”的档案最后才裁。设小一点更省更快，设大一点记得更多。聊天记录最多带最近 40 条。深度记忆开启后按模式增加上下文，预算不足时恢复此处设置。</p>
+
+      </details>
+
+      <details class="group" id="comfort-group">
+        <summary>陪伴增强与 token 预算</summary>
+        <div class="field-row"><label for="comfort-enabled">启用陪伴增强</label><input type="checkbox" id="comfort-enabled"></div>
+        <div class="field-row"><label for="comfort-mode">用量模式</label>
+          <select id="comfort-mode"><option value="save">节省</option><option value="comfort">舒适</option><option value="free">自由</option></select>
+        </div>
+        <p class="hint" id="comfort-mode-info"></p>
+        <div class="field-row"><label for="comfort-limited">限制每日新增用量</label><input id="comfort-limited" type="checkbox" checked></div>
+        <div class="field-row"><label for="comfort-budget">每日预算（token）</label><input id="comfort-budget" type="number" min="1" max="10000000" step="1"></div>
+        <p id="comfort-spent" role="status"></p>
+        <p class="hint">只统计新增请求、画稿相比普通版的增量和扩展聊天上下文。画稿按新增输入和超过普通输出上限的部分估算。未返回用量时按预留值估算，可能与账单不同。每天零点重置，余额不足时保留基础功能。</p>
+        <div class="comfort-actions"><button type="button" id="comfort-all" class="mini">全部开启</button><button type="button" id="comfort-none" class="mini">全部关闭</button><span id="comfort-status"></span></div>
+        <h3>聊天与记忆</h3>
+        <label class="comfort-row"><span>深度记忆<small>带上更多近期对话，并从旧聊天中查找相关原话。</small></span><input type="checkbox" data-extra="recall"></label>
+        <label class="comfort-row"><span>主动聊天选题<small>先挑一件值得说的事，没有新话题就先不打扰。</small></span><input type="checkbox" data-extra="outreach"></label>
+        <label class="comfort-row"><span>口语润色<small>遇到明显的套话再改写，开头可能稍慢。</small></span><input type="checkbox" data-extra="polish"></label>
+        <h3>独处与成长</h3>
+        <label class="comfort-row"><span>独处时想一想<small>空闲时记下新想法，留给下次聊。</small></span><input type="checkbox" data-extra="thought"></label>
+        <label class="comfort-row"><span>情绪延续<small>保留近期心情的影响，逐渐淡化，最多两天。</small></span><input type="checkbox" data-extra="mood"></label>
+        <label class="comfort-row"><span>兴趣与收藏<small>延续自己的兴趣，获准自主联网时收藏查到的资料。</small></span><input type="checkbox" data-extra="interest"></label>
+        <label class="comfort-row"><span>性格成长<small>从多次聊天中整理有依据的新偏好和习惯。</small></span><input type="checkbox" data-extra="growth"></label>
+        <label class="comfort-row"><span>梦境<small>晚上或次日上午记一次梦，与真实经历分开。</small></span><input type="checkbox" data-extra="dream"></label>
+        <label class="comfort-row"><span>房间自主生活<small>在家具旁活动。开启每日自选后，后台进房间也能用虚拟零钱添家具。</small></span><input type="checkbox" data-extra="room"></label>
+        <h3>像素画与共创</h3>
+        <label class="comfort-row"><span>精细画画<small>按模式画 20～50 笔，补上层次和细节。</small></span><input type="checkbox" data-extra="detail"></label>
+        <label class="comfort-row"><span>画后检查<small>将新像素画交给看图服务检查，最多补画一次。</small></span><input type="checkbox" data-extra="review"></label>
+        <label class="comfort-row"><span>共创时看画布<small>点「轮到它」时将整个画布交给看图服务，只修改选区。</small></span><input type="checkbox" data-extra="canvas"></label>
+        <p class="hint" id="comfort-target"></p>
+        <p class="hint">独处记录和主动选题遵守主动联系、勿扰、联网与看图开关。关闭总开关会保留分项选择。更改后请保存。</p>
+        <h3>最近的生活记录</h3><p id="comfort-notes"></p>
+      </details>
+      <details class="group">
+        <summary>日记</summary>
+      <div class="field-row">
+        <label>每天写日记</label>
+        <input type="checkbox" id="set-diary">
+      </div>
+      <div class="field-row">
+        <label>几点写（0~23）</label>
+        <input type="number" id="set-diary-hour" min="0" max="23">
+      </div>
+      <div class="field-row">
+        <label>白天聊满多少句先写</label>
+        <input type="number" id="set-diary-min" min="3" max="200">
+      </div>
+      <div class="field-row">
+        <button id="btn-write-diary" class="mini">现在写一篇日记</button>
+      </div>
+      <p class="hint">到点（默认 22 点）写当天一篇；白天聊满上面的句数（默认 70）也会先写；夜里又聊了不少会补记。存在 data\diary.json，另存一份能直接读的 data\日记\日期.md</p>
+
+      </details>
+
+      <details class="group">
+        <summary>读本机文件</summary>
+      <div class="field-row">
+        <label>允许读取授权文件夹</label>
+        <input type="checkbox" id="set-fileaccess">
+      </div>
+      <div id="dir-list"></div>
+      <div class="field-row">
+        <button id="btn-add-dir" class="mini">添加允许读取的文件夹</button>
+      </div>
+      <div class="field-row">
+        <label>单个文件最大（KB）</label>
+        <input type="number" id="set-file-maxkb" min="1" max="1024">
+      </div>
+      <p class="hint">点 📎 或拖入文件，只授权这一个附件。支持文本、代码、PDF、Word、Excel、PowerPoint 等常见文档，也可以选图片。手动文档上限 16 MB，每次最多发送 8000 字，可先预览并附上问题。</p>
+
+      <div id="auto-dir-list"></div>
+      <button id="btn-add-auto-dir" class="mini">添加主动阅读文件夹</button>
+      <p class="hint">在聊天中点名读文件，需要把所在目录同时添加到「允许读取」和「主动阅读」。每次请点名一份。孩子自行选取时，只会读取主动阅读文件夹第一层的文本或文档，遵守上面的大小限制，每次分享最多 600 字。请选专门放分享材料的文件夹。</p>
+      </details>
+
+      <details class="group">
+        <summary>图片（画图 / 看图）</summary>
+      <div class="field-row">
+        <label>允许它画图</label>
+        <input type="checkbox" id="set-image-enabled">
+      </div>
+      <div class="field-row">
+        <label for="set-draw-mode">画图方式</label>
+        <select id="set-draw-mode"><option value="pixel">256×256 像素画（对话模型）</option><option value="pixel512">512×512 像素画（对话模型）</option><option value="image">原尺寸大图（图片模型）</option></select>
+      </div>
+      <p class="hint" id="pixel-hint">两档像素画均由对话模型提供画稿，在本机按所选尺寸绘制。基础画稿输出上限 480 token，开启精细画画后按模式提高，实际用量以服务商报告为准。手动画图遇到画稿格式问题会额外尝试一次。</p>
+      <div class="field-row">
+        <label>大图服务商</label>
+        <select id="set-image-provider"></select>
+      </div>
+      <div class="field-row">
+        <label>画图模型名</label>
+        <input type="text" id="set-image-model" placeholder="例如 Kwai-Kolors/Kolors-diffusers">
+      </div>
+      <div class="field-row">
+        <label>尺寸</label>
+        <select id="set-image-size">
+          <option value="1024x1024">方形 1024×1024</option>
+          <option value="1024x768">横 1024×768</option>
+          <option value="768x1024">竖 768×1024</option>
+        </select>
+      </div>
+      <div class="field-row">
+        <label>自主画图（每天尝试次数）</label>
+        <input type="checkbox" id="set-image-auto">
+        <input type="number" id="set-image-daily" min="0" max="10">
+      </div>
+      <p class="hint">这项上限只用于自主画图。发出生成请求就计一次，画成和失败都算。</p>
+      <div class="field-row">
+        <label>允许它看图（图会发给服务商）</label>
+        <input type="checkbox" id="set-image-vision">
+      </div>
+      <div class="field-row">
+        <label>看图用哪家（空=同大图服务商）</label>
+        <select id="set-image-vision-provider"></select>
+      </div>
+      <div class="field-row">
+        <label>看图模型（空=该服务商默认）</label>
+        <input type="text" id="set-image-vision-model" placeholder="例如 glm-4.6v-flash / Qwen/Qwen2.5-VL-72B-Instruct">
+      </div>
+      <p class="hint" id="image-hint">画图和看图默认关闭。打开后：你说"画一只猫"它就去画；你点 🖼 / 粘贴截图 / 拖图片进来，它就能看见。关闭看图时，单发图片只保存到本机；开启看图才把图片交给模型。图片存在 data\图片 里，会跟着备份；聊天记录只存路径，不存图片本身。</p>
+
+      </details>
+
+      <details class="group">
+        <summary>形象与桌面小人</summary>
+      <div class="field-row">
+        <label>在聊天窗里显示</label>
+        <input type="checkbox" id="set-avatar">
+      </div>
+      <div class="field-row">
+        <label>位置</label>
+        <select id="set-avatar-side">
+          <option value="right">右侧</option>
+          <option value="left">左侧</option>
+        </select>
+      </div>
+      <div class="field-row">
+        <label>大小</label>
+        <select id="set-avatar-size">
+          <option value="120">小</option>
+          <option value="160">中</option>
+          <option value="220">大</option>
+        </select>
+      </div>
+      <div class="field-row">
+        <label>表情来源</label>
+        <select id="set-avatar-expr">
+          <option value="keyword">关键词匹配（本地、瞬时、不多花钱）</option>
+          <option value="api">模型判断（更准，每条回复多一次小请求）</option>
+        </select>
+      </div>
+      <p class="hint">关键词：看回复里出现的字判情绪；模型判断：额外问一次模型，慢半秒左右但更准。两种都会在 8 秒后回到当前心情。</p>
+      <div class="field-row">
+        <label>桌面小人（透明悬浮）</label>
+        <input type="checkbox" id="set-pet">
+      </div>
+      <div class="field-row">
+        <label>桌面小人大/小</label>
+        <select id="set-pet-size">
+          <option value="120">小（120）</option>
+          <option value="160">中（160）</option>
+          <option value="200">大（200）</option>
+          <option value="280">特大（280）</option>
+        </select>
+      </div>
+      <p class="hint">右键桌面小人也能直接改大小；改完会自动挪回屏幕内，不会被屏幕边缘切掉。</p>
+      <div class="field-row">
+        <button id="btn-refresh-avatar" class="mini">重新加载形象</button>
+      </div>
+      <p class="hint">换成你自己的图：把 6 张透明背景图放进 data\形象\，文件名用 平静/开心/难过/害羞/困/惊讶（英文 idle/happy/sad/shy/sleepy/surprised 也认），png / webp / jpg / <b>gif 动图</b>都行。同名时优先用 png。放好后点上面的按钮，不用重启</p>
+
+      </details>
+
+      <details class="group">
+        <summary>上网</summary>
+      <div class="field-row">
+        <label>允许它上网（搜索 / 读网页）</label>
+        <input type="checkbox" id="set-web">
+      </div>
+      <div class="field-row">
+        <label>长时间没人陪时，它自己也能上网看看</label>
+        <input type="checkbox" id="set-web-auto">
+      </div>
+      <div class="field-row">
+        <label>搜索源</label>
+        <select id="set-web-provider">
+          <option value="bing">Bing 结果页（免钥匙，默认）</option>
+          <option value="tavily">Tavily（需要钥匙）</option>
+          <option value="serper">Serper（需要钥匙）</option>
+        </select>
+      </div>
+      <div class="field-row">
+        <label>搜索 API 钥匙（选 Bing 不用填）</label>
+        <input type="password" id="set-web-key" autocomplete="off" placeholder="留空则不修改">
+      </div>
+      <div class="field-row">
+        <label>它自己上网每天最多几次</label>
+        <input type="number" id="set-web-daily" min="0" max="20">
+      </div>
+      <div class="field-row">
+        <input id="set-web-test-q" type="text" placeholder="搜个词试试（先保存设置）">
+        <button id="btn-test-web" class="mini">试一下搜索</button>
+      </div>
+      <p id="web-test-result" class="hint"></p>
+      <div id="web-domain-list"></div>
+      <div class="field-row">
+        <button id="btn-clear-web-domains" class="mini">清除已允许的网站</button>
+      </div>
+      <p class="hint">你明确让它搜（说"搜一下 / 查一下 / 帮我搜"）时，它会直接读搜索结果的前几篇正文，不逐个问你；它自己上网时只读下面已允许的网站，没允许的只留标题摘要。关掉总开关就完全不联网。发给搜索引擎的只有它提炼的关键词，不会带你的原话和记忆；网页内容只当资料，不当成你说的话；搜到的 PDF / 文档只读标题摘要，读不到的站（很多门户站不让抓）会直接说没读到。</p>
+
+      </details>
+
+      <details class="group">
+        <summary>安静时段 / 情绪 / 朗读</summary>
+      <div class="field-row">
+        <label>勿扰（这个时段不主动找你）</label>
+        <input type="checkbox" id="set-quiet">
+      </div>
+      <div class="field-row">
+        <label>从几点到几点（0~23）</label>
+        <input type="number" id="set-quiet-from" min="0" max="23">
+        <input type="number" id="set-quiet-to" min="0" max="23">
+      </div>
+      <div class="field-row">
+        <label>太久不理它会有点失落</label>
+        <input type="checkbox" id="set-mooddrift">
+      </div>
+      <div class="field-row">
+        <label>太久不理它会闹别扭（不扣亲密度）</label>
+        <input type="checkbox" id="set-sulk">
+      </div>
+      <div class="field-row">
+        <label>让它念出声（系统自带语音，离线）</label>
+        <input type="checkbox" id="set-voice">
+      </div>
+      <div class="field-row">
+        <label>语速</label>
+        <input type="number" id="set-voice-rate" min="0.5" max="2" step="0.05">
+      </div>
+      <p class="hint">失落：48 小时不理它，每天掉 1 点亲密度（不会低于 0）。别扭：48 小时起它就不太主动了，但不会扣亲密度，你一开口就过去了。朗读用 Windows 自带语音，句子不出本机；有些系统没装中文语音就不出声。</p>
+
+      </details>
+
+      <details class="group">
+        <summary>数据与用量</summary>
+      <div id="usage-box" class="usage-box"></div>
+      <div class="field-row">
+        <label>备份保留天数</label>
+        <input type="number" id="set-backup-keep" min="1" max="90">
+      </div>
+      <div class="field-row">
+        <label>每几小时备份一次</label>
+        <input type="number" id="set-backup-every" min="1" max="24">
+      </div>
+      <div class="field-row">
+        <label>另存一份到另一个盘</label>
+        <input type="checkbox" id="set-backup-mirror">
+      </div>
+      <p id="backup-info" class="hint"></p>
+      <div class="field-row">
+        <button id="btn-export-chat" class="mini">导出聊天记录</button>
+        <button id="btn-export-diary" class="mini">导出日记</button>
+      </div>
+      <div class="field-row">
+        <button id="btn-export-pack" class="mini">导出记忆包（换电脑用）</button>
+        <button id="btn-import-pack" class="mini">导入记忆包</button>
+      </div>
+      <p class="hint">记忆包包含近期聊天、月份归档和成长数据。换机时请使用 0.10.41 或更新版本导入；同月归档会合并。图片文件需要另行复制，服务商钥匙需要重新填写。每次导入前会在 data\备份\导入前 保存一份备份。</p>
+
+      </details>
+
+      <div class="modal-actions">
+        <button id="btn-save-settings" class="primary">保存</button>
+        <button id="btn-close-settings">取消</button>
+      </div>
+      <p class="hint">程序旁边有 data 文件夹时，成长数据存在那里；没有则存在用户目录的 .ai-child 文件夹</p>
+    </div>
+  </div>
+
+  <script src="../core/image-size.js"></script>
+  <script src="renderer.js"></script>
+  <script src="room.js"></script>
+  <script src="workshop.js"></script>
+</body>
+</html>

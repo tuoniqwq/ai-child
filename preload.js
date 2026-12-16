@@ -1,0 +1,73 @@
+// preload.js - 安全桥：渲染进程与主进程之间的窄接口
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+contextBridge.exposeInMainWorld('child', {
+  getState: (consumePending) => ipcRenderer.invoke('get-state', consumePending),
+  historyMonths: () => ipcRenderer.invoke('history-months'),
+  historyPage: (month, cursor) => ipcRenderer.invoke('history-page', month, cursor),
+  sendMessage: (text) => ipcRenderer.invoke('send-message', text),
+  setName: (name) => ipcRenderer.invoke('set-name', name),
+  saveSettings: (settings) => ipcRenderer.invoke('save-settings', settings),
+  setActiveProvider: (id) => ipcRenderer.invoke('set-active-provider', id), // 点"默认"立刻生效
+  openExternal: (url) => ipcRenderer.invoke('open-external', url),
+  listModels: (req) => ipcRenderer.invoke('list-models', req),
+  pickFile: () => ipcRenderer.invoke('pick-file'),
+  onFileDrop: (cb) => {
+    document.addEventListener('drop', e => {
+      const file = e.dataTransfer?.files[0];
+      if (!e.isTrusted || !file) return;
+      e.preventDefault();
+      const filePath = webUtils.getPathForFile(file);
+      cb(() => filePath ? ipcRenderer.invoke('preview-dropped-file', filePath)
+        : Promise.resolve({ ok: false, reason: '读不到拖入文件的位置，请点回形针选择文件。' }));
+    });
+  },
+  readFile: (p) => ipcRenderer.invoke('read-file', p),
+  pickDir: () => ipcRenderer.invoke('pick-dir'),
+  writeDiaryNow: () => ipcRenderer.invoke('write-diary-now'),
+  testProvider: (id) => ipcRenderer.invoke('test-provider', id),
+  exportData: (kind) => ipcRenderer.invoke('export-data', kind),
+  avatarAssets: () => ipcRenderer.invoke('avatar-assets'),
+  avatarState: () => ipcRenderer.invoke('avatar-state'),
+  pat: () => ipcRenderer.invoke('pat'),
+  petDrag: (phase, screenX, screenY) => ipcRenderer.invoke('pet-drag', { phase, screenX, screenY }),
+  petMenu: () => ipcRenderer.invoke('pet-menu'),
+  petNoteAction: (action, id) => ipcRenderer.invoke('pet-note-action', action, id),
+  onPetNote: (cb) => ipcRenderer.on('child-pet-note', (_e, note) => cb(note)),
+  onPaperFocus: (cb) => ipcRenderer.on('child-paper-focus', (_e, note) => cb(note)),
+  paperHistoryLocation: note => ipcRenderer.invoke('paper-history-location', note),
+  webSearch: (query) => ipcRenderer.invoke('web-search', query),
+  proactiveNow: () => ipcRenderer.invoke('proactive-now'),
+  pickImage: () => ipcRenderer.invoke('pick-image'),
+  readImage: (rel, opts) => ipcRenderer.invoke('read-image', rel, opts),
+  workshop: {
+    wishes: () => ipcRenderer.invoke('workshop-wishes'),
+    pin: (id) => ipcRenderer.invoke('workshop-pin', id),
+    unpin: (id) => ipcRenderer.invoke('workshop-unpin', id),
+    plant: () => ipcRenderer.invoke('workshop-plant'),
+    tend: (action, value) => ipcRenderer.invoke('workshop-tend', action, value),
+    gallery: () => ipcRenderer.invoke('workshop-gallery'),
+    picture: (rel) => ipcRenderer.invoke('workshop-picture', rel),
+    savePicture: (edit) => ipcRenderer.invoke('workshop-save-picture', edit),
+    topics: () => ipcRenderer.invoke('workshop-topics'),
+    changeTopic: (action, value) => ipcRenderer.invoke('workshop-topic-change', action, value),
+    room: (action, value) => ipcRenderer.invoke('workshop-room', action, value),
+    paintTogether: (edit) => ipcRenderer.invoke('workshop-paint-together', edit),
+    onChanged: (cb) => ipcRenderer.on('child-workshop-changed', () => cb())
+  },
+  todosList: () => ipcRenderer.invoke('todos-list'),
+  todoDone: (id) => ipcRenderer.invoke('todo-done', id),
+  reminderRendered: (id) => ipcRenderer.invoke('reminder-rendered', id),
+  usageSummary: () => ipcRenderer.invoke('usage-summary'),
+  timelineData: () => ipcRenderer.invoke('timeline-data'),
+  teachFact: (text) => ipcRenderer.invoke('teach-fact', text),
+  onboardedDone: () => ipcRenderer.invoke('onboarded-done'),
+  exportPack: () => ipcRenderer.invoke('export-pack'),
+  importPack: () => ipcRenderer.invoke('import-pack'),
+  onNote: (cb) => ipcRenderer.on('child-note', (_e, msg) => cb(msg)),
+  onProactive: (cb) => ipcRenderer.on('child-proactive', (_e, msg) => cb(msg)),
+  onDelta: (cb) => ipcRenderer.on('chat-delta', (_e, chunk) => cb(chunk)),
+  onExpression: (cb) => ipcRenderer.on('child-expression', (_e, p) => cb(p)),
+  onReminder: (cb) => ipcRenderer.on('child-reminder', (_e, r) => cb(r)),
+  onImage: (cb) => ipcRenderer.on('child-image', (_e, p) => cb(p))
+});

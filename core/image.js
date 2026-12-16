@@ -1,0 +1,282 @@
+// image.js - 画图与看图
+// 画图：POST {baseUrl}/images/generations（OpenAI 兼容），返回 b64 或 url 都认
+// 看图：把图片作为 image_url 片段塞进聊天消息（多模态），不是单独接口
+// 这里只放规则与纯函数；网络与落盘由主进程调用
+const fs = require('fs');
+const path = require('path');
+const { localDateKey } = require('./util');
+
+// 128 用于继续编辑旧画，新画默认 256。
+const EDITABLE_PIXEL_SIZES = Object.freeze([128, 256, 512]);
+const DRAW_SIZES = ['1024x1024', '1024x768', '768x1024'];
+const IMAGE_MAX_BYTES = 8 * 1024 * 1024;   // 单张上限，防一次吃满内存
+const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif']);
+const IMAGE_DIR_NAME = '图片';   // data 下的目录名，全项目只有这一处定义
+
+const DEFAULT_IMAGE_CFG = {
+  drawMode: 'pixel',
+  pixelSize: 256,
+  enabled: false,          // 允许它画图（默认关，花钱的东西不默认开）
+  providerId: '',          // 用哪家的钥匙（空 = 第一家能用的）
+  model: '',               // 画图模型名
+  size: '1024x1024',
+  autonomous: false,       // 它自己也能画（每天有上限）
+  maxPerDay: 2,
+  vision: false,           // 允许它看图（默认关）
+  visionProviderId: '',    // 看图用哪家（留空沿用图像服务商，再取首家可用服务商）
+  visionModel: ''          // 空 = 用该服务商的默认模型
+};
+
+function cfgOf(raw) {
+  const d = Object.assign({}, DEFAULT_IMAGE_CFG, raw && typeof raw === 'object' ? raw : {});
+  const num = (v, lo, hi, def) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(lo, Math.min(hi, Math.round(n))) : def;
+  };
+  return {
+    drawMode: d.drawMode === 'image' ? 'image' : 'pixel',
+    pixelSize: d.pixelSize === 512 ? 512 : DEFAULT_IMAGE_CFG.pixelSize,
+    enabled: d.enabled === true,
+    providerId: String(d.providerId || '').trim().slice(0, 40),
+    model: String(d.model || '').trim().slice(0, 80),
+    size: DRAW_SIZES.includes(d.size) ? d.size : '1024x1024',
+    autonomous: d.autonomous === true,
+    maxPerDay: num(d.maxPerDay, 0, 10, 2),
+    vision: d.vision === true,
+    visionProviderId: String(d.visionProviderId || '').trim().slice(0, 40),
+    visionModel: String(d.visionModel || '').trim().slice(0, 80)
+  };
+}
+
+// 判断这句话是不是"要它画一张"：只是关键词先筛，跟"提醒/联网"同一套做法
+const DRAW_WORDS = /(画|绘)(一|个|张|幅|下|只|条|幅)|给我画|帮我画|能不能画|可以画|画张|画幅/;
+const DRAW_COMMAND = /^(?:(?:请你?|帮我|给我|麻烦你|我想让你|能不能)\s*)*(?:画图|绘图|生成(?:一[张幅个])?(?:图片|图像|插画|照片)|(?:画|绘制)(?:一[张幅个])?(?:图片|插画|图像))(?=$|[\s:：，,。！？!?]|(?:一|一个|一只|一朵|关于|内容|主题|描绘|上面|里面|给我|画面))/;
+const GENERATE_SUBJECT = /^(?:(?:请你?|帮我|给我|麻烦你)\s*)*生成(?:一[张幅个])(.+?)(?:的)?(?:图片|图像|插画|照片)[。！!]?$/;
+// 明确说“你画的”可以往前找；只说“这张图”时，以最近提到的图片为准。
+function artworkQuestion(text) {
+  const s = String(text || '').trim();
+  if (!s || DRAW_COMMAND.test(s) || GENERATE_SUBJECT.test(s)) return '';
+  if (/重(?:新)?画|再画|另画|再给我画|(?:照着|仿照|参照).{0,40}画/.test(s)) return '';
+  if (/^(?:请你?|你能不能|你能|你可以|能不能|可以|麻烦你|我想让你|你)?\s*(?:(?:给我|帮我)画(?![的过了])|(?:画|绘制)(?:一[张幅个只]|个|张|幅|只))/.test(s)) return '';
+  if (!/什么|啥|哪|怎|多少|几[个只种朵]|吗|么|[？?]|是不是|有没|记得|识别|认[得出]|看[懂清看]|看一下|介绍|描述|解释|说说|讲讲|画的内容/.test(s)) return '';
+  if (/(?:你|自己)(?:自己|刚刚|刚才|刚|之前|上次|以前|给我|帮我|亲手|最近|都|到底|是|在){0,5}(?:画(?:的|了|过|完|出|什么|啥)|绘制的)/.test(s) ||
+      /(?:你(?:自己)?的|刚才的|上(?:一)?[张幅]的?)作品|刚(?:刚|才)?(?:给我|帮我)?画的/.test(s)) return 'own';
+  if (/(?:这|那|上(?:一)?)(?:一)?[张幅个](?:像素)?(?:图|画)|(?:图|画)(?:上|中|里面|里)(?:面)?(?:是|有|画|的)|^画的(?:是)?(?:什么|啥)/.test(s)) return 'shown';
+  return '';
+}
+
+const generatedImagePath = value => typeof value === 'string' && /^(?:图片[\\/])?(?:像素画|画)-[^\\/:]+\.(?:png|jpe?g|webp|gif)$/i.test(value);
+const stopDrawing = /(?:不要|不用|不需要|不必|不许|不准|别(?!忘)|停止|取消|暂停|不想(?:让你|要你)?|没(?:让|叫)你)\s*(?:再|继续|现在|给我|为我|帮我|替我|去|开始|让你|你|重复|自动|主动|自己|这次|马上|着急|急着|尝试|重新|任何|进行){0,8}\s*(?:画|绘|生成(?:一[张幅个])?[^，,。！？!?\n]{0,30}?(?:图片|图像|插画))/;
+function cancelsDrawing(text) {
+  return stopDrawing.test(String(text || '')) || /(?:先|暂时)?不画了|(?:画图|绘图)(?:任务)?(?:先)?(?:取消|暂停|停止)/.test(String(text || ''));
+}
+function subjectKey(text) {
+  return String(text || '').trim().toLowerCase().replace(/\s+/gu, '').replace(/^(?:一[只张幅朵个条棵])/, '').replace(/[。！!\s]+$/u, '');
+}
+
+function drawingStopped(store, subject, time, now = new Date(), includePause = true) {
+  const key = subjectKey(subject);
+  const stops = store.emotion?.drawingStops;
+  return Array.isArray(stops) && stops.some(stop => stop?.key === key &&
+    (Date.parse(time) || 0) <= stop.before && (!stop.until || (includePause && now.getTime() < stop.until)));
+}
+
+function simpleDrawCancellation(text) {
+  const s = String(text || '').trim().replace(/[。！!]+$/, '');
+  return s.length <= 50 && !/[，,；;？?\n]|但|不过|而是|告诉|解释|回答|聊聊|讲个/.test(s) && /^(?:我(?:说了|说过)?|请你?|这次|现在|以后|今后|先|暂时|你){0,6}\s*(?:不要|不用|不需要|不必|不许|不准|别|停止|取消|暂停|不画了)/.test(s) && cancelsDrawing(s);
+}
+
+function recentArtwork(text, messages, now = new Date()) {
+  let kind = artworkQuestion(text);
+  if (!kind && /(?:昨天|前天|今天|上次|之前).{0,6}画(?:的|过的)/.test(text) && /[？?]|什么|哪|颜色|描述|说说/.test(text)) kind = 'own';
+  if (!kind && messages.at(-1)?.role === 'assistant' && generatedImagePath(messages.at(-1)?.image) &&
+      /^(?:这是什么|这是啥|(?:这|它|背景|那只|这只|这朵).{0,14}(?:什么颜色|有几个|有几只))[呢吗呀？?。]*$/.test(String(text).trim())) kind = 'shown';
+  if (!kind) return null;
+  const lastImage = messages.findLast(m => m?.image);
+  const pointsAtPicture = /(?:这|那)(?:一)?(?:张|幅)(?:图|画|图片)?(?:是你|是不是你)/.test(text);
+  if (kind === 'shown' || pointsAtPicture) {
+    if (generatedImagePath(lastImage?.image)) return messages.findLast(m => m?.role === 'assistant' && m.image === lastImage.image) || {image:lastImage.image};
+    return pointsAtPicture ? { reason:'这张图没有和我的作画记录对上，暂时不能确定作者。' } : null;
+  }
+  let works = messages.filter(m => m?.role === 'assistant' && generatedImagePath(m.image));
+  const day = String(text).match(/前天|昨天|今天/);
+  if (day) {
+    const date = new Date(now);
+    date.setDate(date.getDate() - ({前天:2, 昨天:1, 今天:0})[day[0]]);
+    works = works.filter(m => m.time && localDateKey(new Date(m.time)) === localDateKey(date));
+  }
+  const requested = String(text).match(/画(?:过的|的)\s*(?:(?:那|这|一)[幅张只个朵])?([\p{L}\d]{1,45}?)(?=是|有几|有多|上面|里面|画面|什么|颜色|[的，,。？?]|$)/u);
+  const subject = requested?.[1]?.replace(/^(?:一[只朵个张幅]|那[只朵个张幅])/, '').replace(/[呢吗啊呀吧]+$/, '');
+  const named = subject && !/^(?:什么|啥|是|有|怎么|哪|吗|么|图|画|作品|图片|那张|这张)/.test(subject);
+  if (named) works = works.filter(m => String(m.drawingSubject || m.content || '').includes(subject));
+  if (day || named) {
+    works = [...new Map(works.map(m => [m.image, m])).values()];
+    if (!works.length) return {reason:'最近的作画记录里没有对上这个画题或日期。可以从聊天记录点开那张画，再选「就这张画提问」。'};
+    if (works.length > 1 && !/最近一[幅张]|最后一[幅张]/.test(text)) return {reason:'有好几张画符合。请点开想问的那张，再选「就这张画提问」。'};
+  }
+  return works.at(-1) || {};
+}
+
+function artworkMemoryReply(item, reason) {
+  if (item.reason) return item.reason;
+  if (!item.image) return '这段聊天里还没找到我以前画的图。';
+  const subject = String(item.drawingSubject || '').trim().slice(0, 200);
+  const caption = String(item.content || '').trim().slice(0, 180);
+  const record = subject ? '我当时要画的是“' + subject + '”。' :
+    caption ? '我当时的配文是“' + caption + '”。' : '记录里只留下了这张画的文件名。';
+  return record + reason + '，这次没能看图核对细节。';
+}
+function looksLikeDrawAsk(text) {
+  const s = String(text || '');
+  if (!s) return false;
+  if (cancelsDrawing(s)) return false;
+  if (/^(?:请)?画[\p{Script=Han}][！!。]?$/u.test(s.trim()) && !/画[家质展册板布廊室法风笔作面图了过完好画吧呢的得师]/u.test(s)) return true;
+  if (DRAW_COMMAND.test(s.trim()) || GENERATE_SUBJECT.test(s.trim())) return true;
+  if (/^(?:谢谢|多谢|感谢).{0,40}(?:画的|画了|画过)|^(?:(?:昨天|前天|今天|刚才|刚刚|上次|之前)你|你(?:昨天|前天|今天|刚才|刚刚|上次|之前)?)(?:(?:给|帮|为)我)?(?:画了|画过|已经画|画的)/u.test(s.trim())) return false;
+  if (artworkQuestion(s)) return false;
+  if (!DRAW_WORDS.test(s)) return false;
+  // 排除"画风怎么样""这句话怎么画"这类不是要图的问法
+  if (/画风|画法|怎么画|画得|画家|动画|漫画|画画课/.test(s) && !/(一张|一幅|画只|画个|画张|给我画|帮我画)/.test(s)) return false;
+  // "画个圈/画条线/画个表格"通常是要文字示意，不该去调按张计费的接口
+  if (/画(一?[个条张幅])?\s*(圈|线|表格|流程图|示意图|结构图|框图|脑图|思维导图|折线|时间线|坐标)/.test(s)) return false;
+  return true;
+}
+
+// 从"给我画一只在雨里的猫"里抠出画什么：去掉请求动词与语气词
+function drawSubject(text) {
+  let s = String(text || '').trim();
+  const generated = s.match(GENERATE_SUBJECT);
+  if (generated) return generated[1].trim().slice(0, 200);
+  if (DRAW_COMMAND.test(s)) return s.replace(DRAW_COMMAND, '').replace(/^[\s：:，,]+|[\s。！？!?]+$/g, '').slice(0, 200);
+  s = s.replace(/^(?:(?:请你?|帮我|给我|能不能|可以|能|麻烦你?)\s*)+/, '');
+  s = s.replace(/^(?:画图|生成(?:一张)?图片|绘图)\s*[：:]\s*|^(?:画一张|画一幅|画一个|画一只|画条|画张|画幅|画个|画一画|画一下|画下|画吧|画)/, '');
+  s = s.replace(/[。！？!?，,、\s]+$/g, '').trim();
+  return s.slice(0, 200);
+}
+
+function buildGenBody({ prompt, model, size }) {
+  if (/^agnes-image-2\.[15]-flash$/i.test(model)) {
+    const ratio = { '1024x768': '4:3', '768x1024': '3:4' }[size] || '1:1';
+    return { model, prompt: String(prompt || '').slice(0, 1000), size: '1K', ratio, return_base64: true };
+  }
+  return {
+    model: String(model || ''),
+    prompt: String(prompt || '').slice(0, 1000),
+    n: 1,
+    size: DRAW_SIZES.includes(size) ? size : '1024x1024',
+    response_format: 'b64_json'
+  };
+}
+
+// 各家回包不一样：OpenAI/智谱是 data[]，硅基流动是 images[]，都可能给 url 而不是 base64
+function extractImage(data) {
+  if (!data || typeof data !== 'object') return null;
+  const first = (Array.isArray(data.data) && data.data[0]) || (Array.isArray(data.images) && data.images[0]) || data;
+  // 极小的图（1x1 PNG 的 base64 只有 92 字符）也要认，所以门槛放到 40
+  if (typeof first.b64_json === 'string' && first.b64_json.length >= 40) return { b64: first.b64_json };
+  if (typeof first.url === 'string' && /^https?:\/\//i.test(first.url)) return { url: first.url };
+  return null;
+}
+
+// data:image/png;base64,xxxx → {mime, buf}
+function decodeDataUrl(dataUrl) {
+  const s = String(dataUrl || '');
+  if (s.length > Math.ceil(IMAGE_MAX_BYTES / 3) * 4 + 4096) return null;
+  const m = s.match(/^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!m) return null;
+  const buf = Buffer.from(m[2].replace(/\s/g, ''), 'base64');
+  if (!buf.length || buf.length > IMAGE_MAX_BYTES) return null;
+  return { mime: m[1].toLowerCase(), buf };
+}
+
+function extForMime(mime) {
+  const m = String(mime || '').toLowerCase();
+  if (m.includes('png')) return '.png';
+  if (m.includes('webp')) return '.webp';
+  if (m.includes('gif')) return '.gif';
+  return '.jpg';
+}
+
+function toDataUrl(buf, mime) {
+  return 'data:' + (mime || 'image/jpeg') + ';base64,' + (Buffer.isBuffer(buf) ? buf : Buffer.from(buf)).toString('base64');
+}
+
+function storedImageRoot(imageDir) {
+  const expected = path.join(fs.realpathSync(path.dirname(imageDir)), path.basename(imageDir));
+  if (!fs.lstatSync(imageDir).isDirectory() || path.relative(expected, fs.realpathSync(imageDir))) {
+    throw new Error('图片目录位置已改变');
+  }
+  return expected;
+}
+
+// 存进 data/图片/：画-20261206-161500.png；同名就加 -2、-3
+// 异步写：单张最大 8MB，同步写会把主进程卡 10~30ms
+async function saveImage(imageDir, buf, ext, now = new Date(), prefix = '画') {
+  fs.mkdirSync(imageDir, { recursive: true });
+  storedImageRoot(imageDir);
+  const pad = (n) => String(n).padStart(2, '0');
+  const stamp = now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + '-' + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds());
+  const safeExt = IMAGE_EXTS.has(String(ext || '').toLowerCase()) ? String(ext).toLowerCase() : '.png';
+  const stem = String(prefix || '画') + '-' + stamp;
+  for (let index = 1; ; index++) {
+    const name = stem + (index === 1 ? '' : '-' + index) + safeExt;
+    const abs = path.join(imageDir, name);
+    let file;
+    try {
+      file = await fs.promises.open(abs, 'wx');
+    } catch (e) {
+      if (e.code === 'EEXIST') continue;
+      throw e;
+    }
+    try {
+      try { await file.writeFile(buf); } finally { await file.close(); }
+    } catch (e) {
+      try {
+        storedImageRoot(imageDir);
+        await fs.promises.unlink(abs);
+      } catch { /* 保留原写入错误。 */ }
+      throw e;
+    }
+    return { abs, rel: relFor(name) };
+  }
+}
+
+// 读图只允许在 图片 目录里（防这条通道被当成任意文件读取）
+// 文件名 → 存进聊天记录里的相对路径（统一用正斜杠）
+function relFor(name) {
+  return IMAGE_DIR_NAME + '/' + String(name).replace(/\\/g, '/');
+}
+
+function isInsideDir(dir, target) {
+  try {
+    const base = path.resolve(dir);
+    const full = path.resolve(dir, target);
+    return full === base || full.startsWith(base + path.sep);
+  } catch (e) {
+    return false;
+  }
+}
+
+// 把图片塞进最后一条用户消息，变成多模态消息（不动历史里的纯文本）
+function attachImage(messages, dataUrl) {
+  const out = (Array.isArray(messages) ? messages : []).map(m => Object.assign({}, m));
+  for (let i = out.length - 1; i >= 0; i--) {
+    if (out[i].role !== 'user') continue;
+    out[i] = {
+      role: 'user',
+      content: [
+        { type: 'text', text: String(out[i].content || '（看看这张图）') },
+        { type: 'image_url', image_url: { url: dataUrl } }
+      ]
+    };
+    break;
+  }
+  return out;
+}
+
+module.exports = {
+  DEFAULT_IMAGE_CFG, EDITABLE_PIXEL_SIZES, DRAW_SIZES, IMAGE_MAX_BYTES, cfgOf,
+  subjectKey, drawingStopped, looksLikeDrawAsk, simpleDrawCancellation, drawSubject, recentArtwork, artworkMemoryReply, generatedImagePath, artworkQuestion, buildGenBody, extractImage,
+  decodeDataUrl, extForMime, toDataUrl, saveImage, isInsideDir, attachImage,
+  IMAGE_DIR_NAME, relFor, storedImageRoot
+};

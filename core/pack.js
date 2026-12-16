@@ -1,0 +1,226 @@
+// pack.js - 换机迁移：把"记忆"打包成一个 JSON（不含钥匙），导入前先校验
+// 只带成长数据，不带 settings.json —— 钥匙是这台机器加密的，换个机器解不开，
+// 带过去只会带来"钥匙明明填了却用不了"的困惑。
+const fs = require('fs');
+const path = require('path');
+const { archiveName, mergeArchives, formatRecord, digest, archiveLinesWithinLimit } = require('./archive-text');
+const { normalizeUsageDay, localDateKey } = require('./util');
+const { localMonth } = require('./historyview');
+const { WORKSHOP_FILE, validWorkshop } = require('./workshop');
+
+const PACK_FILES = [
+  'persona.json', 'emotion.json', 'memory.json', 'diary.json', 'profile.json',
+  'reminders.json', 'monologue.json', 'promises.json', 'chat-history.json', 'usage.json', WORKSHOP_FILE
+];
+const PACK_APP = 'ai-child';
+const PACK_VERSION = 2;
+const MAX_PACK_BYTES = 50 * 1024 * 1024;
+const supported = n => PACK_FILES.includes(n) || archiveName(n);
+
+function archiveFolder(dir, create) {
+  const folder = path.join(dir, '归档');
+  const st = fs.lstatSync(folder, { throwIfNoEntry:false });
+  if (!st && !create) return null;
+  if (!st) fs.mkdirSync(folder);
+  if (!fs.lstatSync(folder).isDirectory() || fs.realpathSync(folder) !== path.join(fs.realpathSync(dir), '归档')) throw new Error('聊天归档路径无效');
+  return folder;
+}
+
+function targetPath(dir, name) {
+  const target = archiveName(name) ? path.join(archiveFolder(dir, true), path.basename(name)) : path.join(dir, name);
+  const stat = fs.lstatSync(target, { throwIfNoEntry:false });
+  if (stat && !stat.isFile()) throw new Error(name + ' 不是普通文件');
+  return target;
+}
+
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const strings = value => Array.isArray(value) && value.every(x => typeof x === 'string');
+const entries = (items, valid) => Array.isArray(items) && items.every(x => record(x) && valid(x));
+const txt = (item, key) => typeof item[key] === 'string';
+const SHAPES = {
+  'chat-history.json': d => entries(d.messages, m => ['user', 'assistant'].includes(m.role) && txt(m, 'content')),
+  'memory.json': d => entries(d.facts, f => txt(f, 'content'))
+    && (d.summary === undefined || txt(d, 'summary'))
+    && (d.events === undefined || entries(d.events, e => txt(e, 'date') && txt(e, 'text'))),
+  'diary.json': d => entries(d.entries, e => txt(e, 'date') && txt(e, 'content')),
+  'reminders.json': d => entries(d.items, r => txt(r, 'id') && txt(r, 'text') && txt(r, 'dueAt')),
+  'promises.json': d => entries(d.items, p => txt(p, 'text') && txt(p, 'dueAt')),
+  'monologue.json': d => entries(d.items, i => txt(i, 'text')),
+  'profile.json': d => strings(d.notes),
+  'persona.json': d => strings(d.traits) && txt(d, 'speechStyle'),
+  'emotion.json': d => Number.isFinite(Number(d.intimacy)) && entries(d.timeline, () => true),
+  'usage.json': d => record(d.days) && Object.values(d.days).every(record),
+  [WORKSHOP_FILE]: validWorkshop
+};
+const decoded = new WeakMap();
+function readPackEntry(pack, name) {
+  let cache = decoded.get(pack);
+  if (!cache) { cache = new Map(); decoded.set(pack, cache); }
+  const raw = pack.files[name], hit = cache.get(name);
+  if (hit && hit.raw === raw) return hit.value;
+  const value = JSON.parse(raw);
+  cache.set(name, { raw, value });
+  return value;
+}
+
+function packForExport(store) {
+  const files = {};
+  const folder = archiveFolder(store.dir, false);
+  const archives = folder ? fs.readdirSync(folder).map(n => '归档/' + n).filter(archiveName).sort() : [];
+  let size = 0;
+  for (const name of [...PACK_FILES, ...archives]) {
+    try {
+      const file = targetPath(store.dir, name);
+      size += fs.statSync(file).size;
+      if (size > MAX_PACK_BYTES) throw new Error('记忆包超过可导入的 50 MB 上限');
+      files[name] = fs.readFileSync(file, 'utf8');
+    } catch (err) {
+      if (archiveName(name) || err.code !== 'ENOENT') throw new Error('无法读取 ' + name + '：' + err.message);
+    }
+  }
+  const pack = {
+    app: PACK_APP,
+    version: PACK_VERSION,
+    exportedAt: new Date().toISOString(),
+    note: 'AI 孩子的记忆包，请用 0.10.41 或更新版本导入。图片文件需要另行复制，服务商钥匙需要重新填写。',
+    files
+  };
+  const checked = validatePack(pack);
+  if (!checked.ok) throw new Error('无法导出：' + checked.reason);
+  return pack;
+}
+
+function validatePack(obj) {
+  if (!obj || typeof obj !== 'object') return { ok: false, reason: '这不是一个记忆包' };
+  if (obj.app !== PACK_APP) return { ok: false, reason: '这不是 AI 孩子的记忆包' };
+  if (!obj.files || typeof obj.files !== 'object' || Array.isArray(obj.files)) return { ok: false, reason: '包里没有数据' };
+  const names = Object.keys(obj.files);
+  if (!names.length) return { ok: false, reason: '包里没有数据' };
+  if (names.some(n => /^归档[\\/]/.test(n) && !archiveName(n))) return { ok:false, reason:'包内归档文件名无效' };
+  const known = names.filter(supported);
+  if (!known.length) return { ok: false, reason: '包里没有支持的数据文件' };
+  for (const n of known) {
+    const raw = obj.files[n];
+    if (typeof raw !== 'string') return { ok: false, reason: n + ' 不是文本' };
+    if (archiveName(n)) {
+      if (!archiveLinesWithinLimit(raw)) return { ok:false, reason:n + ' 有一行超过 16 MB，请在文本编辑器里拆行后再导入' };
+      continue;
+    }
+    let parsed;
+    try { parsed = readPackEntry(obj, n); } catch (e) { return { ok: false, reason: n + ' 内容坏了（不是合法 JSON）' }; }
+    const shape = SHAPES[n];
+    if (!record(parsed) || !shape(parsed)) return { ok: false, reason: n + ' 结构不对（可能不是这个程序导出的包）' };
+    if (n === 'chat-history.json') {
+      for (const m of parsed.messages) {
+        // 短消息即使逐字转义也不会越界，避免给整份历史重复编码。
+        if (m.content.length < 1024 * 1024) continue;
+        if (!archiveLinesWithinLimit(formatRecord(m, new Map()).text)) {
+          return { ok:false, reason:localMonth(m.time) + ' 近期消息归档后单行超过 16 MB' };
+        }
+      }
+    }
+  }
+  return { ok: true, count: known.length, files: known };
+}
+
+const JOURNAL = '.ai-child-import-journal.json';
+
+function cleanWorkDir(dir) {
+  try { fs.rmSync(dir, { recursive: true, force: true }); }
+  catch (err) { console.log('[导入] 临时目录暂未清理：' + err.message); }
+}
+function recoverImport(dir) {
+  const journal = path.join(dir, JOURNAL);
+  let raw;
+  try { raw = fs.readFileSync(journal, 'utf8'); }
+  catch (err) { if (err.code === 'ENOENT') return; throw err; }
+  const { folder, files } = JSON.parse(raw);
+  if (!/^\.import-work-[a-zA-Z0-9]{6}$/.test(folder) || !Array.isArray(files)
+      || !files.every(f => record(f) && supported(f.name) && typeof f.existed === 'boolean')) {
+    throw new Error('导入恢复记录无效，已保留原件');
+  }
+  const work = path.join(dir, folder);
+  if (!fs.lstatSync(work).isDirectory()) throw new Error('导入恢复目录无效');
+  for (const { name, existed } of files) {
+    const base = path.join(work, path.basename(name));
+    if (fs.existsSync(base + '.new')) continue;
+    const target = targetPath(dir, name);
+    if (existed) {
+      const restore = base + '.restore';
+      fs.copyFileSync(base + '.old', restore);
+      fs.renameSync(restore, target);
+    } else {
+      fs.rmSync(target, { force: true });
+    }
+  }
+  fs.unlinkSync(journal);
+  cleanWorkDir(work);
+}
+function applyPack(store, obj) {
+  const checked = validatePack(obj);
+  if (!checked.ok) return checked;
+  const journal = path.join(store.dir, JOURNAL);
+  let work;
+  let started = false;
+  try {
+    if (fs.existsSync(journal)) throw new Error('已有一次导入等待重启恢复');
+    work = fs.mkdtempSync(path.join(store.dir, '.import-work-'));
+    const files = [];
+    const writes = new Map(checked.files.map(n => [n, obj.files[n]]));
+    if (writes.has('usage.json')) {
+      const usage = readPackEntry(obj, 'usage.json');
+      const days = Object.fromEntries(Object.entries(usage.days).map(([date,day]) => [date, normalizeUsageDay(day)]));
+      // 用量历史随包迁移。当天的增强额度仅属于本机，不能被旧包清零或抬高。
+      const today = localDateKey(new Date());
+      const local = store.usage?.extras;
+      const extras = local?.date === today ? {date:today, used:local.used} : undefined;
+      writes.set('usage.json', JSON.stringify({ ...usage, days, extras }));
+    }
+    // 新包替换近期对话前，先把接收端独有的原话放入同一笔事务的月份归档。
+    if (obj.version >= 2 && writes.has('chat-history.json')) {
+      const incoming = readPackEntry(obj, 'chat-history.json').messages;
+      const messageKey = m => typeof m.archiveId === 'string' && m.archiveId ? 'id:' + m.archiveId : digest(m);
+      const counts = new Map(), occurrences = new Map(), groups = new Map();
+      for (const m of incoming) { const key = messageKey(m); counts.set(key, (counts.get(key) || 0) + 1); }
+      for (const m of store.history?.messages || []) {
+        const key = messageKey(m);
+        const block = formatRecord(m, occurrences);
+        if (counts.get(key)) { counts.set(key, counts.get(key) - 1); continue; }
+        const name = '归档/' + localMonth(m.time) + '.md';
+        if (!archiveLinesWithinLimit(block.text)) throw new Error(name + ' 单行超过 16 MB，已停止导入');
+        if (!groups.has(name)) groups.set(name, []);
+        groups.get(name).push(block.text);
+      }
+      for (const [name, blocks] of groups) writes.set(name, mergeArchives(writes.get(name) || '', blocks.join('')));
+    }
+    for (const [name, raw] of writes) {
+      const target = targetPath(store.dir, name);
+      const base = path.join(work, path.basename(name));
+      let existed = true;
+      try { fs.copyFileSync(target, base + '.old'); }
+      catch (err) { if (err.code !== 'ENOENT') throw err; existed = false; }
+      const value = archiveName(name) && existed ? mergeArchives(fs.readFileSync(base + '.old','utf8'), raw) : raw;
+      fs.writeFileSync(base + '.new', value, 'utf8');
+      files.push({ name, existed });
+    }
+    const recordPath = path.join(work, 'journal.tmp');
+    fs.writeFileSync(recordPath, JSON.stringify({ folder: path.basename(work), files }), 'utf8');
+    fs.renameSync(recordPath, journal);
+    started = true;
+    for (const { name } of files) fs.renameSync(path.join(work, path.basename(name) + '.new'), targetPath(store.dir, name));
+    fs.unlinkSync(journal); // 所有文件均已替换，从这一刻起使用新数据。
+  } catch (err) {
+    try {
+      if (started) recoverImport(store.dir);
+      else if (work) cleanWorkDir(work);
+    } catch (restoreError) {
+      store.locked = true;
+      return { ok: false, partial: true, reason: '导入中断，已暂停保存。重启时将恢复原件：' + restoreError.message };
+    }
+    return { ok: false, reason: '导入未完成，原数据已保留：' + err.message };
+  }
+  cleanWorkDir(work);
+  return { ok: true, written: checked.files };
+}
+
+module.exports = { PACK_FILES, MAX_PACK_BYTES, packForExport, validatePack, applyPack, recoverImport, readPackEntry };

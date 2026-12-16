@@ -1,0 +1,711 @@
+(() => {
+  const api = window.child.workshop;
+  const modal = $('workshop-modal');
+  const status = $('workshop-status');
+  let activeTab = 'wishes', revision = 0, priorFocus = null;
+  const visible = () => !modal.classList.contains('hidden');
+  const currentTab = (turn, name) => turn === revision && visible() && activeTab === name;
+
+  function tell(text) { status.textContent = text; }
+
+  function control(label, onClick) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'mini';
+    el.textContent = label;
+    el.addEventListener('click', onClick);
+    return el;
+  }
+
+  async function show(name, original) {
+    const wasOpen = visible();
+    if (!wasOpen) priorFocus = document.activeElement;
+    openModal('workshop-modal');
+    activeTab = name;
+    const turn = ++revision;
+    for (const tab of modal.querySelectorAll('[data-room]')) {
+      tab.setAttribute('aria-pressed', String(tab.dataset.room === name));
+      $('room-' + tab.dataset.room).classList.toggle('hidden', tab.dataset.room !== name);
+    }
+    tell('');
+    if (!wasOpen) modal.querySelector('[data-room="' + name + '"]').focus();
+    try {
+      if (name === 'wishes') await refreshWishes(turn);
+      if (name === 'plant') {
+        const plant = await api.plant();
+        if (turn === revision && visible()) renderPlant(plant);
+      }
+      if (name === 'paint') {
+        await openGallery(turn, original);
+        if (currentTab(turn,'paint') && paintCompletion) tell(paintCompletion);
+      }
+      if (name === 'topics') await refreshTopics(turn);
+      if (name === 'home') await changeRoom('visit', undefined, turn);
+    } catch (e) { if (turn === revision && visible()) tell(friendlyError(e)); }
+  }
+
+  function hide() {
+    revision++;
+    closeModal('workshop-modal');
+    if (priorFocus && priorFocus.offsetParent) priorFocus.focus();
+    else $('btn-workshop').focus();
+  }
+
+  $('btn-workshop').addEventListener('click', () => show('wishes'));
+  $('workshop-close').addEventListener('click', hide);
+  modal.addEventListener('click', e => { if (e.target === modal) hide(); });
+  for (const tab of modal.querySelectorAll('[data-room]')) tab.addEventListener('click', () => show(tab.dataset.room));
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && visible() && $('image-modal').classList.contains('hidden')) {
+      hide();
+      e.stopImmediatePropagation();
+    }
+  }, true);
+
+  $('image-workshop').addEventListener('click', e => {
+    e.stopPropagation();
+    const original = $('image-modal').dataset.rel;
+    closeModal('image-modal');
+    if (!$('history-modal').classList.contains('hidden')) closeHistory();
+    show('paint', original);
+  });
+
+  const stateLabel = {waiting:'想画',failed:'这次没画成',finished:'已画好'};
+  function wishCard(item, pinned) {
+    const row = document.createElement('article');
+    row.className = 'wish-card';
+    const head = document.createElement('div');
+    head.className = 'workshop-row';
+    const title = document.createElement('strong');
+    title.textContent = item.subject;
+    head.appendChild(title);
+    const paused = item.status !== 'finished' && item.pausedUntil > Date.now();
+    if (pinned || paused) {
+      const label = document.createElement('span');
+      label.className = 'wish-status';
+      label.textContent = paused ? '已暂停，到 ' + new Date(item.pausedUntil).toLocaleString('zh-CN') + ' 恢复' : stateLabel[item.status];
+      head.appendChild(label);
+    }
+    const quote = document.createElement('p');
+    quote.textContent = item.quote;
+    row.append(head,quote);
+    const actions = document.createElement('div');
+    actions.className = 'workshop-row';
+    if (!pinned) actions.append(control('钉住', async () => changePin(item.id,true)));
+    else {
+      if (item.status !== 'finished') actions.append(control('画这张', () => {
+        if (sendBtn.disabled || readingAttachment || readingImage) { tell('请等当前聊天或附件准备结束。'); return; }
+        if (!settings?.image?.enabled) { tell('请先在设置里开启画图。'); return; }
+        hide();
+        send('画图：' + item.subject);
+      }));
+      else if (isPixelDrawing(item.image)) actions.append(control('一起画', () => show('paint',item.image)));
+      actions.append(control('取消钉住', async () => changePin(item.id,false)));
+    }
+    row.append(actions);
+    if (item.image) {
+      const thumb = document.createElement('div');
+      thumb.className = 'chat-img-holder';
+      thumb.dataset.rel = item.image;
+      thumb.textContent = '正在载入图片…';
+      row.append(thumb);
+      if (thumbObserver) thumbObserver.observe(thumb);
+      else loadThumbInto(thumb,item.image);
+    }
+    return row;
+  }
+
+  function renderWishes(result) {
+    const cards = $('wish-cards');
+    for (const holder of cards.querySelectorAll('[data-rel]')) thumbObserver?.unobserve(holder);
+    cards.replaceChildren(...result.wishes.slice().reverse().map(item => wishCard(item,true)));
+    if (!result.wishes.length) cards.textContent = '还没有钉住的想法。';
+    const list = $('wish-suggestions');
+    list.replaceChildren(...result.suggestions.map(item => wishCard(item,false)));
+    if (!result.suggestions.length) list.textContent = '等它在聊天里提起想画的东西，就会出现在这里。';
+  }
+
+  async function refreshWishes(turn = revision) {
+    const result = await api.wishes();
+    if (currentTab(turn,'wishes')) renderWishes(result);
+  }
+
+  async function changePin(id, pin) {
+    const turn = revision;
+    try {
+      const result = await (pin ? api.pin(id) : api.unpin(id));
+      if (turn !== revision || !visible()) return;
+      renderWishes(result);
+      tell(pin ? '想法已钉住。' : '已取消钉住。');
+    } catch (e) { if (turn === revision && visible()) tell(friendlyError(e)); }
+  }
+
+  api.onChanged(() => {
+    if (visible() && activeTab==='home' && !roomTask) changeRoom('visit');
+    if (visible() && activeTab === 'wishes') refreshWishes().catch(e => tell(friendlyError(e)));
+    if (visible() && activeTab === 'topics') refreshTopics(revision).catch(e => tell(friendlyError(e)));
+  });
+
+  function renderTopics(topics) {
+    const target = $('topic-list');
+    target.replaceChildren();
+    if (!topics.length) target.textContent = '还没有留给下次的话。';
+    for (const topic of topics.slice().reverse()) {
+      const card = document.createElement('article');
+      card.className = 'wish-card';
+      const text = document.createElement('p');
+      text.textContent = topic.text;
+      const actions = document.createElement('div');
+      actions.className = 'workshop-row';
+      if (!topic.done) actions.append(control('接着聊', () => {
+        const draft = inputEl.value.trim();
+        inputEl.value = (draft ? draft + ' ' : '') + '接着聊这个：' + topic.text;
+        inputEl.dispatchEvent(new Event('input'));
+        hide();
+        inputEl.focus();
+      }));
+      actions.append(control(topic.done ? '重新打开' : '聊完了', () => changeTopic(topic.done ? 'reopen' : 'done', topic.id)),
+        control('移除', () => changeTopic('remove', topic.id)));
+      const state = document.createElement('small');
+      state.className = 'wish-status';
+      state.textContent = topic.done ? '已聊完' : topic.offered ? '已用于一次主动接话' : topic.proactive ? '可以主动提起' : '留给你来开口';
+      card.append(state,text,actions);
+      target.append(card);
+    }
+  }
+
+  async function refreshTopics(turn) {
+    const topics = await api.topics();
+    if (currentTab(turn,'topics')) renderTopics(topics);
+  }
+
+  async function changeTopic(action, value) {
+    const turn = revision;
+    const submit = $('topic-save');
+    submit.disabled = true;
+    try {
+      const topics = await api.changeTopic(action, value);
+      if (turn !== revision || !visible()) return;
+      if (action === 'add') $('topic-text').value = '';
+      renderTopics(topics);
+      tell(action === 'add' ? '便签留好了。' : '');
+    } catch (err) { if (turn === revision && visible()) tell(friendlyError(err)); }
+    finally { submit.disabled = false; }
+  }
+
+  $('topic-form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (!$('topic-save').disabled) changeTopic('add', { text:$('topic-text').value, proactive:$('topic-proactive').checked });
+  });
+  $('topic-use-draft').addEventListener('click', () => {
+    const draft = inputEl.value.trim();
+    if (!draft) { tell('聊天输入框里还没有草稿。'); return; }
+    $('topic-text').value = draft.slice(0,240);
+    $('topic-text').focus();
+  });
+
+  let roomTask = null;
+  let confirmedRoom = null;
+  let walkPreference = null;
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  function updateRoomMotion() {
+    const moving = walkPreference ?? (!reducedMotion.matches && !$('room-walker').classList.contains('at-furniture'));
+    $('room-motion').setAttribute('aria-pressed', String(moving));
+    $('room-walker').classList.toggle('is-moving', moving);
+  }
+  reducedMotion.addEventListener('change', updateRoomMotion);
+  $('room-motion').addEventListener('click', () => {
+    walkPreference = $('room-motion').getAttribute('aria-pressed')!=='true';
+    updateRoomMotion();
+  });
+  function renderFurniture({ room:home, catalog, slots, activity }) {
+    const balance = $('room-coins');
+    balance.textContent = '房间零钱 ' + home.coins;
+    $('room-auto').checked = home.autoBuy;
+    $('room-choose').disabled = !catalog.some(item => item.price <= home.coins && !home.items.some(owned => owned.id === item.id));
+    const walker = $('room-walker');
+    const url = avatarImgs.idle?.dataUrl || '../assets/character/idle.png';
+    if (walker.getAttribute('src') !== url) walker.src = url;
+    const pos = activity && furniturePositions[activity.slot];
+    $('room-activity').textContent=activity ? '它正在'+activity.text.replace(/^在/,'')+'。' : '';
+    $('room-activity').classList.toggle('hidden',!activity);
+    walker.style.left=pos ? (pos[0]/240*100)+'%' : '';
+    walker.style.top=pos ? ((pos[1]+7)/150*100)+'%' : '';
+    walker.classList.toggle('at-furniture',!!pos);
+    updateRoomMotion();
+    drawRoom(home.items);
+    const catalogEl = $('room-catalog');
+    catalogEl.replaceChildren();
+    for (const item of catalog) {
+      const owned = home.items.find(furniture => furniture.id === item.id);
+      const card = document.createElement('div');
+      card.className = 'room-item';
+      const name = document.createElement('span');
+      name.textContent = item.name;
+      card.append(name);
+      if (owned) {
+        const select = document.createElement('select');
+        select.setAttribute('aria-label','移动' + item.name);
+        for (const [index, title] of slots.entries()) {
+          const option = new Option(title,index,index === owned.slot,index === owned.slot);
+          const other = home.items.find(entry => entry.id !== owned.id && entry.slot === index);
+          if (other) option.text = title + '（与' + catalog.find(f => f.id === other.id).name + '换位）';
+          select.add(option);
+        }
+        select.addEventListener('change', () => changeRoom('move', {id:owned.id,slot:Number(select.value)}));
+        card.append(select);
+      } else {
+        const button = control('买 · ' + item.price, () => changeRoom('buy', item.id));
+        button.disabled = home.coins < item.price;
+        button.setAttribute('aria-label','买' + item.name + '，' + item.price + ' 个房间零钱');
+        card.append(button);
+      }
+      catalogEl.append(card);
+    }
+  }
+
+  async function changeRoom(action, value, turn = revision) {
+    if (roomTask) {
+      if (action !== 'visit') return;
+      await roomTask.catch(() => {});
+      if (!currentTab(turn,'home')) return;
+    }
+    const controls = [...$('room-home').querySelectorAll('#room-choose,#room-auto,#room-catalog button,#room-catalog select')]
+      .filter(control => !control.disabled);
+    for (const control of controls) control.disabled = true;
+    const task = roomTask = api.room(action, value);
+    try {
+      const result = await task;
+      confirmedRoom = result;
+      if (!currentTab(turn,'home')) return;
+      renderFurniture(result);
+      tell(result.message || '每天来房间看看，会添 8 个房间零钱。');
+    } catch (err) {
+      if (!currentTab(turn,'home')) return;
+      if (confirmedRoom) renderFurniture(confirmedRoom);
+      else for (const control of controls) control.disabled = false;
+      tell(friendlyError(err));
+    } finally {
+      if (roomTask === task) roomTask = null;
+      $('room-auto').disabled = false;
+    }
+  }
+  $('room-choose').addEventListener('click', () => changeRoom('choose'));
+  $('room-auto').addEventListener('change', event => changeRoom('auto', event.target.checked));
+
+  const potColors = {
+    clay:['#af6253','#d18465'],
+    green:['#447568','#69a487'],
+    blue:['#4b628c','#718cba']
+  };
+  function renderPlant(plant) {
+    const scene = $('plant-canvas');
+    const pen = scene.getContext('2d');
+    const square = (color,x,y,w,h) => { pen.fillStyle = color; pen.fillRect(x,y,w,h); };
+    const [pot,rim] = potColors[plant?.pot] || potColors.clay;
+    pen.clearRect(0,0,72,72);
+    square('#171b29',17,63,38,3);
+    square(pot,24,51,24,12);
+    square(rim,22,48,28,5);
+    square('#6c4948',25,49,22,2);
+    if (plant && plant.stage > 0) {
+      const tip = 48 - plant.stage * 8;
+      square('#68ab77',35,tip,3,48-tip);
+      for (let i=0; i<plant.stage; i++) {
+        const y = 43 - i*7;
+        if (i%2 === 0) {
+          square('#74b97e',26-i,y-3,9+i,4);
+          square('#9dce8c',28-i,y-4,5,1);
+        } else {
+          square('#83c891',38,y-4,10+i,4);
+          square('#a8d89a',42,y-5,4,1);
+        }
+      }
+      if (plant.stage === 4) {
+        square('#e9989c',30,13,13,7);
+        square('#f5b0ac',33,10,7,13);
+        square('#f2cc89',35,14,3,4);
+      }
+    } else if (plant) {
+      square('#c7a073',34,45,4,3);
+    }
+    if (plant?.wateredToday) square('#8ac2d4',52,45,2,4);
+    scene.setAttribute('aria-label',plant ? plant.name + ' · ' + plant.label : '空花盆');
+    $('plant-seed').classList.toggle('hidden',!!plant);
+    $('plant-controls').classList.toggle('hidden',!plant);
+    $('plant-status').textContent=plant ? `${plant.name} · 第 ${plant.days+1} 天 · ${plant.label}` : '种一盆小苗，日子到了会长出新叶。';
+    if (!plant) return;
+    if (document.activeElement !== $('plant-name')) $('plant-name').value = plant.name;
+    $('plant-pot').value = plant.pot;
+    $('plant-water').disabled = plant.wateredToday;
+    $('plant-water').textContent = plant.wateredToday ? '今天已浇水' : '浇水';
+  }
+
+  async function tend(action,value) {
+    const turn = revision;
+    try {
+      const plant = await api.tend(action,value);
+      if (turn !== revision || !visible()) return;
+      renderPlant(plant);
+      tell({plant:'种好了。',water:'浇好水了。',pot:'换好花盆了。',rename:'名字已保存。'}[action]);
+    } catch (e) { if (turn === revision && visible()) tell(friendlyError(e)); }
+  }
+
+  $('plant-seed').addEventListener('click', () => tend('plant'));
+  $('plant-water').addEventListener('click', () => tend('water'));
+  $('plant-pot').addEventListener('change', e => tend('pot',e.target.value));
+  $('plant-name-form').addEventListener('submit',e=>{e.preventDefault();tend('rename',$('plant-name').value);});
+  setInterval(async()=>{
+    if (!visible() || activeTab !== 'plant') return;
+    const turn = revision;
+    try {
+      const plant = await api.plant();
+      if (turn === revision && visible() && document.activeElement !== $('plant-pot')) renderPlant(plant);
+    } catch { /* 下次打开花盆会显示明确错误。 */ }
+  },60000);
+
+  const canvas = $('paint-canvas');
+  const ctx = canvas.getContext('2d',{willReadFrequently:true});
+  ctx.imageSmoothingEnabled = false;
+  let size = canvas.width;
+  const undo = [];
+  let gallery = null, original = '', edition = '', drawing = null, erase = false, dirty = false;
+  let loading = false, saving = false, pictureTurn = 0;
+  let selecting = false, region = null, selectionDrag = null, handBusy = false;
+  let paintCompletion = '';
+  let savedPixels, savedNote = '', pixelsChanged = false;
+  const originalSelect = $('paint-source');
+  const editionSelect = $('paint-edition');
+  const note = $('paint-note');
+  function markCanvasSaved() {
+    savedPixels = ctx.getImageData(0,0,size,size).data;
+    savedNote = note.value;
+    pixelsChanged = dirty = false;
+  }
+  const option = (text,value) => new Option(text,value);
+  function canvasVision() {
+    return settings?.comfort?.enabled && settings.comfort.flags.canvas && settings.image?.vision && settings.image.resolvedVisionId;
+  }
+  function paintEnabled() {
+    const busy = loading || saving || handBusy;
+    $('paint-save').disabled = !original || busy;
+    $('paint-undo').disabled = !undo.length || busy;
+    $('paint-bg').disabled = !original || busy;
+    $('paint-pick-area').disabled = !original || busy;
+    $('paint-take-turn').disabled = !region || region.width < 3 || region.height < 3 || !original || busy;
+    $('paint-take-turn').textContent = handBusy ? '它在画…' : '轮到它';
+    const withCanvas=canvasVision();
+    $('paint-vision-note').classList.toggle('hidden',!withCanvas);
+    $('paint-vision-note').textContent=withCanvas?'点「轮到它」会把整个画布发给「'+visionRecipient(settings.providers,settings.image)+'」。':'';
+    originalSelect.disabled = busy;
+    editionSelect.disabled = busy;
+    note.disabled = busy;
+  }
+
+  paintEnabled();
+  function showRegion(next) {
+    region = next;
+    const overlay = $('paint-selection');
+    overlay.classList.toggle('hidden', !region);
+    if (region) {
+      overlay.style.left = (region.x * 100 / size) + '%';
+      overlay.style.top = (region.y * 100 / size) + '%';
+      overlay.style.width = (region.width * 100 / size) + '%';
+      overlay.style.height = (region.height * 100 / size) + '%';
+    }
+    paintEnabled();
+  }
+
+  function pickRegion(from, to) {
+    showRegion({ x:Math.min(from[0],to[0]), y:Math.min(from[1],to[1]),
+      width:Math.abs(to[0]-from[0])+1, height:Math.abs(to[1]-from[1])+1 });
+  }
+
+  function selectMode(active) {
+    selecting = active;
+    $('paint-pick-area').setAttribute('aria-pressed',String(active));
+    $('paint-brush').setAttribute('aria-pressed',String(!active && !erase));
+    $('paint-erase').setAttribute('aria-pressed',String(!active && erase));
+  }
+
+  function renderEditions() {
+    editionSelect.replaceChildren(option('从原画开始',''));
+    for (const e of gallery.editions.filter(item => item.original === original).slice().reverse()) {
+      editionSelect.append(option((e.note ? e.note.slice(0,22) + ' · ' : '') + fmtTime(e.time),e.image));
+    }
+    editionSelect.value = edition;
+  }
+
+  async function openGallery(turn, preferred) {
+    const result = await api.gallery();
+    if (!currentTab(turn,'paint')) return;
+    gallery = result;
+    $('paint-empty').classList.toggle('hidden',!!result.originals.length);
+    $('paint-controls').classList.toggle('hidden',!result.originals.length);
+    if (!result.originals.length) return;
+    originalSelect.replaceChildren();
+    for (let start = 0; start < result.originals.length; start += 400) {
+      if (start) await new Promise(resolve => setTimeout(resolve,0));
+      if (!currentTab(turn,'paint')) return;
+      const fragment = document.createDocumentFragment();
+      for (const item of result.originals.slice(start,start+400)) fragment.append(option(item.title,item.rel));
+      originalSelect.append(fragment);
+    }
+    const selection = result.originals.find(item=>item.rel === preferred)?.rel || original || result.originals[0].rel;
+    const next = result.originals.some(item=>item.rel === selection) ? selection : result.originals[0].rel;
+    if (next !== original) {
+      if (handBusy) { originalSelect.value = original; return; }
+      if (dirty && !confirm('切换原画会放弃未保存的修改。继续切换吗？')) {
+        if (!Array.from(originalSelect.options).some(item => item.value === original)) originalSelect.append(option('当前画布',original));
+        originalSelect.value = original;
+        return;
+      }
+      await loadCanvas(next,'');
+    } else {
+      originalSelect.value = original;
+      renderEditions();
+      paintEnabled();
+    }
+  }
+
+  async function loadCanvas(rel, version) {
+    if (saving || handBusy) return;
+    const call = ++pictureTurn;
+    const tab = revision;
+    loading = true;
+    paintEnabled();
+    try {
+      const dataUrl = await api.picture(rel);
+      const painted = version ? await api.picture(version) : dataUrl;
+      const img = new Image();
+      img.src = painted;
+      await img.decode();
+      if (call !== pictureTurn) return;
+      // 老版小画沿用原来的 128 画布，新画按原生尺寸编辑。
+      size = Math.max(128, img.naturalWidth);
+      canvas.width = canvas.height = size;
+      ctx.imageSmoothingEnabled = false;
+      $('paint-size').textContent = '共创画布 ' + size + '×' + size;
+      ctx.drawImage(img,0,0,size,size);
+      $('paint-original').src = dataUrl;
+      original = rel;
+      edition = version;
+      note.value = gallery.editions.find(item=>item.image === version)?.note || '';
+      originalSelect.value = original;
+      renderEditions();
+      undo.length = 0;
+      markCanvasSaved();
+      paintCompletion = '';
+      selectMode(false);
+      showRegion(null);
+      if (currentTab(tab,'paint')) tell('');
+    } catch (e) {
+      if (call !== pictureTurn) return;
+      originalSelect.value = original;
+      editionSelect.value = edition;
+      if (currentTab(tab,'paint')) tell(friendlyError(e));
+    } finally {
+      if (call === pictureTurn) { loading = false; paintEnabled(); }
+    }
+  }
+
+  function switchCanvas(rel,version) {
+    if (dirty && !confirm('这张画还有未保存的修改。继续切换吗？')) {
+      originalSelect.value = original;
+      editionSelect.value = edition;
+      return;
+    }
+    loadCanvas(rel,version);
+  }
+
+  originalSelect.addEventListener('change',()=>switchCanvas(originalSelect.value,''));
+  editionSelect.addEventListener('change',()=>switchCanvas(original,editionSelect.value));
+  note.addEventListener('input',()=>{dirty = pixelsChanged || note.value !== savedNote;});
+
+  function checkpoint(bitmap = ctx.getImageData(0,0,size,size)) {
+    undo.push(bitmap);
+    if (undo.length > 20) undo.shift();
+    pixelsChanged = dirty = true;
+    paintEnabled();
+  }
+
+  function pixel(e) {
+    const rect = canvas.getBoundingClientRect();
+    const coord = n=>Math.max(0,Math.min(size-1,Math.floor(n*size)));
+    return [coord((e.clientX-rect.left)/rect.width),coord((e.clientY-rect.top)/rect.height)];
+  }
+
+  function stroke([x,y],[endX,endY]) {
+    const count = Math.max(Math.abs(endX-x),Math.abs(endY-y),1);
+    ctx.fillStyle = $('paint-color').value;
+    const width = Number($('paint-width').value) || size / 128;
+    const offset = Math.floor(width / 2);
+    for (let i=0; i<=count; i++) {
+      const col = Math.round(x + (endX-x)*i/count);
+      const row = Math.round(y + (endY-y)*i/count);
+      if (erase) ctx.clearRect(col-offset,row-offset,width,width);
+      else ctx.fillRect(col-offset,row-offset,width,width);
+    }
+  }
+
+  canvas.addEventListener('pointerdown',e=>{
+    if (e.button !== 0 || loading || saving || handBusy || !original || drawing || selectionDrag) return;
+    e.preventDefault();
+    const point = pixel(e);
+    if (selecting) {
+      selectionDrag = { id:e.pointerId, from:point };
+      if (e.isTrusted) canvas.setPointerCapture(e.pointerId);
+      pickRegion(point,point);
+      return;
+    }
+    checkpoint();
+    drawing = {id:e.pointerId,point};
+    if (e.isTrusted) canvas.setPointerCapture(e.pointerId);
+    stroke(point,point);
+  });
+  canvas.addEventListener('pointermove',e=>{
+    if (selectionDrag?.id === e.pointerId) {
+      pickRegion(selectionDrag.from,pixel(e));
+      return;
+    }
+    if (drawing?.id !== e.pointerId) return;
+    const point = pixel(e);
+    stroke(drawing.point,point);
+    drawing.point = point;
+  });
+  for (const event of ['pointerup','pointercancel','lostpointercapture']) {
+    canvas.addEventListener(event,e=>{
+      if (drawing?.id === e.pointerId) drawing = null;
+      if (selectionDrag?.id === e.pointerId) selectionDrag = null;
+    });
+  }
+
+  for (const [id,mode] of [['paint-brush',false],['paint-erase',true]]) {
+    $(id).addEventListener('click',()=>{
+      erase = mode;
+      selectMode(false);
+    });
+  }
+  $('paint-pick-area').addEventListener('click', () => {
+    selectMode(!selecting);
+    if (!selecting) return;
+    if (!region) showRegion({x:size*3/8,y:size*3/8,width:size/4,height:size/4});
+    tell('拖动框选位置，或用方向键移动框。');
+    canvas.focus();
+  });
+  canvas.addEventListener('keydown', e => {
+    const directions = { ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1] };
+    const step = directions[e.key];
+    if (!selecting || !region || !step || handBusy) return;
+    e.preventDefault();
+    const scale = e.shiftKey ? 8 : 1;
+    showRegion({ ...region,
+      x:Math.max(0,Math.min(size-region.width,region.x+scale*step[0])),
+      y:Math.max(0,Math.min(size-region.height,region.y+scale*step[1])) });
+  });
+
+  function patchColors({x,y,width,height}) {
+    const data = ctx.getImageData(x,y,width,height).data;
+    const counts = new Map();
+    for (let i = 0; i < data.length; i+=4) {
+      if (data[i+3] < 128) continue;
+      const rgb = ((data[i] & 0xf0) << 16) | ((data[i+1] & 0xf0) << 8) | (data[i+2] & 0xf0);
+      counts.set(rgb, (counts.get(rgb) || 0) + 1);
+    }
+    return [...counts].sort((a,b)=>b[1]-a[1]).slice(0,4).map(([rgb])=>rgb.toString(16).padStart(6,'0'));
+  }
+
+  $('paint-hand').addEventListener('submit', async event => {
+    event.preventDefault();
+    if ($('paint-take-turn').disabled) return;
+    const selection = { ...region };
+    const selectedOriginal = original;
+    handBusy = true;
+    paintCompletion = '';
+    if (visible() && activeTab === 'paint') tell('');
+    paintEnabled();
+    try {
+      const extra = canvasVision() ? {canvas:canvas.toDataURL('image/png'),route:imageRoute()} : {};
+      const dataUrl = await api.paintTogether({ original, size, region:selection, colors:patchColors(selection), idea:$('paint-idea').value,...extra });
+      const stamp = new Image();
+      stamp.src = dataUrl;
+      await stamp.decode();
+      if (original !== selectedOriginal) return;
+      const before = ctx.getImageData(0,0,size,size);
+      ctx.drawImage(stamp,selection.x,selection.y,selection.width,selection.height);
+      const after = ctx.getImageData(selection.x,selection.y,selection.width,selection.height).data;
+      const changed = after.some((byte,index) => {
+        const row = Math.floor(index/(selection.width*4));
+        const column = index % (selection.width*4);
+        return byte !== before.data[((selection.y+row)*size+selection.x)*4+column];
+      });
+      if (changed) checkpoint(before);
+      selectMode(false);
+      showRegion(null);
+      paintCompletion = changed ? '它添好了一笔。可以撤销，或者另存为修改版。' : '这一笔和原来的像素一样，画布没有变化。';
+      if (visible() && activeTab === 'paint') tell(paintCompletion);
+    } catch (err) {
+      if (original === selectedOriginal) {
+        paintCompletion = friendlyError(err);
+        if (visible() && activeTab === 'paint') tell(paintCompletion);
+      }
+    }
+    finally { handBusy = false; paintEnabled(); }
+  });
+  $('paint-undo').addEventListener('click',()=>{
+    if (!undo.length || loading || saving || handBusy) return;
+    const previous = undo.pop();
+    ctx.putImageData(previous,0,0);
+    pixelsChanged = previous.data.some((value,index) => value !== savedPixels[index]);
+    dirty = pixelsChanged || note.value !== savedNote;
+    paintCompletion = '';
+    tell('');
+    paintEnabled();
+  });
+
+  $('paint-bg').addEventListener('click',()=>{
+    if (!original || loading || saving || handBusy) return;
+    const bitmap = ctx.getImageData(0,0,size,size);
+    const pixels = new Uint32Array(bitmap.data.buffer);
+    const old = pixels[0];
+    const hex = $('paint-color').value.slice(1);
+    const [r,g,b] = hex.match(/../g).map(v=>parseInt(v,16));
+    const ink = (0xff000000 | b << 16 | g << 8 | r) >>> 0;
+    if (ink === old) return;
+    checkpoint();
+    const queue = new Uint32Array(pixels.length);
+    let tail = 1;
+    pixels[0] = ink;
+    function visit(point) {
+      if (pixels[point] !== old) return;
+      pixels[point] = ink;
+      queue[tail++] = point;
+    }
+    for (let i=0;i<tail;i++) {
+      const point = queue[i], x = point % size;
+      if (x > 0) visit(point-1);
+      if (x < size-1) visit(point+1);
+      if (point >= size) visit(point-size);
+      if (point < pixels.length-size) visit(point+size);
+    }
+    ctx.putImageData(bitmap,0,0);
+  });
+
+  $('paint-save-form').addEventListener('submit',async e=>{
+    e.preventDefault();
+    if (!original || saving || loading || handBusy) return;
+    saving = true;
+    paintEnabled();
+    try {
+      const saved = await api.savePicture({original,dataUrl:canvas.toDataURL('image/png'),note:note.value});
+      gallery.editions.push(saved);
+      edition = saved.image;
+      note.value = saved.note;
+      renderEditions();
+      markCanvasSaved();
+      paintCompletion = '';
+      if (activeTab === 'paint') tell('修改版已保存，原画和留言在画册里。');
+    } catch (err) { if (activeTab === 'paint') tell(friendlyError(err)); }
+    finally { saving = false; paintEnabled(); }
+  });
+})();

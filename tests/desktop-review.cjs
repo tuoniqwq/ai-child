@@ -1,0 +1,1030 @@
+// 在独立的 Electron 测试副本中运行；所有数据、配置和模型流量都留在测试目录。
+const {app, BrowserWindow, dialog, nativeImage} = require('electron');
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path'), http = require('node:http');
+const base = path.dirname(app.getPath('exe')), data = path.join(base,'data');
+const pkg = process.env.CHILD_TEST_PACKAGE;
+const auditMode = process.env.CHILD_TEST_AUDIT_MODE || '';
+const ActualDate = Date;
+let fixtureNow = new ActualDate(2026,11,15,9).getTime();
+if (auditMode === 'quota' || auditMode === 'pet-note' || auditMode === 'paused-art') {
+  global.Date = class extends ActualDate {
+    constructor(...args) { super(...(args.length ? args : [fixtureNow])); }
+    static now() { return fixtureNow; }
+  };
+}
+const report = {};
+const save = (name, value) => fs.writeFileSync(path.join(data,name),JSON.stringify(value));
+const read = name => JSON.parse(fs.readFileSync(path.join(data,name)));
+const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
+async function wait(fn) {
+  for(let i=0;i<180;i++) { const v=await fn(); if(v)return v; await sleep(75); }
+  throw Error('等待超时 '+fn.toString());
+}
+function finish(e) {
+  if(e)report.error=String(e.stack||e);
+  fs.writeFileSync(path.join(base,'result.json'),JSON.stringify(report,null,2)); app.exit(e?1:0);
+}
+dialog.showErrorBox=(title,msg)=>finish(Error(title+' '+msg));
+app.disableHardwareAcceleration();
+app.setPath('userData',path.join(base,'profile'));
+let fail=false,holding=false,release;
+const calls=[], pixelPrompts=[];
+const pixelReplies=[];
+let modelListAuth;
+let lastUserText='';
+let lastRequest, retryCalls=0, reminderCalls=0;
+const bird={caption:'一只停在枝头的小鸟。',bg:'DDEDCB',ops:[
+  'L 695543 4 107 123 90','L 87664C 5 108 124 91','L 695543 62 86 63 99',
+  'L 695543 71 85 70 98','L 695543 63 99 59 101','L 695543 70 98 75 98',
+  'L 2B5571 24 83 56 65','L 2B5571 24 85 54 72','E 467893 37 53 89 91',
+  'E EDC37C 51 63 89 89','E 35677C 64 40 93 69','E F2D89D 72 53 91 65',
+  'E 225367 39 59 70 79','L 87ACAE 44 71 65 64','E 182D3A 81 47 85 51','L AB752C 91 54 103 56',
+  'L 695543 123 90 128 90','X FFFFFF 12 12 20 20'
+]};
+const pixelPlan=process.env.CHILD_TEST_PLAN ? JSON.parse(fs.readFileSync(process.env.CHILD_TEST_PLAN,'utf8')) : {caption:'我画了一朵花。',bg:'1d3242',ops:['L 397454 63 52 64 106','E 64A875 65 76 88 87','E F6F5E9 34 16 92 70','E FBD15B 54 35 74 52']};
+const server=http.createServer((req,res)=>{
+  if(req.method==='GET' && req.url.endsWith('/models')){
+    modelListAuth=req.headers.authorization || '';
+    res.writeHead(200,{'Content-Type':'application/json'});
+    res.end(JSON.stringify({data:[{id:'fixture-text'}]}));return;
+  }
+  const chunks=[];req.on('data',c=>chunks.push(c));req.on('end',()=>{
+    const body=JSON.parse(Buffer.concat(chunks)), draw=req.url.endsWith('/images/generations');
+    lastRequest=body;
+    lastUserText=body.messages?.filter(m=>m.role==='user').at(-1)?.content;
+    const image=body.messages?.some(m=>Array.isArray(m.content)&&m.content.some(part=>part.type==='image_url'));
+    const pixel=body.messages?.some(m=>typeof m.content==='string'&&/(?:128×128|256×256|512×512)像素画/.test(m.content))||false;
+    const requestText = lastUserText;
+    calls.push({draw,image,pixel,max:body.max_tokens,...(auditMode==='review-047'?{route:req.url}:{})});
+    if (pixel) pixelPrompts.push(body.messages[0].content);
+    const send=()=>{
+      if(auditMode==='review-049'){
+        const q=typeof requestText==='string'?requestText:requestText[0].text;
+        const content=q.includes('独处片刻')?JSON.stringify({thought:'想知道燕子怎么认路',interest:'候鸟迁徙',mood:'有点期待',growth:'更喜欢观察身边的小事',dream:'我梦见一片云'}):
+          q.includes('只给一句选题提示')?'看看燕子的新发现':q.includes('只润色以下闲聊')?'燕子又回来啦。':
+          q==='来聊聊天'?'很高兴为你服务，有什么可以帮忙的？':
+          q.includes('检查这张像素画')||q.includes('轮流画')?'{"ops":["R FF00FF 0 0 25 25"]}':
+          pixel?JSON.stringify(bird):'燕子能飞好远。';
+        res.writeHead(200,{'Content-Type':'application/json'});
+        res.end(JSON.stringify({choices:[{message:{content}}],usage:{prompt_tokens:100,completion_tokens:50}}));return;
+      }
+      if (['review-046','review-047'].includes(auditMode) && typeof requestText === 'string') {
+        if (requestText.includes('isReminder')) {
+          reminderCalls++;
+          const content=JSON.stringify({isReminder:true,text:'喝水',dueAt:new Date(Date.now()+3600000).toISOString()});
+          res.writeHead(200,{'Content-Type':'application/json'});
+          res.end(JSON.stringify({choices:[{message:{content}}]}));return;
+        }
+        if (requestText==='一小时后提醒我喝水') {
+          retryCalls++;
+          res.writeHead(200,{'Content-Type':'text/event-stream'});
+          res.write('data: '+JSON.stringify({choices:[{delta:{content:retryCalls===1?'这是一段已经发到窗口的模拟断流文字':'这次重发已经成功，等会儿记得喝水。'}}]})+'\n\n');
+          res.end(retryCalls===1?'':'data: [DONE]\n\n');return;
+        }
+      }
+      if(fail&&!draw){res.writeHead(503);res.end('unavailable');return;}
+      if (auditMode === 'review-044' && typeof requestText === 'string' && /^(旧窗|新窗)/.test(requestText)) {
+        res.writeHead(200,{'Content-Type':'text/event-stream'});
+        res.write('data: ' + JSON.stringify({choices:[{delta:{content:requestText.slice(0,2)+'收到自己的回复，这句只属于这次聊天。'}}]}) + '\n\n');
+        res.end('data: [DONE]\n\n');
+        return;
+      }
+      const file=process.env.CHILD_TEST_PNG||path.join(pkg,'assets/tray.png');
+      res.writeHead(200,{'Content-Type':'application/json'});
+      const reply=pixel ? (pixelReplies.length ? pixelReplies.shift() : JSON.stringify(pixelPrompts.at(-1).includes('小鸟') ? bird : pixelPlan)) :
+        auditMode === 'web-cancel' && typeof lastUserText === 'string' && lastUserText.includes('你现在可以上网查一件事') ?
+          '{"need":true,"query":"仅供本机验证","why":"测试"}' :
+        lastUserText==='测试询问画题' ? '我想画一只小鸟给你看。' :
+        lastUserText==='测试想做的事' ? '我想给你画一只三花猫。' : '本机配文';
+      res.end(JSON.stringify(draw?{data:[{b64_json:fs.readFileSync(file).toString('base64')}]}:{choices:[{message:{content:reply}}]}));
+    };
+    if(holding)release=send;else send();
+  });
+});
+server.listen(0,'127.0.0.1',async()=>{try {
+  if (process.env.CHILD_TEST_REMINDER==='restart') {
+    assert.equal(read('reminders.json').items[0].deliveredAt,undefined);
+    require(path.join(pkg,'main.js'));await app.whenReady();
+    const window=await wait(()=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('index.html')&&!w.webContents.isLoading()));
+    window.show();
+    await wait(()=>!!read('reminders.json').items[0].deliveredAt);
+    const cards=()=>window.webContents.executeJavaScript("document.querySelectorAll('[data-reminder-id=fixture-reminder]').length");
+    assert.equal(await cards(),1);
+    window.hide();window.show();await sleep(400);
+    assert.equal(await cards(),1);
+    assert.equal(calls.length,0);
+    report.reminderRestoredAfterRestart=true;server.close();return finish();
+  }
+  const mod = name=>require(path.join(pkg,'core',name));
+  const now=new Date(), day=mod('util').localDateKey, yesterday=new Date(now), earlier=new Date(now);
+  yesterday.setDate(now.getDate()-1);earlier.setDate(now.getDate()-2);
+  const settings={resident:false,proactive:false,reflectEvery:50,backup:{enabled:true,extraDir:path.join(base,'mirror'),mirror:true},
+    diary:{enabled:false,hour:0},web:{enabled:false,allowedDomains:['alpha.example.org','beta.example.org']},
+    image:{enabled:true,model:'agnes-image-2.5-flash',providerId:'test',vision:false,visionProviderId:'test',visionModel:'fixture-vision'},
+    providers:[{id:'test',name:'测试',baseUrl:'http://127.0.0.1:'+server.address().port+'/v1',model:'fixture-text',apiKey:'fixture-only-key'}],active:'test'};
+  save('settings.json',settings);save('profile.json',{notes:['初始']});
+  save('diary.json',{entries:[{date:day(earlier),title:'已有日记',content:'测试',time:earlier.toISOString()}]});
+  const oldPixel='图片/像素画-legacy.png';
+  fs.mkdirSync(path.dirname(path.join(data,oldPixel)),{recursive:true});
+  fs.writeFileSync(path.join(data,oldPixel),nativeImage.createFromBitmap(Buffer.alloc(32*32*4,255),{width:32,height:32}).toPNG());
+  save('chat-history.json',{messages:[{role:'user',content:'昨天聊过',time:yesterday.toISOString()},{role:'assistant',content:'旧像素画',image:oldPixel,time:yesterday.toISOString()},{role:'assistant',content:'我想画一只小鸟给你看。',time:yesterday.toISOString()}]});
+  const store={dir:data,settings},backup=()=>mod('backup').runBackup(store,day(now),()=>{},{overwrite:true,beforeImport:true});
+  const a=backup();save('profile.json',{notes:['第二次之前']});const b=backup();
+  assert.ok(a.ok&&b.ok&&a.mirrored&&b.mirrored);assert.notEqual(a.dest,b.dest);
+  const imported=mod('pack').applyPack(store,{app:'ai-child',files:{'profile.json':'{"notes":["导入后"]}'}});assert.ok(imported.ok);
+  const active={...store,settings:{diary:{enabled:true}},diary:read('diary.json'),history:read('chat-history.json'),getDiary:()=>null};
+  assert.deepEqual(mod('diary').fillMissingDays(active,now),{filled:[]});
+  const dir=path.join(base,'shared-notes');fs.mkdirSync(dir,{recursive:true});
+  for(let i=0;i<8;i++)fs.writeFileSync(path.join(dir,'note-'+i+'.txt'),'');
+  const names=[];for await(const e of await fs.promises.opendir(dir))names.push(e.name);
+  fs.writeFileSync(path.join(dir,names[4]),'第五篇');const cfg={enabled:true,autonomousDirs:[dir]};
+  assert.equal(await mod('fileaccess').nextFileCue(cfg),null);assert.equal((await mod('fileaccess').nextFileCue(cfg)).text,names[4]);mod('fileaccess').resetFileWalk();report.fileCursor=true;
+  const instant=new Date('2026-12-08T17:00:00Z');assert.equal(mod('timeline').dayLabel(instant.toISOString()),(instant.getMonth()+1)+' 月 '+instant.getDate()+' 日');report.localDate=true;
+  const image=mod('image');for(const [text,subject] of [['生成一张白色小花的图片','白色小花'],['请帮我生成图片：一朵小花','一朵小花'],['画图：一个画家','一个画家']]){assert.ok(image.looksLikeDrawAsk(text));assert.equal(image.drawSubject(text),subject);}
+  assert.equal(image.looksLikeDrawAsk('画图功能好像还没好'),false);report.commands=true;
+  const pixelAgo=new Date(now-4*3600000).toISOString();
+  save('emotion.json',{intimacy:5,mood:'轻松',lastInteraction:pixelAgo,timeline:[]});
+  settings.proactive=true;settings.image.autonomous=true;settings.quiet={enabled:false};
+  const timedText=process.env.CHILD_TEST_TIMED_TEXT==='1';
+  const reminderTest=process.env.CHILD_TEST_REMINDER==='1'||process.env.CHILD_TEST_REMINDER==='defer';
+  let reminderBalloon=false;
+  if(reminderTest) {
+    settings.resident=true; settings.proactive=false;
+    settings.diary={enabled:false,hour:0};
+    save('reminders.json',{items:[{id:'fixture-reminder',text:'桌面后台提醒验证',dueAt:new Date(Date.now()+3500).toISOString(),done:false}]});
+    require('electron').Tray.prototype.displayBalloon=function(opts){
+      if(opts.content.includes('桌面后台提醒验证')) reminderBalloon=true;
+    };
+  }
+  if(timedText) {
+    process.env.AI_CHILD_PROACTIVE_MS='1500';
+    settings.image.autonomous=false;
+    settings.proactiveMinutes=15;
+    settings.prompt={speechPreference:'平常说话少追问'};
+    save('emotion.json',{intimacy:5,mood:'轻松',lastInteraction:new Date(Date.now()-16*60000).toISOString(),timeline:[]});
+  }
+  if(auditMode==='review-049'){settings.onboarded=true;settings.image.autonomous=false;}
+  if (auditMode==='review-050') {
+    settings.onboarded=true;settings.proactive=false;settings.image.vision=true;
+    settings.comfort={enabled:true,flags:{room:true}};
+    save('workshop.json',{plant:null,wishes:[],editions:[],topics:[],room:{
+      items:[{id:'plant',slot:0}],coins:23,lastVisit:day(now),lastChoice:'',autoBuy:false
+    }});
+  }
+  if (auditMode==='paused-art') {
+    settings.onboarded=true;
+    const rel='图片/像素画-暂停.png';
+    fs.copyFileSync(path.join(data,oldPixel),path.join(data,rel));
+    save('emotion.json',{...read('emotion.json'),undeliveredDrawing:{rel,subject:'小猫',started:pixelAgo,caption:'暂停的小猫'},
+      drawingStops:[{key:image.subjectKey('小猫'),before:+now,until:+now+4*3600000}]});
+  }
+  if (auditMode === 'quota') settings.image.maxPerDay = 1;
+  if (['review-046','review-047'].includes(auditMode)) {settings.onboarded=true;settings.proactive=false;}
+  if (auditMode === 'review-047') settings.providers.push({...settings.providers[0],id:'other',name:'备用',baseUrl:'http://127.0.0.1:'+server.address().port+'/other/v1'});
+  if (auditMode === 'pet-note') {
+    settings.image.autonomous = false;
+    settings.pet = { enabled:true, size:160 };
+    save('workshop.json',{ plant:null,wishes:[],editions:[],topics:[
+      { id:'fixture-topic', text:'下次一起认燕子', proactive:true,done:false,offered:false,created:now.toISOString() }
+    ] });
+  }
+  if (auditMode === 'web-cancel') {
+    settings.image.autonomous = false;
+    settings.web.enabled = true;
+    settings.web.autonomous = true;
+  }
+  if (auditMode === 'review-044') {
+    settings.resident = true;
+    settings.proactive = false;
+    const avatar = path.join(data,'形象');
+    fs.mkdirSync(avatar);
+    const header = Buffer.from(fs.readFileSync(path.join(pkg,'assets/tray.png')));
+    header.writeUInt32BE(100000,16);
+    header.writeUInt32BE(100000,20);
+    fs.writeFileSync(path.join(avatar,'平静.png'),header);
+  }
+  save('settings.json',settings);
+  require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
+  const js=code=>w.webContents.executeJavaScript(code);
+  await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if(auditMode==='review-050') {
+    assert.ok(read('emotion.json').life.room.text);
+    assert.equal(calls.length,0);
+    const local=await js("window.child.sendMessage('你现在在房间里做什么？')");
+    assert.equal(local.provider,'本机小屋');assert.equal(calls.length,0);
+    await js("window.child.sendMessage('我在房间里做什么？')");
+    assert.equal(calls.length,1);report.independentRoom=true;
+    const sample='data:image/png;base64,'+fs.readFileSync(path.join(pkg,'assets/tray.png')).toString('base64');
+    holding=true;release=null;
+    const draw=js("window.child.sendMessage("+JSON.stringify({text:'画图：小鸟',image:sample,allowVision:true})+").catch(e=>({reason:String(e)}))");
+    await wait(()=>release);
+    assert.equal(calls.length,2);assert.ok(calls.at(-1).image);
+    await js("window.child.saveSettings({...settings,providers:settings.providers.map(p=>({...p,baseUrl:p.baseUrl+'/changed'}))})");
+    holding=false;release();
+    assert.ok((await draw).reason);
+    assert.equal(calls.length,2);report.noImageReroute=true;
+    holding=true;release=null;
+    const pending=js("window.child.sendMessage('导入前正在等待的回复')");
+    await wait(()=>release);
+    const backupTest=path.join(base,'test-pack.json');
+    fs.writeFileSync(backupTest,JSON.stringify(mod('pack').packForExport({dir:data})));
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[backupTest]});
+    let asked=false;
+    dialog.showMessageBox=async()=>{asked=true;return {response:0};};
+    app.relaunch=()=>{};
+    const importing=js("window.child.importPack()");
+    await wait(()=>asked);await sleep(75);
+    const blocked=await js("window.child.sendMessage('导入时排队').catch(e=>String(e))");
+    assert.match(blocked,/导入/);
+    holding=false;release();assert.ok((await pending).ok);
+    const result=await importing;assert.ok(result.ok,result.reason);
+    const pre=path.join(data,'备份','导入前');
+    const snapshots=fs.readdirSync(pre).map(name=>path.join(pre,name,'chat-history.json')).filter(name=>fs.existsSync(name));
+    assert.ok(snapshots.some(name=>{const rows=JSON.parse(fs.readFileSync(name)).messages;
+      return rows.at(-2)?.content==='导入前正在等待的回复' && rows.at(-1)?.role==='assistant';}));
+    report.importWaitsForChat=true;server.close();return finish();
+  }
+  if (auditMode === 'review-049') {
+    const say=async text=>{await js("$('input').value="+JSON.stringify(text)+";$('btn-send').click();true");await wait(()=>js("!$('btn-send').disabled"));};
+    const change=async code=>{
+      await js("$('btn-settings').click();$('comfort-group').open=true;"+code+";$('btn-save-settings').click();true");
+      await wait(()=>js("$('settings-modal').classList.contains('hidden')"));
+    };
+    assert.equal(await js("comfortBoxes.length"),12);
+    assert.ok(await js("!settings.comfort.enabled"));
+    await change("$('comfort-all').click();$('set-image-vision').checked=true");
+    const cfg=read('settings.json').comfort;
+    assert.ok(cfg.enabled && Object.values(cfg.flags).every(Boolean));
+    assert.equal(cfg.budget,50000);report.switches=true;
+    await js("window.child.proactiveNow()");
+    const state=read('emotion.json').life;
+    assert.equal(state.thought.text,'想知道燕子怎么认路');
+    assert.equal(state.interest.text,'候鸟迁徙');assert.equal(state.growth.text,'更喜欢观察身边的小事');
+    assert.equal(state.mood.text,'有点期待');assert.ok(lastUserText.includes('看看燕子的新发现'));report.lifeAndContact=true;
+    await say('来聊聊天');
+    assert.equal(read('chat-history.json').messages.at(-1).content,'燕子又回来啦。');
+    report.polish=true;
+    await say('你对什么感兴趣');
+    assert.ok(lastRequest.messages[0].content.includes('候鸟迁徙'));report.context=true;
+    await say('你觉得你的房间怎么样？');
+    assert.match(lastRequest.messages[0].content,/以程序里的这份实时布置为准/);
+    report.enhancedRoom=true;
+    const start=calls.length;
+    await say('画图：一只小鸟');
+    assert.equal(calls.length,start+2);assert.equal(calls[start].max,1500);assert.ok(calls.at(-1).image);
+    const drawn=read('chat-history.json').messages.at(-1);
+    const png=nativeImage.createFromPath(path.join(data,drawn.image));assert.equal(png.getSize().width,256);
+    assert.deepEqual([...png.toBitmap().subarray(0,4)],[255,0,255,255]);report.reviewPatched=true;
+    const afterDraw=calls.length;
+    await say('你刚才画的是什么？不要发给模型');
+    assert.equal(calls.length,afterDraw);
+    assert.match(read('chat-history.json').messages.at(-1).content,/小鸟/);
+    report.privateOldArt=true;
+    const result=await js("window.child.sendMessage({text:'看看',file:{name:'附录.txt',content:'仅限本轮的文件原文'}})");
+    assert.ok(result.ok);assert.ok(JSON.stringify(lastRequest).includes('仅限本轮的文件原文'));
+    await say('我们来聊点别的');
+    assert.ok(!JSON.stringify(lastRequest).includes('仅限本轮的文件原文'));
+    report.noOldAttachment=true;
+    await js("$('btn-workshop').click();document.querySelector('[data-room=home]').click();true");
+    await wait(()=>js("!!$('room-activity').textContent"));report.roomLife=true;
+    const paint=async()=>{
+      await js("document.querySelector('[data-room=paint]').click();true");
+      await wait(()=>js("!!$('paint-source').value && !$('paint-save').disabled && !$('paint-pick-area').disabled"));
+      await js("$('paint-pick-area').click();$('paint-hand').requestSubmit();true");
+      await wait(()=>js("$('paint-take-turn').textContent==='轮到它'"));
+      assert.match(await js("$('workshop-status').textContent"),/添好了一笔/);
+      await js("$('paint-undo').click();$('workshop-close').click();true");
+    };
+    await paint();assert.equal(calls.at(-1).image,true);
+    assert.match(lastUserText[0].text,/当前完整画布/);report.coeditVision=true;
+    await change("$('set-image-vision').checked=false");
+    await js("$('btn-workshop').click();true");
+    await paint();assert.equal(calls.at(-1).image,false);report.disabledVision=true;
+    await change("$('comfort-budget').value=1");
+    await say('再换个话题');
+    assert.ok(!JSON.stringify(lastRequest).includes('仅限本轮的文件原文'));
+    report.noOldAttachmentInBasic=true;
+    const before=calls.length;
+    await say('画图：一条鲸鱼');
+    assert.equal(calls.length,before+1);assert.equal(calls.at(-1).max,480);
+    await say('来聊聊天');assert.equal(calls.length,before+2);
+    assert.equal(read('chat-history.json').messages.at(-1).content,'很高兴为你服务，有什么可以帮忙的？');
+    report.budgetFallsBack=true;
+    await change("$('comfort-none').click();$('comfort-mode').value='free';$('comfort-mode').dispatchEvent(new Event('change',{bubbles:true}))");
+    assert.equal(read('settings.json').comfort.budget,150000);
+    assert.ok(!read('settings.json').comfort.enabled);report.allOff=true;
+    server.close();return finish();
+  }
+  if (auditMode === 'review-047') {
+    const idle=()=>wait(()=>js("!$('btn-send').disabled"));
+    const say=async text=>{await js("$('input').value="+JSON.stringify(text)+";$('btn-send').click();true");await idle();};
+    const retry=async()=>{await js("$('retry-send').click();true");await idle();};
+    const settingsChange=async change=>{
+      await js("$('btn-settings').click();"+change+";$('btn-save-settings').click();true");
+      await wait(()=>js("$('settings-modal').classList.contains('hidden')"));
+    };
+    const baseCount=calls.length;
+    await say('读取笔记.txt，不要发给模型');
+    await js("pendingFile={name:'笔记.txt',content:'本机私密样本XYZ'};true");
+    await say('只在本地看，不要上传');
+    assert.equal(calls.length,baseCount);
+    assert.ok(!JSON.stringify(read('chat-history.json')).includes('本机私密样本XYZ'));
+    report.localOnly=true;
+    const sample='data:image/png;base64,'+fs.readFileSync(path.join(pkg,'assets/tray.png')).toString('base64');
+    await js("setPendingImage("+JSON.stringify(sample)+",'测试图.png')");
+    await js("$('vision-once').click();true");
+    fail=true;await say('请看测试图');fail=false;
+    assert.ok(await js("!!lastFailedTurn"));
+    await settingsChange("$('set-image-vision-provider').value='other'");
+    const n=calls.length;
+    await js("window.confirm=()=>false;true");await retry();
+    assert.equal(calls.length,n);
+    await js("window.confirm=()=>true;true");await retry();
+    assert.equal(calls.length,n+1);
+    assert.equal(calls.at(-1).image,true);
+    assert.match(calls.at(-1).route,/^\/other\//);
+    report.changedRecipientNeedsPermission=true;
+    await say('一小时后提醒我喝水');
+    assert.ok(await js("!!lastFailedTurn?.retryText"));
+    await settingsChange("$('comfort-budget').value=34567;document.querySelector('[data-extra=room]').checked=true");
+    await retry();
+    assert.equal(retryCalls,2);assert.equal(reminderCalls,1);
+    assert.ok(await js("!lastFailedTurn"));
+    report.unrelatedSettingsRetry=true;
+    const proto=mod('memory').MemoryStore.prototype, add=proto.addChatMessage;
+    proto.addChatMessage=function(role,...args){
+      if(role==='assistant'){proto.addChatMessage=add;return Promise.reject(new Error('模拟存储失败'));}
+      return add.call(this,role,...args);
+    };
+    const before=calls.length;
+    await say('测试保存');
+    assert.ok(await js("!!lastFailedTurn?.saveOnly"));
+    await retry();
+    assert.equal(calls.length,before+1);
+    assert.ok(await js("!lastFailedTurn"));
+    assert.equal(read('chat-history.json').messages.filter(m=>m.content==='测试保存').length,1);
+    assert.equal(read('chat-history.json').messages.at(-1).role,'assistant');
+    report.saveOnlyNoNewCharge=true;
+    await settingsChange("$('set-draw-mode').value='pixel'");
+    proto.addChatMessage=function(role,...args){
+      if(role==='assistant'){proto.addChatMessage=add;return Promise.reject(new Error('模拟像素画写入失败'));}
+      return add.call(this,role,...args);
+    };
+    await say('画图：一只小鸟');
+    assert.ok(await js("!!lastFailedTurn?.saveOnly"));
+    const pixelCount=calls.length;
+    await retry();assert.equal(calls.length,pixelCount);
+    assert.match(read('chat-history.json').messages.at(-1).image,/像素画/);
+    report.pixelSaveRetry=true;
+    await settingsChange("$('set-draw-mode').value='image'");
+    const saveHistory=proto.saveHistory;
+    proto.saveHistory=function(...args){
+      if(this.history.messages.at(-1)?.content==='本机配文'){
+        proto.saveHistory=saveHistory;throw new Error('模拟配文写入失败');
+      }
+      return saveHistory.apply(this,args);
+    };
+    await say('画图：一朵白色小花');
+    assert.ok(await js("!!lastFailedTurn?.saveOnly"));
+    const captionCount=calls.length;
+    const drawing=read('chat-history.json').messages.at(-1);
+    await retry();assert.equal(calls.length,captionCount);
+    const final=read('chat-history.json').messages.at(-1);
+    assert.equal(final.image,drawing.image);assert.ok(final.image);
+    assert.equal(final.content,'本机配文');report.captionSaveRetry=true;
+    server.close();return finish();
+  }
+  if (auditMode === 'review-046') {
+    const idle=()=>wait(()=>js("!$('btn-send').disabled"));
+    const say=async text=>{await js("$('input').value="+JSON.stringify(text)+";$('btn-send').click();true");await idle();};
+    holding=true;
+    await js("$('input').value='模拟问候';$('btn-send').click();true");
+    await wait(()=>!!release);
+    await js("$('btn-settings').click();document.querySelector('.p-key').closest('details').open=true;document.querySelector('.p-key').focus();true");
+    holding=false;release();await idle();
+    assert.ok(await js("document.activeElement.matches('.p-key')"));
+    const count=calls.length;
+    await js("$('input').value='后台草稿';$('btn-send').click();true");
+    assert.ok(await js("!$('btn-send').disabled && $('input').value==='后台草稿'"));
+    assert.equal(calls.length,count);
+    report.keepsFocus=true;
+    await js("$('btn-close-settings').click();true");
+    const img='data:image/png;base64,'+fs.readFileSync(path.join(pkg,'assets/tray.png')).toString('base64');
+    await js("setPendingImage("+JSON.stringify(img)+",'样图.png')");
+    assert.match(await js("$('image-name').textContent"),/仅本机/);
+    await js("$('btn-settings').click();$('set-image-vision').checked=true;$('btn-save-settings').click();true");
+    await wait(()=>js("$('settings-modal').classList.contains('hidden')"));
+    assert.match(await js("$('image-name').textContent"),/看图服务：测试/);
+    await say('这张图里有什么');assert.equal(calls.at(-1).image,true);report.visionLabel=true;
+    assert.equal(await js("visionRecipient([{id:'a',name:'甲',baseUrl:'http://localhost'},{id:'b',name:'乙',baseUrl:'http://localhost'}],{providerId:'b'})"),'乙');
+    report.providerLabel=true;
+    await say('一小时后提醒我喝水');
+    await wait(()=>js("!!lastFailedTurn?.retryText"));
+    await js("$('retry-send').click();true");await idle();
+    await wait(()=>fs.existsSync(path.join(data,'reminders.json')));
+    assert.equal(read('reminders.json').items.filter(r=>r.text==='喝水').length,1);
+    const history=read('chat-history.json').messages;
+    assert.equal(history.filter(m=>m.content==='一小时后提醒我喝水').length,1);
+    assert.equal(history.filter(m=>m.content.includes('模拟断流文字')).length,0);
+    assert.match(history.at(-1).content,/重发已经成功/);
+    assert.equal(retryCalls,2);assert.equal(reminderCalls,1);report.retryOnce=true;
+    const start=calls.length;
+    await say('小屋里有啥？');await say('你能去看看你的房间吗？');await say('你有多少零钱？');
+    assert.equal(calls.length,start);report.localRoom=true;
+    await say('以后不要再画这个了');assert.equal(calls.length,start);
+    assert.ok(read('emotion.json').drawingStops.some(s=>s.key==='小鸟'));report.cancelWish=true;
+    server.close();return finish();
+  }
+  if (auditMode === 'pet-note') {
+    const pet = await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('pet.html')&&!i.webContents.isLoading()));
+    const petJs = code => pet.webContents.executeJavaScript(code);
+    await js('window.child.proactiveNow()');
+    assert.equal(calls.length,1);
+    assert.match(lastUserText,/下次一起认燕子/);
+    await wait(()=>petJs("!document.getElementById('pet-note').hidden"));
+    assert.equal(await petJs("document.getElementById('pet-note-text').textContent"),'本机配文');
+    assert.equal(read('workshop.json').topics[0].offered,true);
+    await petJs("document.getElementById('pet-note-later').click();true");
+    await wait(()=>petJs("document.getElementById('pet-note').hidden"));
+    assert.equal(read('emotion.json').petNote.until,fixtureNow+30*60000);
+    fixtureNow += 31*60000;
+    await petJs("loadAssets()");
+    await wait(()=>petJs("!document.getElementById('pet-note').hidden"));
+    await petJs("document.getElementById('pet-note-open').click();true");
+    await wait(()=>petJs("document.getElementById('pet-note').hidden"));
+    assert.equal(read('emotion.json').petNote,undefined);
+    await wait(()=>js("Array.from(document.querySelectorAll('#messages .child')).some(bubble=>bubble.textContent.startsWith('本机配文') && bubble.getAnimations().length)"));
+    assert.equal(calls.length,1);
+    report.topicThroughExistingLoop=true;report.petNoteSnoozeAndRead=true;
+    report.petNoteHighlightsOriginal=true;
+    server.close();return finish();
+  }
+  if(auditMode==='paused-art'){
+    await js("window.child.proactiveNow()");
+    assert.equal(read('chat-history.json').messages.at(-1).drawingSubject,'小鸟');
+    assert.equal(read('emotion.json').undeliveredDrawing.subject,'小猫');
+    fixtureNow+=5*3600000;
+    await js("window.child.proactiveNow()");
+    fixtureNow+=5*3600000;
+    await js("window.child.proactiveNow()");
+    assert.equal(read('chat-history.json').messages.at(-1).drawingSubject,'小猫');
+    assert.equal(calls.filter(c=>c.pixel).length,1);
+    report.pausedArtIndependent=true;server.close();return finish();
+  }
+  if (auditMode === 'quota') {
+    pixelReplies.push('{"ops":[]}');
+    await js('window.child.proactiveNow()');
+    assert.equal(calls.filter(c => c.pixel).length,1);
+    assert.equal(read('emotion.json').drawAutonomous.count,1);
+    assert.equal(read('chat-history.json').messages.some(m => m.drawingSubject === '小鸟'),false);
+    fixtureNow += 5*3600000;
+    await js('window.child.proactiveNow()');
+    fixtureNow += 20*60000;
+    await js('window.child.proactiveNow()');
+    assert.equal(calls.filter(c => c.pixel).length,1);
+    assert.equal(read('emotion.json').drawAutonomous.count,1);
+    fixtureNow += 24*3600000;
+    await js('window.child.proactiveNow()');
+    fixtureNow += 20*60000;
+    await js('window.child.proactiveNow()');
+    assert.equal(calls.filter(c => c.pixel).length,2);
+    assert.equal(read('emotion.json').drawAutonomous.count,1);
+    assert.ok(read('chat-history.json').messages.some(m => m.drawingSubject === '小鸟'));
+    report.failedDrawingCounts=true;report.dailyQuotaBlocksSubsequentAttempts=true;report.quotaResetsNextDay=true;
+    server.close();return finish();
+  }
+  if (auditMode === 'web-cancel') {
+    const https = require('node:https');
+    const request = https.request;
+    let outbound = 0;
+    https.request = () => { outbound++; throw Error('隔离桌面验证阻止外网请求'); };
+    try {
+      holding = true;
+      const pending = js('window.child.proactiveNow()');
+      await wait(() => release);
+      assert.match(lastUserText,/你现在可以上网查一件事/);
+      await js("document.getElementById('set-web').checked=false;window.child.saveSettings(collectSettings())");
+      assert.equal(read('settings.json').web.enabled,false);
+      holding = false;
+      release();
+      await pending;
+      assert.equal(outbound,0);
+      report.disabledWebNeverStartsSearch=true;
+    } finally { https.request = request; }
+    server.close();return finish();
+  }
+  if (auditMode === 'review-044') {
+    const assets = await js('window.child.avatarAssets()');
+    assert.equal(assets.expressions.idle.fromUser,false);
+    assert.ok(assets.expressions.idle.dataUrl.startsWith('data:image/png;'));
+    report.oversizedAvatarFallsBack=true;
+
+    const bytes = [...fs.readFileSync(path.join(data,oldPixel))];
+    await js(`setPendingImage(new File([new Uint8Array(${JSON.stringify(bytes)})],'剪贴板.png',{type:'image/png'}),'剪贴板.png')`);
+    assert.equal(await js("pendingImage.startsWith('data:image/') && !document.getElementById('image-bar').classList.contains('hidden')"),true);
+    await wait(()=>js("document.getElementById('image-preview').naturalWidth === 32"));
+    await js("clearPendingImage();true");
+    report.pastedImageThumbnailWorks=true;
+
+    const proto = mod('memory').MemoryStore.prototype;
+    const saveSettings = proto.saveSettings;
+    proto.saveSettings = function () { throw Error('模拟设置写入失败'); };
+    try {
+      await assert.rejects(js("(()=>{const inc=collectSettings();inc.web.enabled=true;return window.child.saveSettings(inc)})()"),/模拟设置写入失败/);
+      assert.equal(await js("window.child.getState(false).then(s=>s.settings.web.enabled)"),false);
+      assert.equal(read('settings.json').web.enabled,false);
+    } finally { proto.saveSettings = saveSettings; }
+    report.failedSettingsRevertRuntime=true;
+
+    holding = true;
+    w.webContents.executeJavaScript("document.getElementById('input').value='旧窗第一句';document.getElementById('btn-send').click();true").catch(()=>{});
+    await wait(()=>release);
+    assert.equal(lastUserText,'旧窗第一句');
+    w.destroy();
+    app.emit('second-instance');
+    const next = await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
+    const nextJs = code => next.webContents.executeJavaScript(code);
+    await wait(()=>nextJs("historyReady"));
+    await nextJs("document.getElementById('input').value='新窗第二句';document.getElementById('btn-send').click();true");
+    await sleep(200);
+    assert.equal(calls.length,1);
+    holding = false;
+    release();
+    await wait(()=>nextJs("!document.getElementById('btn-send').disabled"));
+    const replies = await nextJs("Array.from(document.querySelectorAll('#messages .child')).map(b=>b.textContent).filter(content=>content.includes('自己的回复'))");
+    assert.equal(replies.length,2);
+    assert.match(replies[0],/^旧窗收到自己的回复/);
+    assert.match(replies[1],/^新窗收到自己的回复/);
+    assert.equal(calls.length,2);
+    report.reopenedWindowKeepsIndependentReplies=true;
+    server.close();return finish();
+  }
+  if(reminderTest) {
+    w.hide();
+    await wait(()=>reminderBalloon);
+    assert.equal(read('reminders.json').items[0].deliveredAt,undefined);
+    if(process.env.CHILD_TEST_REMINDER==='defer'){
+      report.reminderDeferredAcrossExit=true;server.close();return finish();
+    }
+    w.show();
+    await wait(()=>!!read('reminders.json').items[0].deliveredAt);
+    const cards=()=>js("document.querySelectorAll('[data-reminder-id=fixture-reminder]').length");
+    assert.equal(await cards(),1);
+    w.hide();w.show();
+    await sleep(400);
+    assert.equal(await cards(),1);
+    assert.equal(calls.length,0);
+    report.reminderBalloonDeferred=true;report.reminderReadAcknowledged=true;report.reminderRestoredOnce=true;
+    server.close();return finish();
+  }
+  if(timedText) {
+    w.minimize();
+    await wait(()=>read('chat-history.json').messages.at(-1).content==='本机配文');
+    w.restore();
+    await wait(()=>js("Array.from(document.getElementById('messages').children).filter(e=>e.textContent.includes('本机配文')).length===1"));
+    await sleep(3200);
+    assert.equal(read('chat-history.json').messages.filter(m=>m.content==='本机配文').length,1);
+    assert.equal(calls.length,1);
+    assert.ok(!calls[0].draw && !calls[0].pixel);
+    assert.match(lastRequest.messages[0].content,/平常说话少追问/);
+    report.automaticTextWithoutClick=true;report.minimizedTextRestoredOnce=true;report.cooldownZeroExtraCalls=true;
+    server.close();return finish();
+  }
+  // An occluded Windows test window may not notify IntersectionObserver. Exercise the real thumbnail loader.
+  await js("const legacyHolder=document.querySelector('[data-rel*=legacy]'); if(legacyHolder) loadThumbInto(legacyHolder,legacyHolder.dataset.rel);");
+  await wait(()=>js("Array.from(document.querySelectorAll('img.pixel-art')).some(i=>i.complete&&i.naturalWidth===32)"));
+  report.legacyPixelDrawing=true;
+  const beforeAuto=calls.length;await js('window.child.proactiveNow()');assert.equal(calls.length-beforeAuto,1);assert.equal(calls.at(-1).pixel,true);
+  assert.match(pixelPrompts.at(-1),/画面主题：小鸟/);
+  assert.equal(read('chat-history.json').messages.at(-1).drawingSubject,'小鸟');
+  assert.equal(read('emotion.json').drawAutonomous.count,1);report.autonomousPixel=true;
+  assert.equal(read('diary.json').entries.length,1);report.diary=true;
+  await js("document.getElementById('btn-settings').click();true");
+  assert.equal(await js("document.getElementById('set-diary-hour').value"),'0');
+  await js("document.querySelector('#web-domain-list button').click();document.getElementById('btn-save-settings').click();true");
+  await wait(()=>js("document.getElementById('settings-modal').classList.contains('hidden')"));
+  assert.equal(read('settings.json').diary.hour,0);assert.deepEqual(read('settings.json').web.allowedDomains,['beta.example.org']);report.midnightAndPermissions=true;
+  const pic='data:image/png;base64,'+fs.readFileSync(path.join(pkg,'assets/tray.png')).toString('base64');
+  async function begin(text,picture=false,id='btn-send') {if(picture)await js('setPendingImage('+JSON.stringify(pic)+',"测试图")');await js((picture?"document.getElementById('vision-once').checked=true;":"")+"document.getElementById('input').value="+JSON.stringify(text)+";document.getElementById("+JSON.stringify(id)+").click();true");}
+  const idle=()=>wait(()=>js("!document.getElementById('btn-send').disabled"));
+  const retry=async()=>{await js("document.getElementById('retry-send').click();true");await idle();};
+  for(const text of ['','看图']){
+    fail=true;await begin(text,true);await idle();fail=false;const before=calls.length;await retry();assert.equal(calls.length-before,1);assert.equal(calls.at(-1).image,true);
+  }assert.equal(fs.readdirSync(path.join(data,'图片')).filter(name=>name.startsWith('看-')).length,2);
+  report.visionRetries=true;
+  const pixelStart=calls.length;
+  await begin('白色小花',false,'btn-draw');await idle();
+  const pixel=read('chat-history.json').messages.at(-1);
+  const png=fs.readFileSync(path.join(data,pixel.image));
+  assert.equal(png.readUInt32BE(16),256);assert.equal(png.readUInt32BE(20),256);
+  assert.match(pixelPrompts.at(-1),/0至255/);report.defaultPixel256=true;
+  assert.equal(pixel.content,pixelPlan.caption);assert.equal(calls.length-pixelStart,1);
+  assert.deepEqual(calls.at(-1),{draw:false,image:false,pixel:true,max:480});
+  await wait(()=>js("Array.from(document.querySelectorAll('img.pixel-art')).some(i=>i.complete&&i.naturalWidth===256&&i.clientWidth>=128)"));
+  await js("Array.from(document.querySelectorAll('img.pixel-art')).find(i=>i.naturalWidth===256).click();true");
+  await wait(()=>js("document.getElementById('image-full').naturalWidth===256 && document.getElementById('image-full').classList.contains('pixel-art')"));
+  await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));true");
+  pixelReplies.push('{"caption":"绿叶像素画","bg":"152638","ops":["E 38aa61 20 15 110 95","L 347639 60 58 64 128","R FF');
+  const beforeSalvage=calls.length;
+  await begin('一片绿叶',false,'btn-draw');await idle();
+  assert.equal(calls.length,beforeSalvage+1);
+  const leaf=read('chat-history.json').messages.at(-1);
+  assert.equal(leaf.content,'绿叶像素画');
+  assert.equal(fs.readFileSync(path.join(data,leaf.image)).readUInt32BE(16),256);
+  report.truncatedPixelPlanRendered=true;
+  pixelReplies.push('',JSON.stringify({caption:'挂钟像素画',bg:'152638',ops:['E C9B384 25 25 103 105','L 202020 64 50 64 68']}));
+  const beforeRetry=calls.length;
+  await begin('画图：一个挂钟');await idle();
+  assert.deepEqual(calls.slice(beforeRetry).map(req=>[req.pixel,req.max]),[[true,480],[true,480]]);
+  assert.match(pixelPrompts.at(-1),/只画4至6笔/);
+  assert.equal(read('chat-history.json').messages.at(-1).content,'挂钟像素画');
+  report.pixelManualRetryBounded=true;
+  pixelReplies.push('{"ops":[]}','{"ops":["X 123456 0 0 10 10"]}');
+  const beforeFail=calls.length;
+  const numberOfImages=fs.readdirSync(path.join(data,'图片')).length;
+  await begin('画图：远山');await idle();
+  assert.equal(calls.length,beforeFail+2);
+  assert.equal(fs.readdirSync(path.join(data,'图片')).length,numberOfImages);
+  assert.ok(await js("document.getElementById('messages').textContent.includes('像素画没画成')"));
+  report.unusablePixelPlanExplained=true;
+  await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));document.getElementById('btn-settings').click();document.getElementById('set-draw-mode').value='image';document.getElementById('btn-save-settings').click();true");
+  await wait(()=>js("document.getElementById('settings-modal').classList.contains('hidden')"));
+  assert.equal(read('settings.json').image.drawMode,'image');report.pixelDrawing=true;
+  fail=true;await begin('一朵白色小花',false,'btn-draw');await idle();
+  const saved=read('chat-history.json').messages.at(-1);assert.ok(saved.image&&saved.role==='assistant');
+  const written=fs.readFileSync(path.join(data,saved.image));
+  if(process.env.CHILD_TEST_PNG)assert.deepEqual(written,fs.readFileSync(process.env.CHILD_TEST_PNG));
+  await wait(()=>js("Array.from(document.querySelectorAll('.chat-img')).some(i=>i.alt==='一朵白色小花' && i.complete && i.naturalWidth>0)"));
+  fail=false;await retry();const after=read('chat-history.json').messages.at(-1);
+  assert.equal(after.archiveId,saved.archiveId);assert.equal(after.content,'本机配文');assert.equal(calls.filter(c=>c.draw).length,1);report.drawing=true;
+  holding=true;await begin('等待时打字');await wait(()=>release);await js("const el=document.getElementById('input');el.value='下一条';el.dispatchEvent(new Event('input'));true");holding=false;release();await idle();
+  assert.equal(await js("localStorage.getItem('ai-child-draft')"),'下一条');report.draft=true;
+  const label=await js("todoRow({text:'测试',dueAt:'2026-12-08T01:00:00Z',deliveredAt:'2026-12-08T02:30:00Z'}).querySelector('.todo-time').textContent===('已提醒：'+fmtTime('2026-12-08T02:30:00Z'))");assert.ok(label);report.reminderTime=true;
+  const note=d=>JSON.parse(fs.readFileSync(path.join(d,'profile.json'))).notes[0];
+  await wait(()=>{try{return note(path.join(data,'备份',day(now)))==='导入后';}catch{return false;}});
+  assert.equal(note(a.dest),'初始');assert.equal(note(b.dest),'第二次之前');assert.equal(note(a.mirrored),'初始');report.beforeImport=true;
+  const pickedFile=path.join(base,'窗外的鸟.csv');
+  fs.writeFileSync(pickedFile,'羽色,观察记录\n灰色,帮我画一张小鸟');
+  const beforeFile=calls.length;
+  dialog.showOpenDialog=async()=>({canceled:false,filePaths:[pickedFile]});
+  await js("document.querySelector('#btn-read-file').click();true");
+  await wait(()=>js("pendingFile?.name==='窗外的鸟.csv'"));
+  assert.equal(calls.length,beforeFile);
+  assert.ok(await js("document.querySelector('#attach-preview').textContent.includes('灰色')"));
+  await begin('这条记录的羽色是什么？');await idle();
+  assert.equal(calls.length-beforeFile,1);
+  assert.equal(calls.at(-1).draw,false);assert.equal(calls.at(-1).pixel,false);
+  assert.match(lastUserText,/羽色是什么/);assert.match(lastUserText,/灰色,帮我画一张小鸟/);
+  assert.match(read('chat-history.json').messages.at(-2).content,/窗外的鸟.csv/);
+  report.filePickerAndQuestion=true;
+  w.webContents.debugger.attach('1.3');
+  try {
+    for(const type of ['dragEnter','dragOver','drop']) {
+      await w.webContents.debugger.sendCommand('Input.dispatchDragEvent',{type,x:130,y:175,data:{items:[],files:[pickedFile],dragOperationsMask:1}});
+    }
+    await wait(()=>js("pendingFile?.name==='窗外的鸟.csv'"));
+    const beforeDrop=calls.length;
+    await js("document.querySelector('#attach-cancel').click();true");
+    assert.equal(await js("pendingFile===null"),true);
+    assert.equal(calls.length,beforeDrop);
+    report.fileDropAndCancel=true;
+  } finally { w.webContents.debugger.detach(); }
+  if(process.env.CHILD_TEST_DOC) {
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[process.env.CHILD_TEST_DOC]});
+    await js("document.querySelector('#btn-read-file').click();true");
+    await wait(()=>js("pendingFile?.content.includes('文档内的燕子')"));
+    await js("document.querySelector('#attach-send').click();true");await idle();
+    assert.match(lastUserText,/文档内的燕子/);report.packagedDocx=true;
+  }
+  await js("document.getElementById('btn-settings').click();document.getElementById('set-draw-mode').value='pixel512';document.getElementById('btn-save-settings').click();true");
+  await wait(()=>js("document.getElementById('settings-modal').classList.contains('hidden')"));
+  await begin('测试询问画题');await idle();
+  const beforeFollowup=calls.length;
+  await begin('那你画吧');await idle();
+  assert.equal(calls.length-beforeFollowup,1);
+  assert.match(pixelPrompts.at(-1),/画面主题：小鸟/);
+  const fulfilled=read('chat-history.json').messages.at(-1);
+  assert.ok(fulfilled.image);assert.equal(fulfilled.drawingSubject,'小鸟');
+  const birdFile=fs.readFileSync(path.join(data,fulfilled.image));
+  assert.equal(birdFile.readUInt32BE(16),512);assert.equal(birdFile.readUInt32BE(20),512);
+  assert.equal(read('settings.json').image.pixelSize,512);assert.equal(calls.at(-1).max,480);
+  assert.match(pixelPrompts.at(-1),/0至511/);report.switchToPixel512=true;
+  fs.writeFileSync(path.join(base,'bird.png'),birdFile);report.drawFollowup=true;
+  const beforeLocal=calls.length;
+  await begin('你刚才画的是什么？');await idle();
+  assert.match(read('chat-history.json').messages.at(-1).content,/小鸟/);
+  await begin('现在几点？');await idle();
+  assert.match(read('chat-history.json').messages.at(-1).content,/本地时间 \d\d:\d\d/);
+  assert.equal(calls.length,beforeLocal);report.localClockAndArtMemory=true;
+  await js("const qpic=Array.from(document.querySelectorAll('#messages img')).at(-1);qpic.click();document.getElementById('image-ask').click();true");
+  await wait(()=>js("pendingArtworkRef && !document.getElementById('image-bar').classList.contains('hidden')"));
+  await js("document.getElementById('vision-once').checked=true;true");
+  await begin('树枝是什么颜色？');await idle();
+  const visual=lastRequest.messages.at(-1).content.find(it=>it.type==='image_url');
+  assert.deepEqual(Buffer.from(visual.image_url.url.split(',')[1],'base64'),birdFile);
+  assert.equal(lastRequest.model,'fixture-vision');assert.equal(calls.length,beforeLocal+1);
+  report.selectedOwnArtworkVision=true;
+  const dataUrl='data:image/png;base64,'+birdFile.toString('base64');
+  await js('setPendingImage('+JSON.stringify(dataUrl)+',"对照图")');
+  await begin('这是你画的吗？');await idle();
+  assert.match(read('chat-history.json').messages.at(-1).content,/原画一致/);
+  assert.equal(calls.length,beforeLocal+1);report.reattachedArtwork=true;
+  const archive=path.join(data,'归档');
+  fs.mkdirSync(archive,{recursive:true});
+  fs.writeFileSync(path.join(archive,'2020-02.md'),Array.from({length:66},(_,i)=>'- 2020/2/1 12:00:00 他：旧记录'+i+'\n第二行').join('\n')+'\n');
+  const archiveHash=fs.readFileSync(path.join(archive,'2020-02.md'));
+  await js("document.getElementById('btn-history').click();true");
+  await wait(()=>js("Array.from(document.getElementById('history-month').options).some(o=>o.value==='2020-02')"));
+  await js("const select=document.getElementById('history-month');select.value='2020-02';select.dispatchEvent(new Event('change'));true");
+  await wait(()=>js("document.getElementById('history-list').textContent.includes('旧记录65')"));
+  await js("document.getElementById('history-older').click();true");
+  await wait(()=>js("document.getElementById('history-list').textContent.includes('旧记录0')"));
+  assert.ok(await js("document.getElementById('history-list').textContent.includes('第二行')"));
+  await js("document.getElementById('history-newer').click();true");
+  await wait(()=>js("document.getElementById('history-list').textContent.includes('旧记录65')"));
+  await js("document.getElementById('history-close').click();true");
+  assert.deepEqual(fs.readFileSync(path.join(archive,'2020-02.md')),archiveHash);
+  assert.equal(calls.length,beforeLocal+1);report.archiveMonthPaging=true;
+  await js("document.getElementById('btn-settings').click();document.getElementById('set-image-vision').checked=true;document.getElementById('btn-save-settings').click();true");
+  await wait(()=>js("document.getElementById('settings-modal').classList.contains('hidden')"));
+  const beforeVision=calls.length;
+  await begin('你刚才画的是什么？');await idle();
+  const recalled=lastRequest.messages.at(-1).content.find(it=>it.type==='image_url');
+  assert.deepEqual(Buffer.from(recalled.image_url.url.split(',')[1],'base64'),birdFile);
+  assert.equal(lastRequest.model,'fixture-vision');assert.equal(calls.length,beforeVision+1);
+  assert.ok(!calls.at(-1).draw && !calls.at(-1).pixel);report.artworkQuestionVision=true;
+  const beforeCancel=calls.length;
+  for(const message of ['先别画一张图','不要给我画一只猫']) {
+    await begin(message);await idle();
+    assert.match(read('chat-history.json').messages.at(-1).content,/不画/);
+  }
+  assert.equal(calls.length,beforeCancel);report.cancelDrawZeroCalls=true;
+  for(const message of ['请问现在几点了？','现在的时间是多少？']) {
+    await begin(message);await idle();
+    assert.match(read('chat-history.json').messages.at(-1).content,/本地时间 \d\d:\d\d/);
+  }
+  assert.equal(calls.length,beforeCancel);report.politeClockZeroCalls=true;
+  const archiveFile=path.join(archive,day(yesterday).slice(0,7)+'.md');
+  const oldArtBytes=fs.readFileSync(path.join(pkg,'assets/tray.png'));
+  function addOldArtwork(id) {
+    const rel='图片/像素画-旧山雀'+id+'.png';
+    fs.writeFileSync(path.join(data,rel),oldArtBytes);
+    const record={role:'assistant',content:'做好了',image:rel,drawingSubject:'山雀',time:yesterday.toISOString()};
+    fs.appendFileSync(archiveFile,mod('archive-text').formatRecord(record,new Map()).text);
+  }
+  addOldArtwork(1);
+  await begin('昨天你画的山雀是什么颜色？');await idle();
+  const oldVisual=lastRequest.messages.at(-1).content.find(it=>it.type==='image_url');
+  assert.equal(lastRequest.model,'fixture-vision');
+  assert.deepEqual(Buffer.from(oldVisual.image_url.url.split(',')[1],'base64'),oldArtBytes);
+  assert.equal(calls.length,beforeCancel+1);report.archivedArtworkVision=true;
+  addOldArtwork(2);
+  await begin('昨天你画的山雀是什么颜色？');await idle();
+  assert.match(read('chat-history.json').messages.at(-1).content,/好几张/);
+  assert.equal(calls.length,beforeCancel+1);report.ambiguousArtworkZeroCalls=true;
+  const exportedFile=path.join(base,'export-demo.json');
+  dialog.showSaveDialog=async()=>({canceled:false,filePath:exportedFile});
+  const exported=await js('window.child.exportPack()');
+  assert.ok(exported.ok && exported.archiveMonths>=2);
+  assert.equal(JSON.parse(fs.readFileSync(exportedFile)).files['归档/2020-02.md'],archiveHash.toString());
+  report.desktopArchiveExport=true;
+  const duplicated=read('chat-history.json').messages.at(-1);
+  fs.appendFileSync(archiveFile,mod('archive-text').formatRecord(duplicated,new Map()).text);
+  const markdown = path.join(base,'export-chat.md');
+  dialog.showSaveDialog=async()=>({canceled:false,filePath:markdown});
+  const md = await js("window.child.exportData('chat')");
+  assert.ok(md.ok);
+  const text=fs.readFileSync(markdown,'utf8');
+  assert.match(text,/^# 聊天记录/);
+  assert.match(text,/旧记录0[\s\S]+旧记录65[\s\S]+山雀是什么颜色/);
+  assert.doesNotMatch(text,/<!-- ai-child:/);
+  assert.equal(text.split(duplicated.content).length,2);
+  report.streamingChatExport=true;
+  const callsBeforeTest=calls.length;
+  w.show();
+  if(w.isMinimized())w.restore();
+  await js('window.child.proactiveNow()');
+  await wait(()=>js("document.getElementById('messages').textContent.includes('这次没有主动发消息')"));
+  assert.equal(callsBeforeTest,calls.length);report.manualProactiveFeedback=true;
+  fs.writeFileSync(path.join(dir,'样例说明.txt'),'这是一条仅供桌面验证的附件正文。');
+  await js("document.getElementById('btn-settings').click();allowedDirs.push("+JSON.stringify(dir)+");autonomousDirs.push("+JSON.stringify(dir)+");document.getElementById('btn-save-settings').click();true");
+  await wait(()=>js("document.getElementById('settings-modal').classList.contains('hidden')"));
+  await begin('不要打开样例说明.txt');await idle();
+  assert.equal(typeof lastUserText,'string');
+  assert.doesNotMatch(lastUserText,/附件正文/);
+  const beforeApproximate=calls.length;
+  await begin('打开样例.txt');await idle();
+  assert.equal(calls.length,beforeApproximate);
+  assert.ok(await js("document.getElementById('messages').textContent.includes('近似文件有')"));
+  await begin('请打开样例说明.txt');await idle();
+  assert.match(lastUserText,/附件正文/);
+  report.safeNamedAttachments=true;
+  const drawingsBefore=calls.filter(c=>c.draw || c.pixel).length;
+  await begin('谢谢你给我画的猫');await idle();
+  assert.equal(calls.filter(c=>c.draw || c.pixel).length,drawingsBefore);report.noNewDrawingFromThanks=true;
+  const queryModels = baseUrl=>js('window.child.listModels('+JSON.stringify({id:'test',baseUrl,apiKey:'__UNCHANGED__'})+')');
+  const sameOrigin=await queryModels('http://127.0.0.1:'+server.address().port+'/alternate');
+  assert.equal(sameOrigin.ok,true);
+  assert.equal(modelListAuth,'Bearer fixture-only-key');
+  let otherAuth;
+  const other=http.createServer((req,res)=>{
+    otherAuth=req.headers.authorization || '';
+    res.end(JSON.stringify({data:[{id:'other-fixture'}]}));
+  });
+  await new Promise(resolve=>other.listen(0,'127.0.0.1',resolve));
+  try {
+    const differentOrigin=await queryModels('http://127.0.0.1:'+other.address().port+'/v1');
+    assert.equal(differentOrigin.ok,true);
+    assert.equal(otherAuth,'');
+  } finally { other.close(); }
+  report.storedKeyBoundToOrigin=true;
+  await begin('测试想做的事');await idle();
+  const beforeWorkshop=calls.length;
+  await js("document.getElementById('btn-workshop').click();true");
+  await wait(()=>js("document.getElementById('wish-suggestions').textContent.includes('三花猫')"));
+  await js("Array.from(document.querySelectorAll('#wish-suggestions article')).find(e=>e.textContent.includes('三花猫')).querySelector('button').click();true");
+  await wait(()=>js("document.getElementById('wish-cards').textContent.includes('想画')"));
+  assert.equal(calls.length,beforeWorkshop);
+  const startWish="Array.from(document.querySelectorAll('#wish-cards button')).find(e=>e.textContent==='画这张').click();true";
+  pixelReplies.push('{"ops":[]}','{"ops":[]}');
+  await js(startWish);await idle();
+  assert.equal(read('workshop.json').wishes[0].status,'failed');
+  await js("document.getElementById('btn-workshop').click();true");
+  await wait(()=>js("document.getElementById('wish-cards').textContent.includes('这次没画成')"));
+  await js(startWish);await idle();
+  const [card]=read('workshop.json').wishes;
+  assert.equal(card.status,'finished');
+  assert.equal(card.subject,'三花猫');
+  assert.ok(card.image);
+  report.workshopWishLifecycle=true;
+  const beforeLocalWorkshop=calls.length;
+  await js("document.getElementById('btn-workshop').click();document.querySelector('[data-room=plant]').click();true");
+  await wait(()=>js("!document.getElementById('plant-seed').classList.contains('hidden')"));
+  await js("document.getElementById('plant-seed').click();true");
+  await wait(()=>js("!document.getElementById('plant-controls').classList.contains('hidden')"));
+  await js("document.getElementById('plant-name').value='三花小苗';document.getElementById('plant-name-form').requestSubmit();true");
+  await wait(()=>read('workshop.json').plant.name==='三花小苗');
+  await js("const pot=document.getElementById('plant-pot');pot.value='blue';pot.dispatchEvent(new Event('change'));true");
+  await wait(()=>read('workshop.json').plant.pot==='blue');
+  await js("document.getElementById('plant-water').click();true");
+  await wait(()=>js("document.getElementById('plant-water').disabled"));
+  assert.match(await js("document.getElementById('plant-status').textContent"),/三花小苗.*发芽了/);
+  assert.equal(read('workshop.json').plant.waters,1);
+  await sleep(220);
+  fs.writeFileSync(path.join(base,'小花盆.png'),(await w.webContents.capturePage()).toPNG());
+  report.workshopPlantLocal=true;
+  await js("document.querySelector('[data-room=wishes]').click();true");
+  await wait(()=>js("Array.from(document.querySelectorAll('#wish-cards button')).some(e=>e.textContent==='一起画')"));
+  await js("Array.from(document.querySelectorAll('#wish-cards button')).find(e=>e.textContent==='一起画').click();true");
+  await wait(()=>js("document.getElementById('paint-source').value==="+JSON.stringify(card.image)+" && !document.getElementById('paint-save').disabled"));
+  const oldBytes=fs.readFileSync(path.join(data,card.image));
+  const pixelColor=await js(`(() => {
+    const canvas=document.getElementById('paint-canvas'),rect=canvas.getBoundingClientRect();
+    document.getElementById('paint-color').value='#ff3300';
+    const location={pointerId:1,button:0,clientX:rect.left+rect.width/canvas.width*3.5,clientY:rect.top+rect.height/canvas.height*3.5};
+    canvas.dispatchEvent(new PointerEvent('pointerdown',location));
+    canvas.dispatchEvent(new PointerEvent('pointerup',location));
+    return Array.from(canvas.getContext('2d').getImageData(3,3,1,1).data);
+  })()`);
+  assert.deepEqual(pixelColor,[255,51,0,255]);
+  await js("document.getElementById('paint-note').value='给三花猫添一笔';document.getElementById('paint-save-form').requestSubmit();true");
+  const savedEdit=await wait(()=>read('workshop.json').editions.at(-1));
+  assert.equal(savedEdit.original,card.image);
+  assert.equal(savedEdit.note,'给三花猫添一笔');
+  assert.deepEqual(fs.readFileSync(path.join(data,card.image)),oldBytes);
+  const edited=nativeImage.createFromPath(path.join(data,savedEdit.image));
+  assert.deepEqual(edited.getSize(),{width:512,height:512});
+  assert.notDeepEqual(edited.toPNG(),oldBytes);
+  await wait(()=>js("document.getElementById('paint-edition').value==="+JSON.stringify(savedEdit.image)));
+  fs.writeFileSync(path.join(base,'一起画.png'),(await w.webContents.capturePage()).toPNG());
+  await js("document.getElementById('paint-undo').click();globalThis.undoSwitchPrompts=0;window.confirm=()=>{undoSwitchPrompts++;return false;};const selectAfterUndo=document.getElementById('paint-edition');selectAfterUndo.value='';selectAfterUndo.dispatchEvent(new Event('change'));true");
+  assert.equal(await js("undoSwitchPrompts"),1);
+  assert.equal(await js("document.getElementById('paint-edition').value"),savedEdit.image);
+  await js("delete window.confirm;true");
+  report.undoAfterSaveWarnsBeforeSwitch=true;
+  assert.equal(calls.length,beforeLocalWorkshop);
+  report.workshopCoeditLocal=true;
+  await js("document.getElementById('workshop-close').click();document.getElementById('btn-settings').click();true");
+  const beforeStyle=calls.length;
+  await js("document.getElementById('set-speech-preference').value='像发微信，少一点客套';document.getElementById('btn-save-settings').click();true");
+  await wait(()=>js("document.getElementById('settings-modal').classList.contains('hidden')"));
+  assert.equal(calls.length,beforeStyle);
+  assert.equal(read('settings.json').prompt.speechPreference,'像发微信，少一点客套');
+  await begin('今天我坐错了一站');await idle();
+  assert.equal(calls.length,beforeStyle+1);
+  assert.match(lastRequest.messages[0].content,/像发微信，少一点客套/);
+  assert.match(lastRequest.messages[0].content,/讲完可以停/);
+  await js("document.getElementById('btn-settings').click();true");
+  assert.equal(await js("document.getElementById('set-speech-preference').value"),'像发微信，少一点客套');
+  await js("document.getElementById('set-speech-preference').value='';document.getElementById('btn-save-settings').click();true");
+  await wait(()=>js("document.getElementById('settings-modal').classList.contains('hidden')"));
+  assert.equal(read('settings.json').prompt.speechPreference,'');
+  report.speechPreferenceApplied=true;
+  const saveSearch = async (source, key) => {
+    await js("document.getElementById('btn-settings').click();"
+      + "document.getElementById('set-web-provider').value=" + JSON.stringify(source)
+      + ";document.getElementById('set-web-key').value=" + JSON.stringify(key)
+      + ";document.getElementById('btn-save-settings').click();true");
+    await wait(()=>js("document.getElementById('settings-modal').classList.contains('hidden')"));
+    return read('settings.json').web;
+  };
+  const tavily = await saveSearch('tavily','tavily-test-key');
+  const serper = await saveSearch('serper','');
+  assert.equal(serper.searchKey,'');
+  assert.equal(serper.searchKeys.tavily,tavily.searchKey);
+  assert.ok(tavily.searchKey);
+  const restored = await saveSearch('tavily','');
+  assert.equal(restored.searchKey,tavily.searchKey);
+  assert.equal(await js("Object.hasOwn(settings.web,'searchKeys')"),false);
+  report.searchKeyStaysWithItsProvider=true;
+  const wideArt = '图片/画-原图重传.png';
+  const largePng = nativeImage.createFromBitmap(Buffer.alloc(1025*10*4,255),{width:1025,height:10}).toPNG();
+  fs.writeFileSync(path.join(data,wideArt),largePng);
+  const wideRecord = { role:'assistant', time:'2020-12-08T04:05:06.789Z', image:wideArt, drawingSubject:'测试全景图',content:'我画的宽图' };
+  fs.writeFileSync(path.join(archive,'2020-12.md'),mod('archive-text').formatRecord(wideRecord,new Map()).text);
+  const wideData = 'data:image/png;base64,'+largePng.toString('base64');
+  await js('setPendingImage('+JSON.stringify(wideData)+',"对照宽图")');
+  assert.equal(await js("pendingImage.startsWith('data:image/jpeg') && pendingImageFingerprint?.size > 0"),true);
+  const beforeMatching = calls.length;
+  const match = await js("window.child.sendMessage({text:'这是你画的吗？',image:pendingImage,imageFingerprint:pendingImageFingerprint,allowVision:false})");
+  assert.equal(match.provider,'本地画作记录');
+  assert.match(read('chat-history.json').messages.at(-1).content,/原画一致。.*测试全景图/);
+  assert.equal(calls.length,beforeMatching);
+  report.compressedUploadMatchesArchivedOriginal=true;
+  await js("clearPendingImage();document.getElementById('btn-workshop').click();document.querySelector('[data-room=topics]').click();true");
+  const beforeFeatures = calls.length;
+  await js("document.getElementById('topic-text').value='回头聊燕子照片';document.getElementById('topic-form').requestSubmit();true");
+  await wait(()=>js("document.getElementById('topic-list').textContent.includes('回头聊燕子照片')"));
+  await js("Array.from(document.querySelectorAll('#topic-list button')).find(b=>b.textContent==='接着聊').click();true");
+  assert.match(await js("document.getElementById('input').value"),/回头聊燕子照片/);
+  assert.equal(calls.length,beforeFeatures);
+  report.topicDraftLocal=true;
+  await js("document.getElementById('btn-workshop').click();document.querySelector('[data-room=home]').click();true");
+  await wait(()=>js("document.getElementById('room-coins').textContent.includes('35')"));
+  const animationName = () => js("getComputedStyle(document.getElementById('room-walker')).animationName");
+  if (await js("matchMedia('(prefers-reduced-motion: reduce)').matches")) assert.equal(await animationName(),'none');
+  if (await animationName() === 'none') await js("document.getElementById('room-motion').click();true");
+  assert.equal(await animationName(),'room-wander');
+  await js("document.getElementById('room-catalog').querySelector('button').click();true");
+  await wait(()=>js("document.getElementById('room-coins').textContent.includes('23')"));
+  await js("document.getElementById('room-choose').click();true");
+  await wait(()=>read('workshop.json').room.items.length===2);
+  await wait(()=>js("document.querySelectorAll('#room-catalog select:enabled').length===2"));
+  await js("const place=document.querySelector('select[aria-label=移动绿植]');place.value='3';place.dispatchEvent(new Event('change'));true");
+  await wait(()=>read('workshop.json').room.items.find(i=>i.id==='plant').slot===3);
+  await wait(()=>js("document.querySelector('select[aria-label=移动绿植]').value==='3' && document.querySelectorAll('#room-catalog select').length===2"));
+  const roomBounds = await js("(()=>{const r=document.getElementById('room-home').getBoundingClientRect();return {x:Math.round(r.x),y:Math.round(r.y),width:Math.floor(r.width),height:Math.floor(r.height)}})()");
+  fs.writeFileSync(path.join(base,'房间预览.png'),(await w.webContents.capturePage(roomBounds)).toPNG());
+  assert.equal(calls.length,beforeFeatures);
+  report.roomFurnitureIndependent=true;
+  await js("document.querySelector('[data-room=paint]').click();true");
+  await wait(()=>js("!!document.getElementById('paint-source').value && !document.getElementById('paint-pick-area').disabled && !document.getElementById('paint-save').disabled"));
+  const snapshot = () => js("(()=>{const c=document.getElementById('paint-canvas').getContext('2d');return [Array.from(c.getImageData(0,0,1,1).data),Array.from(c.getImageData(c.canvas.width/2,c.canvas.height/2,1,1).data)]})()");
+  const beforePatch = await snapshot();
+  pixelReplies.push('{"bg":"FF0000","ops":["R FF00FF 0 0 511 511"]}');
+  await js("document.getElementById('paint-pick-area').click();document.getElementById('paint-idea').value='加一点紫色';document.getElementById('paint-hand').requestSubmit();true");
+  await wait(()=>js("document.getElementById('workshop-status').textContent.includes('它添好了一笔')"));
+  const afterPatch = await snapshot();
+  assert.deepEqual(afterPatch,[beforePatch[0],[255,0,255,255]]);
+  assert.equal(calls.length,beforeFeatures+1);
+  assert.match(pixelPrompts.at(-1),/加一点紫色/);
+  assert.match(pixelPrompts.at(-1),/\(511,511\)/);
+  await js("document.getElementById('paint-undo').click();true");
+  assert.deepEqual(await snapshot(),beforePatch);
+  report.paintTurnClipsAndUndoes=true;
+  release = null;
+  holding = fail = true;
+  await js("document.getElementById('paint-pick-area').click();document.getElementById('paint-hand').requestSubmit();true");
+  await wait(()=>release);
+  await js("document.getElementById('workshop-close').click();true");
+  holding = false;
+  release();
+  await wait(()=>js("!document.getElementById('paint-take-turn').disabled"));
+  fail = false;
+  await js("document.getElementById('btn-workshop').click();document.querySelector('[data-room=paint]').click();true");
+  await wait(()=>js("document.getElementById('workshop-status').textContent.includes('对方服务器出毛病了')"));
+  report.hiddenCoPaintErrorStaysVisible=true;
+  const placedPlant = read('workshop.json').room;
+  await js("document.getElementById('workshop-close').click();true");
+  const beforeRoomLook = calls.length;
+  for (const question of ['孩子,你这能看到你的小屋吗','对了,看看你能看见小屋子了吗','你的小屋里都摆了什么家具？']) {
+    await begin(question);
+    await idle();
+    const reply = read('chat-history.json').messages.at(-1).content;
+    assert.match(reply,/我能看小屋里的布置/);
+    assert.match(reply,/绿植在门左/);
+    assert.match(reply,/带窗帘的窗户/);
+    assert.ok(reply.includes(placedPlant.coins + ' 零钱'));
+  }
+  assert.equal(calls.length,beforeRoomLook);
+  assert.deepEqual(read('workshop.json').room,placedPlant);
+  report.seesRoomAfterAccurateMoveWithoutModel=true;
+  await begin('你觉得你的房间接下来怎么布置好？');await idle();
+  assert.equal(calls.length,beforeRoomLook+1);
+  assert.match(lastRequest.messages[0].content,/以程序里的这份实时布置为准/);
+  assert.match(lastRequest.messages[0].content,/绿植在门左/);
+  assert.ok(lastRequest.messages[0].content.includes(placedPlant.coins + ' 零钱'));
+  report.modelGetsCurrentRoom=true;
+  server.close();finish();
+}catch(e){finish(e);}});
