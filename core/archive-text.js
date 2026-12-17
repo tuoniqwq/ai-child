@@ -32,8 +32,14 @@ function archiveTextLine(line) {
 
 function archiveFingerprint(st) { return [st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs].join(':'); }
 
+// 有编号时只按身份和可见内容区分版本。取消状态、来源和对象字段顺序不影响正文。
+function messageDigest(m, identity = m.archiveId) {
+  if (typeof identity !== 'number' && (typeof identity !== 'string' || !identity)) return digest(m);
+  return digest([identity,m.role,m.content,m.image || '',m.drawingSubject || '']);
+}
+
 function recordMarker(msg, occurrences) {
-  const hash = digest(msg);
+  const hash = messageDigest(msg);
   const sequence = (occurrences.get(hash) || 0) + 1;
   occurrences.set(hash, sequence);
   return '<!-- ai-child:' + hash + ':' + sequence + ' -->';
@@ -210,5 +216,5 @@ function mergeArchives(existing, incoming) {
   return old.join('') + marked.join('');
 }
 
-module.exports = { chatHeader, chatImage, archiveName, MARKER, HEADER, digest, formatRecord, mergeArchives, recentMarkers, includeArchiveRecord, archiveExportText,
+module.exports = { chatHeader, chatImage, archiveName, MARKER, HEADER, digest, messageDigest, formatRecord, mergeArchives, recentMarkers, includeArchiveRecord, archiveExportText,
   archiveMeta, archiveTextLine, archiveFingerprint, archiveExportBlocks, MAX_ARCHIVE_LINE_BYTES, archiveLinesWithinLimit };

@@ -31,7 +31,7 @@ const { formatRecord, archiveFingerprint, archiveLinesWithinLimit } = require('.
 const { DEFAULT_BACKUP_CFG } = require('./backup');
 const { DEFAULT_WEB_CFG } = require('./web');
 const { DEFAULT_IMAGE_CFG, IMAGE_DIR_NAME, generatedImagePath } = require('./image');
-const { localDateKey, validCalendarDay, recordedDate, localMinute, clampInt, estimateTokens, estimateContentTokens } = require('./util');
+const { localDateKey, validCalendarDay, parseDueDate, recordedDate, localMinute, clampInt, estimateTokens, estimateContentTokens } = require('./util');
 
 const DEFAULT_SETTINGS = {
   active: 'agnes',
@@ -530,11 +530,8 @@ class MemoryStore {
       const text = String(raw.text || '').trim().slice(0, 100);
       if (!text) continue;
       const by = raw.by === 'user' ? 'user' : 'child';
-      const value = String(raw.dueAt || '').trim();
-      const day = value.match(/^\d{4}-\d{2}-\d{2}/)?.[0];
-      if (day && !validCalendarDay(day)) continue;
-      let due = new Date(value);
-      if (!Number.isFinite(due.getTime())) continue;
+      let due = parseDueDate(raw.dueAt);
+      if (!due) continue;
       // 模型算错日期时会给一个早于"说出口"的时间（实测出现过到期日比承诺日早一天）。
       // 只在"解析模型输出"这条路上纠正（opts.fixPast），改成 24 小时后；
       // 老数据/测试里本来就是过去时间的承诺保持原样，交给 expirePromises 收尾。

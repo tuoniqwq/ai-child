@@ -186,11 +186,15 @@ function proactiveChoices(store, hooks, now) {
 
 // 只停止这次指令以前的画题，之后新提的同名愿望仍可执行。
 function stopDrawingWish(store, text, pinned, now = new Date(), workshop) {
-  const pause = /先|暂时|现在|暂停/.test(text) && !/以后|今后/.test(text);
-  const named = String(text).split(/画(?:图)?/).at(-1).trim()
+  // 只取指令开头的动词，保留“漫画”“油画”等题目本身的“画”字。
+  const command = String(text).match(/(生成|绘制|绘图|画图|画|绘)\s*(.*)$/u);
+  const prefix = command ? text.slice(0,command.index) : text;
+  const pause = /先|暂时|现在|暂停/.test(prefix) && !/以后|今后/.test(prefix);
+  const topic = command?.[2]?.trim() || '';
+  const named = (command?.[1] === '生成' ? topic.replace(/(?:的)?(?:图片|图像|插画)[了啦吧啊。！!\s]*$/u,'') : topic)
     .replace(/[了啦吧啊。！!\s]+$/u,'')
     .replace(/(?:的)?(?:绘制任务|任务|计划|愿望)$/u,'');
-  const specific = text.includes('画') && !/^(?:这[个张幅]|它|那个|一张图|图|画|一幅画|一下)?$/.test(named);
+  const specific = !!command && !/^(?:[这那](?:一)?[个张幅](?:图|画)?|它|一张图|图|画|一幅画|一下)?$/.test(named);
   const waiting = store.emotion.undeliveredDrawing;
   const subject = specific ? named : waiting?.subject || pendingDrawing(store, now, true)?.subject ||
     pinned?.subject || [...(store.promises?.items || [])].reverse()

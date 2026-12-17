@@ -216,6 +216,9 @@ server.listen(0,'127.0.0.1',async()=>{try {
     settings.web.enabled=true;
     settings.image.enabled=false;
     settings.image.drawMode='image';
+    const history=read('chat-history.json');
+    for (const topic of ['漫画','小花']) history.messages.push({role:'assistant',content:'我想画'+topic+'。',time:now.toISOString()});
+    save('chat-history.json',history);
   }
   if (auditMode === 'review-052') {
     settings.onboarded=true;
@@ -304,7 +307,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     })()`);
     assert.deepEqual(kept,[9001,'草稿',true]);
     report.longDraft=true;
-    for (const text of ['只能在本地看','不可以上传','仅供本地查看','禁止将这份文件，上传到网上']) {
+    for (const text of ['只能在本地看','不可以上传','仅供本地查看','禁止将这份文件，上传到网上','我不同意上传','这个会上传吗？','我只想在本地看这份文件','这份文件不要发往云端']) {
       assert.ok((await send({text,file})).ok);
     }
     assert.ok(!JSON.stringify(read('chat-history.json')).includes(file.content));
@@ -322,6 +325,12 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.match(read('chat-history.json').messages.at(-1).content,/没有找到对应的待画任务/);
     assert.equal(calls.length,0);
     report.unknownWish=true;
+    await send('别画漫画了');
+    const wishes=read('chat-history.json').messages;
+    assert.ok(wishes.find(m=>m.content==='我想画漫画。').drawingCancelledAt);
+    assert.ok(!wishes.find(m=>m.content==='我想画小花。').drawingCancelledAt);
+    assert.equal(calls.length,0);
+    report.namedWishOnly=true;
     await js("(()=>{const inc=collectSettings();inc.image.enabled=true;inc.image.drawMode='image';inc.web.enabled=true;return window.child.saveSettings(inc)})()");
     await assert.rejects(send('画图：先上网查一下知更鸟的颜色，再画一只小鸟'),/这张没画成/);
     await wait(()=>report.parallelWebAborted);

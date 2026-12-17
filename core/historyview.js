@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
-const { MARKER, HEADER, archiveMeta, archiveTextLine, archiveFingerprint, recentMarkers, includeArchiveRecord, MAX_ARCHIVE_LINE_BYTES } = require('./archive-text');
+const { MARKER, HEADER, archiveMeta, archiveTextLine, archiveFingerprint, messageDigest, recentMarkers, includeArchiveRecord, MAX_ARCHIVE_LINE_BYTES } = require('./archive-text');
 const { localDateKey } = require('./util');
 
 const PREVIEW_CHARS = 400;
@@ -171,7 +171,7 @@ async function readIndexPage(store, name, dir, request) {
       const row = { name, key, start:r.pos, end:file.stat.size, modern:r.modern, marker:r.mark?.[0],
         month:localMonth(time, name), timestamp:Date.parse(time) };
       if (r.preview?.trim()) users.push({text:r.preview.trim(), timestamp:row.timestamp, id:r.meta?.archiveId});
-      if (header?.[2] === '我' && typeof r.meta?.archiveId === 'string') row.archiveId = r.meta.archiveId;
+      if (header && typeof r.meta?.archiveId === 'string') row.archiveId = r.meta.archiveId;
       if (header?.[2] === '我' && !row.archiveId) row.preview = archiveTextLine(header[3]).trim().slice(0, 100);
       if (header?.[2] === '我' && (r.meta?.image || r.last?.startsWith('  图片：'))) {
         const body = r.meta ? r.body : [...r.body, ...(r.penultimate?.startsWith('  画题：') ? [r.penultimate] : []), r.last];
@@ -258,6 +258,58 @@ function recentMessage(m) {
   return item;
 }
 
+async function readArchivedMessage(store, row, files) {
+  let file = files.get(row.name);
+  if (!file) {
+    file = await openMonth(store, row.name);
+    if (file) files.set(row.name, file);
+    if (!file || archiveFingerprint(file.stat) !== row.key) throw new Error('聊天归档已更新，请重新选择月份');
+  }
+  const cached = largeRecords.get(store);
+  if (cached?.row === row) return cached.item;
+  for await (const record of records(file.handle, row.start, row.end, row.modern, false)) {
+    const item = decodeRecord(record);
+    if (item.content.length > HISTORY_PAGE_CHARS && item.content.length <= MAX_ARCHIVE_LINE_BYTES) {
+      largeRecords.set(store, {row,item});
+    }
+    return item;
+  }
+  throw new Error('聊天归档已更新，请重新选择月份');
+}
+
+// 旧版标记包含取消时间等状态。只有编号相同且标记不同，才回读完整正文核对。
+async function historyMarkers(store, recent, pages, month) {
+  const seen = recentMarkers(recent);
+  const ids = new Set(recent.map(m=>m.archiveId).filter(Boolean));
+  const files = new Map();
+  async function contentMarker(row) {
+    if (!row.contentMarker) {
+      const item = await readArchivedMessage(store,row,files);
+      row.contentMarker = row.marker.replace(MARKER,(_all,_hash,n) =>
+        '<!-- ai-child:' + messageDigest(item) + ':' + n + ' -->');
+    }
+    return row.contentMarker;
+  }
+  try {
+    for (const page of pages || await archiveIndex(store)) {
+      const first = new Map(), versions = new Set();
+      const rows = month ? page.byMonth.get(month) || [] : page.rows;
+      for (const row of rows) {
+        if (!row.archiveId || !row.marker || seen.has(row.marker)) continue;
+        const earlier = first.get(row.archiveId);
+        if (!earlier) first.set(row.archiveId,row);
+        if (!earlier && !ids.has(row.archiveId)) continue;
+        if (earlier?.marker === row.marker) continue; // 相同标记由 includeArchiveRecord 按出现顺序处理
+        if (earlier) versions.add(await contentMarker(earlier));
+        const marker = await contentMarker(row);
+        if (seen.has(marker) || versions.has(marker)) seen.add(row.marker);
+        versions.add(marker);
+      }
+    }
+  } finally { await Promise.all([...files.values()].map(file=>file.handle.close())); }
+  return seen;
+}
+
 async function readHistoryPage(store, month, cursor = null, limit = 50, includeIds = false) {
   if (typeof month !== 'string' || !(month === UNKNOWN || MONTH.test(month))) throw new Error('历史月份无效');
   const pageSize = Math.max(1, Math.min(100, Math.trunc(Number(limit)) || 50));
@@ -270,7 +322,7 @@ async function readHistoryPage(store, month, cursor = null, limit = 50, includeI
     const errors = new Map();
     const archives = await archiveIndex(store, null, errors);
     const recent = store.history.messages.filter(m => m && localMonth(m.time) === month);
-    const seen = recentMarkers(recent);
+    const seen = await historyMarkers(store,recent,archives,month);
     const rows = [];
     for (const {byMonth} of archives) for (const row of byMonth.get(month) || []) {
       if (!includeArchiveRecord(row.marker, seen)) continue;
@@ -299,25 +351,7 @@ async function readHistoryPage(store, month, cursor = null, limit = 50, includeI
   try {
     while (before && messages.length < pageSize && chars < HISTORY_PAGE_CHARS) {
       const row = session.rows[before - 1];
-      let item = row.item;
-      if (!item) {
-        let file = files.get(row.name);
-        if (!file) {
-          file = await openMonth(store, row.name);
-          if (file) files.set(row.name, file);
-          if (!file || archiveFingerprint(file.stat) !== row.key) throw new Error('聊天归档已更新，请重新选择月份');
-        }
-        const cached = largeRecords.get(store);
-        if (cached?.row === row) item = cached.item;
-        else for await (const record of records(file.handle, row.start, row.end, row.modern, false)) {
-          item = decodeRecord(record);
-          if (item.content.length > HISTORY_PAGE_CHARS && item.content.length <= MAX_ARCHIVE_LINE_BYTES) {
-            largeRecords.set(store, { row, item });
-          }
-          break;
-        }
-        if (!item) throw new Error('聊天归档已更新，请重新选择月份');
-      }
+      const item = row.item || await readArchivedMessage(store,row,files);
       const end = offset ?? item.content.length;
       if (end > item.content.length) throw new Error('历史页码无效');
       if (end + chars > HISTORY_PAGE_CHARS && chars) break;
@@ -426,4 +460,4 @@ async function recallArchive(store, query, included = store._chatWindow?.('')?.i
   }
   return best.map(item=>item.date+' '+JSON.stringify(item.text));
 }
-module.exports = { recallArchive, listHistoryMonths, readHistoryPage, localMonth, archivedArtworks, archiveActivityDays, locateHistoryMessage };
+module.exports = { historyMarkers, recallArchive, listHistoryMonths, readHistoryPage, localMonth, archivedArtworks, archiveActivityDays, locateHistoryMessage };

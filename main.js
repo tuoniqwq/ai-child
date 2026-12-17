@@ -23,14 +23,14 @@ const { checkHealth } = require('./core/health');
 const secure = require('./core/secure');
 const { imageAbs, storedImagePath, readImageAsDataUrl, MIME_BY_EXT } = require('./core/imagefs');
 const { imageDimensions, checkPixels } = require('./core/image-size');
-const { listHistoryMonths, readHistoryPage, archivedArtworks, locateHistoryMessage, recallArchive } = require('./core/historyview');
+const { historyMarkers, listHistoryMonths, readHistoryPage, archivedArtworks, locateHistoryMessage, recallArchive } = require('./core/historyview');
 const {
   IMAGE_MAX_BYTES, EDITABLE_PIXEL_SIZES, subjectKey, drawingStopped, cfgOf: imageCfgOf, looksLikeDrawAsk, simpleDrawCancellation, drawSubject, recentArtwork, artworkMemoryReply, generatedImagePath, artworkQuestion, buildGenBody,
   extractImage, decodeDataUrl, extForMime, toDataUrl, saveImage, attachImage
 } = require('./core/image');
 const { buildTimeline, dayLabel } = require('./core/timeline');
 const { packForExport, validatePack, applyPack } = require('./core/pack');
-const { chatHeader, chatImage, archiveName, recentMarkers, archiveExportBlocks } = require('./core/archive-text');
+const { chatHeader, chatImage, archiveName, archiveExportBlocks } = require('./core/archive-text');
 const { Workshop } = require('./core/workshop');
 const comfort = require('./core/comfort');
 const life = require('./core/life');
@@ -317,7 +317,7 @@ function askBox(opts) { return showDialog(dialog.showMessageBox.bind(dialog), op
 // 导出：聊天记录 / 日记
 async function writeChatExport(out) {
   const recent = store.history.messages.filter(Boolean).map(m => ({...m}));
-  const seen = recentMarkers(recent);
+  const seen = await historyMarkers(store,recent);
   await out.writeFile(`# 聊天记录（导出 ${new Date().toLocaleString('zh-CN')}）\n`);
   const archiveDir = path.join(await fs.promises.realpath(store.dir), '归档');
   const files = await fs.promises.readdir(archiveDir).catch(err => {

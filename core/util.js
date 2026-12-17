@@ -14,6 +14,18 @@ function validCalendarDay(value) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10) === value;
 }
 
+// 模型偶尔省略月日的前导零或用斜杠。先校验日历再交给 Date，避免 2 月 29 日被顺延。
+function parseDueDate(value) {
+  if (typeof value !== 'string') return null;
+  const parts = /^(\d{4})([-/])(\d{1,2})\2(\d{1,2})(?:[T ]([01]?\d|2[0-3]):([0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?))?$/i.exec(value.trim());
+  if (!parts) return null;
+  const [,year,,month,day,hour,rest] = parts;
+  const date = year + '-' + month.padStart(2,'0') + '-' + day.padStart(2,'0');
+  if (!validCalendarDay(date)) return null;
+  const due = new Date(hour ? date + 'T' + hour.padStart(2,'0') + ':' + rest : date);
+  return Number.isFinite(due.getTime()) ? due : null;
+}
+
 // 聊天库写 ISO 时间。缺值、只有日期、越界日期和快于本机时钟的记录均不能作时间证据。
 function recordedDate(value, now) {
   if (typeof value !== 'string') return null;
@@ -129,4 +141,4 @@ function withoutAttachment(content, message) {
   return String(content ?? '').replace(/(^|\n)附件《[^\n]*》(?:（节选）)?(?:\r?\n|$)[\s\S]*$/, '$1（过去的附件正文已省略）');
 }
 
-module.exports = { withoutAttachment, normalizeUsageDay, usageCount, localDateKey, validCalendarDay, recordedDate, localMinute, localClockAnswer, clampInt:clampNumber, validCount, estimateTokens, estimateContentTokens, IMAGE_TOKEN_COST, sumTokens };
+module.exports = { withoutAttachment, normalizeUsageDay, usageCount, localDateKey, validCalendarDay, parseDueDate, recordedDate, localMinute, localClockAnswer, clampInt:clampNumber, validCount, estimateTokens, estimateContentTokens, IMAGE_TOKEN_COST, sumTokens };

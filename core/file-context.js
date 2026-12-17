@@ -39,4 +39,11 @@ function forRecipient(messages, id, url) {
   });
 }
 
-module.exports = {origin, backgroundRows, chatRow, forRecipient};
+// 导入旧包时保留本机已知的接收方。两边来源冲突或老附件无法溯源时只保留本地可见性。
+function restoredOrigin(local, previous, incoming) {
+  if (!fromFile(local,previous)) return incoming.fileOrigin;
+  if (!local.fileOrigin || (incoming.fileOrigin && incoming.fileOrigin !== local.fileOrigin)) return 'unknown';
+  return local.fileOrigin;
+}
+
+module.exports = {restoredOrigin, origin, backgroundRows, chatRow, forRecipient};

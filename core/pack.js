@@ -3,8 +3,9 @@
 // 带过去只会带来"钥匙明明填了却用不了"的困惑。
 const fs = require('fs');
 const path = require('path');
-const { archiveName, mergeArchives, formatRecord, digest, archiveLinesWithinLimit } = require('./archive-text');
-const { normalizeUsageDay, localDateKey, validCalendarDay } = require('./util');
+const { archiveName, mergeArchives, formatRecord, digest, messageDigest, archiveLinesWithinLimit } = require('./archive-text');
+const { restoredOrigin } = require('./file-context');
+const { normalizeUsageDay, localDateKey, validCalendarDay, parseDueDate } = require('./util');
 const { localMonth } = require('./historyview');
 const { WORKSHOP_FILE, validWorkshop } = require('./workshop');
 
@@ -97,7 +98,7 @@ function entryError(name, data) {
   const ids = new Set();
   for (const item of data.items) {
     const due = item.dueAt.trim();
-    if (!validCalendarDay(due.slice(0,10)) || !Number.isFinite(Date.parse(due))) return '含有无效的到期时间';
+    if (!validCalendarDay(due.slice(0,10)) || !parseDueDate(due)) return '含有无效的到期时间';
     if (name === 'reminders.json') {
       if (!item.id.trim() || ids.has(item.id)) return '含有空白或重复的提醒编号';
       ids.add(item.id);
@@ -176,21 +177,20 @@ function recoverImport(dir) {
 // 优先按标识与正文逐条抵消。只有一侧缺标识时才用时间和正文兜底，保留真正重复的发言。
 function matchedMessages(local, incoming) {
   const id = m => typeof m.archiveId === 'string' && m.archiveId;
-  const key = (m, identity) => digest([identity,m.role,m.content,m.image || '',m.drawingSubject || '']);
-  const exact = new Map(), matched = new Set(), used = new Set();
+  const exact = new Map(), matched = new Map(), used = new Set();
   const add = (map,k,i) => {
     if (!map.has(k)) map.set(k,[]);
     map.get(k).push(i);
   };
-  incoming.forEach((m,i) => { if (id(m)) add(exact,key(m,id(m)),i); });
+  incoming.forEach((m,i) => { if (id(m)) add(exact,messageDigest(m),i); });
   local.forEach((m,i) => {
     if (!id(m)) return;
-    const index = exact.get(key(m,id(m)))?.pop();
-    if (index !== undefined) { used.add(index); matched.add(i); }
+    const index = exact.get(messageDigest(m))?.pop();
+    if (index !== undefined) { used.add(index); matched.set(i,index); }
   });
   if (matched.size === local.length || used.size === incoming.length) return matched;
   const legacy = new Map(), modern = new Map();
-  const timeKey = m => Number.isFinite(Date.parse(m.time)) ? key(m,Date.parse(m.time)) : digest(m);
+  const timeKey = m => Number.isFinite(Date.parse(m.time)) ? messageDigest(m,Date.parse(m.time)) : digest(m);
   incoming.forEach((m,i) => {
     if (!used.has(i)) add(id(m) ? modern : legacy,timeKey(m),i);
   });
@@ -198,7 +198,7 @@ function matchedMessages(local, incoming) {
     if (matched.has(i)) return;
     const k = timeKey(m);
     const hit = id(m) ? legacy.get(k)?.pop() : modern.get(k)?.pop() ?? legacy.get(k)?.pop();
-    if (hit !== undefined) matched.add(i);
+    if (hit !== undefined) matched.set(i,hit);
   });
   return matched;
 }
@@ -233,12 +233,20 @@ function applyPack(store, obj) {
     }
     // 包括旧版记忆包。替换近期对话前，先把接收端独有的原话放入同一笔事务的月份归档。
     if (writes.has('chat-history.json')) {
-      const incoming = readPackEntry(obj, 'chat-history.json').messages;
+      const history = readPackEntry(obj, 'chat-history.json');
+      const incoming = history.messages.slice();
+      let changed = false;
       const local = store.history?.messages || [];
       const matched = matchedMessages(local,incoming);
       const occurrences = new Map(), groups = new Map();
       for (const [i,m] of local.entries()) {
         if (matched.has(i)) {
+          const j = matched.get(i);
+          const fileOrigin = restoredOrigin(m,local[i-1],incoming[j]);
+          if (fileOrigin !== incoming[j].fileOrigin) {
+            incoming[j] = {...incoming[j],fileOrigin};
+            changed = true;
+          }
           // 完全相同的旧消息可能出现多次，跳过时仍要保留原有的序号。
           if (!m.archiveId) {
             const hash = digest(m);
@@ -252,6 +260,7 @@ function applyPack(store, obj) {
         if (!groups.has(name)) groups.set(name, []);
         groups.get(name).push(block.text);
       }
+      if (changed) writes.set('chat-history.json',JSON.stringify({...history,messages:incoming}));
       for (const [name, blocks] of groups) writes.set(name, mergeArchives(writes.get(name) || '', blocks.join('')));
     }
     for (const [name, raw] of writes) {
