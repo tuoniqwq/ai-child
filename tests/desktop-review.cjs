@@ -269,7 +269,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     settings.hardwareAcceleration=false;
     process.env.AI_CHILD_PROACTIVE_MS='3000';
     const timeout = global.setTimeout;
-    global.setTimeout = (fn,ms,...args) => timeout(fn,ms===300000 ? 120 : ms,...args);
+    global.setTimeout = (fn,ms,...args) => timeout(fn,fn.name==='checkIdle' && [300000,60000].includes(ms) ? 120 : ms,...args);
     require('electron').Tray.prototype.displayBalloon=()=>{};
   }
   save('settings.json',settings);
@@ -294,7 +294,12 @@ server.listen(0,'127.0.0.1',async()=>{try {
     w.hide();w.show();await sleep(300);
     assert.ok(!w.isDestroyed());
     report.sleepGuards=true;
-    w.hide();await wait(()=>w.isDestroyed());
+    await js("sendBtn.disabled=true");
+    w.hide();await sleep(350);
+    assert.ok(!w.isDestroyed());
+    await js("sendBtn.disabled=false");
+    await wait(()=>w.isDestroyed());
+    report.sleepRetry=true;
     await wait(()=>read('chat-history.json').messages.some(m=>m.content==='本机配文'));
     app.emit('second-instance',{},[],base,{});
     const reopened=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
@@ -1078,6 +1083,19 @@ server.listen(0,'127.0.0.1',async()=>{try {
   assert.ok(exported.ok && exported.archiveMonths>=2);
   assert.equal(JSON.parse(fs.readFileSync(exportedFile)).files['归档/2020-02.md'],archiveHash.toString());
   report.desktopArchiveExport=true;
+  for (const [filePath,action] of [
+    [path.join(data,'chat-history.json'), 'window.child.exportPack()'],
+    [archiveFile, "window.child.exportData('chat')"],
+    [archiveFile, "window.child.exportData('diary')"]
+  ]) {
+    const original=fs.readFileSync(filePath);
+    dialog.showSaveDialog=async()=>({canceled:false,filePath});
+    const denied=await js(action);
+    assert.equal(denied.ok,false);
+    assert.match(denied.reason,/数据文件夹/);
+    assert.deepEqual(fs.readFileSync(filePath),original);
+  }
+  report.protectedExports=true;
   const duplicated=read('chat-history.json').messages.at(-1);
   fs.appendFileSync(archiveFile,mod('archive-text').formatRecord(duplicated,new Map()).text);
   const markdown = path.join(base,'export-chat.md');

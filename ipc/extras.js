@@ -1,9 +1,9 @@
 // ipc/extras.js - 待办 / 用量 / 时间轴 / 教它一件事 / 记忆包 / 引导
 // 从 main.js 拆出来的第一片：通道名与参数一个不改，只把"主进程才知道的东西"从 ctx 注入
 const fs = require('fs');
-const path = require('path');
 const { readPackEntry, MAX_PACK_BYTES } = require('../core/pack');
 const { archiveName } = require('../core/archive-text');
+const { writeExport } = require('../core/export-target');
 
 function register(ctx) {
   const {
@@ -37,21 +37,7 @@ function register(ctx) {
       filters: [{ name: 'JSON', extensions: ['json'] }]
     });
     if (r.canceled || !r.filePath) return { ok: false, canceled: true };
-    let work;
-    try {
-      if (store.locked) return { ok:false, reason:'正在切换记忆' };
-      work = await fs.promises.mkdtemp(path.join(path.dirname(r.filePath), '.ai-child-export-'));
-      const staged = path.join(work, 'pack.json');
-      const result = await exportInBackground(staged);
-      if (!result.ok) return result;
-      if (store.locked) return { ok:false, reason:'正在切换记忆' };
-      await fs.promises.rename(staged, r.filePath);
-      return { ...result, path: r.filePath };
-    } catch (e) { return { ok: false, reason: e.message }; }
-    finally {
-      if (work) await fs.promises.rm(work, { recursive: true, force: true })
-        .catch(err => console.log('[导出] 临时目录未清理：' + err.message));
-    }
+    return writeExport(store,r.filePath,exportInBackground);
   });
 
   ipcMain.handle('import-pack', async () => {

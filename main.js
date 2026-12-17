@@ -25,6 +25,7 @@ const { imageAbs, storedImagePath, readImageAsDataUrl, MIME_BY_EXT } = require('
 const { imageDimensions, checkPixels } = require('./core/image-size');
 const { historyMarkers, listHistoryMonths, readHistoryPage, archivedArtworks, locateHistoryMessage, recallArchive, releaseHistoryCache } = require('./core/historyview');
 const { releaseChatCache } = require('./core/chat-bytes');
+const { writeExport } = require('./core/export-target');
 const {
   IMAGE_MAX_BYTES, EDITABLE_PIXEL_SIZES, subjectKey, drawingStopped, cfgOf: imageCfgOf, looksLikeDrawAsk, simpleDrawCancellation, drawSubject, recentArtwork, artworkMemoryReply, generatedImagePath, artworkQuestion, buildGenBody,
   extractImage, decodeDataUrl, extForMime, toDataUrl, saveImage, attachImage
@@ -211,19 +212,26 @@ function watchHiddenWindow(window) {
     cancel();
     if (store.settings.lowMemory) trimChatCaches();
     if (!store.settings.sleepWhenHidden) return;
-    const current = timer = setTimeout(async () => {
+    async function checkIdle() {
+      const current = timer;
       const hidden = () => current === timer && win === window && !window.isDestroyed() &&
         !window.isVisible() && !window.isMinimized() && !app.isQuitting && tray && !tray.isDestroyed() &&
-        store.settings.resident && store.settings.sleepWhenHidden && !store.locked && !importing;
-      if (!hidden() || window.webContents.isLoadingMainFrame()) return;
+        store.settings.resident && store.settings.sleepWhenHidden && !store.locked;
+      if (!hidden()) return;
       try {
+        if (importing || window.webContents.isLoadingMainFrame()) return;
         // 只问是否空闲。草稿、附件和画布不离开渲染进程。
         const idle = await window.webContents.executeJavaScript('canSleepChatWindow()');
-        if (idle !== true || !hidden() || store.chatWrites || exportTask) return;
+        if (idle !== true || !hidden() || importing || store.chatWrites || exportTask) return;
         sleepingBounds = window.getNormalBounds();
         window.destroy();
       } catch (err) { console.log('[休眠] 保留聊天窗口：' + err.message); }
-    }, 5 * 60000);
+      finally {
+        // 窗口重新显示、已销毁或发生新一轮隐藏时，旧检查不得再挂定时器。
+        if (hidden()) timer = setTimeout(checkIdle,60000);
+      }
+    }
+    timer = setTimeout(checkIdle,5 * 60000);
   });
 }
 
@@ -2069,23 +2077,14 @@ function registerFileIPC() {
     };
     const r = await showSave(opts);
     if (r.canceled || !r.filePath) return { ok: false, canceled: true };
-    let work;
-    try {
-      work = await fs.promises.mkdtemp(path.join(path.dirname(r.filePath), '.ai-child-export-'));
-      const temp = path.join(work, 'export.md');
+    return writeExport(store,r.filePath,async temp => {
       const out = await fs.promises.open(temp, 'wx');
       try {
         if (isDiary) await out.writeFile(buildDiaryExport());
         else await writeChatExport(out);
       } finally { await out.close(); }
-      await fs.promises.rename(temp, r.filePath);
-      return { ok:true, path:r.filePath };
-    }
-    catch (e) { return { ok: false, reason: e.message }; }
-    finally {
-      if (work) await fs.promises.rm(work, { recursive:true, force:true })
-        .catch(err => console.log('[导出] 临时目录未清理：' + err.message));
-    }
+      return {ok:true};
+    });
   });
 }
 

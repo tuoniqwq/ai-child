@@ -12,7 +12,11 @@ const HISTORY_PAGE_CHARS = 512 * 1024;
 const indexes = new WeakMap();
 const largeRecords = new WeakMap();
 function releaseHistoryCache(store) {
-  // 活跃翻页游标仍由 sessions 持有，清缓存后可以接着翻。
+  // 旧游标会引用整个月的行，即使清了索引也无法释放。省内存时只保留当前浏览的那一份。
+  const state = sessions.get(store);
+  if (store.settings?.lowMemory && state) {
+    for (const id of state.requests.keys()) if (id !== state.active) state.requests.delete(id);
+  }
   indexes.delete(store);
   artworkLists.delete(store);
   largeRecords.delete(store);
@@ -321,11 +325,14 @@ async function readHistoryPage(store, month, cursor = null, limit = 50, includeI
   if (typeof month !== 'string' || !(month === UNKNOWN || MONTH.test(month))) throw new Error('历史月份无效');
   const pageSize = Math.max(1, Math.min(100, Math.trunc(Number(limit)) || 50));
   let session;
-  let requests = sessions.get(store);
-  if (!requests) { requests = new Map(); sessions.set(store, requests); }
+  let state = sessions.get(store);
+  if (!state) { state = {requests:new Map()}; sessions.set(store,state); }
+  const {requests} = state;
   let before;
   let offset = null;
   if (cursor == null) {
+    // 按打开顺序确定当前月份，避免较慢的旧请求挤掉刚切换到的新月份。
+    const id = state.active = randomUUID();
     const errors = new Map();
     const archives = await archiveIndex(store, null, errors);
     const recent = store.history.messages.filter(m => m && localMonth(m.time) === month);
@@ -340,14 +347,18 @@ async function readHistoryPage(store, month, cursor = null, limit = 50, includeI
     // 旧归档的时间只有秒。保留相同时间的原顺序；未知时间同样保留。
     const order = row => Number.isFinite(row.timestamp) ? row.timestamp : -Infinity;
     rows.sort((a,b) => order(a) - order(b));
-    session = { id:randomUUID(), month, rows, warning:errors.get(month) };
-    requests.set(session.id, session);
-    while (requests.size > 6) requests.delete(requests.keys().next().value);
+    session = { id, month, rows, warning:errors.get(month) };
+    if (!store.settings?.lowMemory || state.active === id) {
+      if (store.settings?.lowMemory) requests.clear();
+      requests.set(id,session);
+      while (requests.size > 6) requests.delete(requests.keys().next().value);
+    }
     before = rows.length;
   } else {
     const hit = typeof cursor === 'string' && /^([0-9a-f-]{36})\.(\d+)(?:\.(\d+))?$/.exec(cursor);
     session = hit && requests.get(hit[1]);
     if (!session || month !== session.month) throw new Error('历史列表已刷新，请重新选择月份');
+    state.active = session.id;
     before = Number(hit[2]);
     offset = hit[3] !== undefined ? Number(hit[3]) : null;
     if (!Number.isSafeInteger(before) || before > session.rows.length) throw new Error('历史页码无效');
