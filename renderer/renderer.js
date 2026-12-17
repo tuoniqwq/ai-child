@@ -58,7 +58,7 @@ function thumbPut(key, value) {
   thumbCache.delete(key);
   thumbCache.set(key, value);
   thumbBytes += value.length * 2;
-  while (thumbCache.size > 30 || thumbBytes > CACHE_BYTES) {
+  while (thumbCache.size > 30 || thumbBytes > (settings?.lowMemory ? CACHE_BYTES / 4 : CACHE_BYTES)) {
     const oldest = thumbCache.keys().next().value;
     thumbBytes -= thumbCache.get(oldest).length * 2;
     thumbCache.delete(oldest);
@@ -530,6 +530,9 @@ for (const id of ['set-image-vision','set-image-vision-provider','set-image-prov
 
 function fillBehaviorForm(s) {
   $('set-resident').checked = s.resident;
+  $('set-low-memory').checked = !!s.lowMemory;
+  $('set-sleep').checked = !!s.sleepWhenHidden;
+  $('set-acceleration').checked = s.hardwareAcceleration !== false;
   $('set-proactive').checked = s.proactive;
   $('set-proactive-minutes').value = s.proactiveMinutes || 15;
   $('set-reflect').value = s.reflectEvery;
@@ -1014,12 +1017,24 @@ window.child.onExpression((p) => {
 });
 
 // 每 30 秒跟着心情换表情；顺带看一眼素材签名（换了新图会自动跟上）
-setInterval(() => { refreshAvatar(); }, 30000);
+setInterval(() => { if (!document.hidden || !settings?.lowMemory) refreshAvatar(); }, 30000);
+document.addEventListener('visibilitychange', () => {
+  if (!settings?.lowMemory) return;
+  if (document.hidden) { thumbCache.clear(); thumbBytes = 0; }
+  else refreshAvatar();
+});
 
 // ============ 发消息（流式） ============
 
 let liveBubble = null;
 let lastFailedTurn = null; // 只保留最近一次失败的原始消息和附件授权
+function canSleepChatWindow() {
+  return !!(historyReady && settings?.sleepWhenHidden && !inputEl.value && !sendBtn.disabled &&
+    !pendingFile && !pendingImage && !pendingArtworkRef && !readingAttachment && !readingImage &&
+    !liveBubble && !lastFailedTurn && !window.speechSynthesis?.speaking && !window.speechSynthesis?.pending &&
+    !document.querySelector('.modal:not(.hidden), .reminder-card:not(.done), #rename-bar:not(.hidden), #teach-bar:not(.hidden)') &&
+    window.workshopIdle?.());
+}
 
 // 流式分片先攒起来，每帧只写一次 DOM
 // （实测：逐片写 textContent + 读 scrollHeight，240 片要 9.8ms；按帧合并只要 0.6ms）
@@ -1487,6 +1502,9 @@ function collectSettings() {
     active: activeId,
     comfort: comfortSettings(),
     resident: $('set-resident').checked,
+    lowMemory: $('set-low-memory').checked,
+    sleepWhenHidden: $('set-sleep').checked,
+    hardwareAcceleration: $('set-acceleration').checked,
     proactive: $('set-proactive').checked,
     proactiveMinutes: Number($('set-proactive-minutes').value),
     reflectEvery: Number($('set-reflect').value),
@@ -1565,9 +1583,9 @@ $('btn-save-settings').addEventListener('click', async () => {
   }
   // 到这里磁盘上已经存好了：后面只是刷新界面，失败不能再提示"没保存上"
   try {
-    const state = await window.child.getState(false); // 只刷新设置，待投递消息由聊天窗接收。
+    const state = await window.child.getState('settings');
     settings = state.settings;
-    for (const msg of state.pending) addBubble('assistant', msg, '它刚才自己说的');
+    if (settings.lowMemory) { thumbCache.clear(); thumbBytes = 0; }
     fillSettingsForm(settings);
     refreshImageNotice();
     closeModal('settings-modal');

@@ -1,5 +1,6 @@
 // 模型只描述少量图形，位图在本机按原生分辨率绘制。
 const { Brain } = require('./brain');
+const littleEndian = require('os').endianness() === 'LE';
 const { DEFAULT_IMAGE_CFG, EDITABLE_PIXEL_SIZES } = require('./image');
 const SIZE = DEFAULT_IMAGE_CFG.pixelSize;
 const OUTPUT_LIMIT = 480;
@@ -59,6 +60,7 @@ function renderBitmap(obj, { transparent = false, size = SIZE, width = size, hei
   if (!Array.isArray(obj?.ops) || !obj.ops.length) throw new PixelPlanError('画稿没有笔画');
   if (!EDITABLE_PIXEL_SIZES.includes(size) || ![width,height].every(n => Number.isInteger(n) && n >= 1 && n <= size)) throw new PixelPlanError('画布尺寸不支持');
   const pixels = Buffer.alloc(width * height * 4);
+  const words = new Uint32Array(pixels.buffer, pixels.byteOffset, width * height);
   const put = (x,y,ink) => pixels.writeUInt32LE(ink, 4 * (y * width + x));
   const bg = transparent ? 0 : (color(obj.bg) ?? color(DEFAULT_BACKGROUND));
   if (!transparent) {
@@ -86,10 +88,19 @@ function renderBitmap(obj, { transparent = false, size = SIZE, width = size, hei
       continue;
     }
     const rx = (Math.abs(x2-x1)+1)/2, ry = (Math.abs(y2-y1)+1)/2;
+    const left = Math.min(x1,x2), right = Math.max(x1,x2);
+    const cx = (x1+x2)/2, cy = (y1+y2)/2;
+    // 与逐点判断使用相同的椭圆边界。找到左端就能镜像得到右端，整行一次填完。
+    const fill = littleEndian ? ink :
+      (ink >>> 24) | ((ink >>> 8) & 0xff00) | ((ink & 0xff00) << 8) | (ink << 24);
     for (let y=Math.min(y1,y2); y<=Math.max(y1,y2); y++) {
-      for (let x=Math.min(x1,x2); x<=Math.max(x1,x2); x++) {
-        if (type === 'R' || ((x-(x1+x2)/2)/rx)**2 + ((y-(y1+y2)/2)/ry)**2 <= 1) put(x,y,ink);
+      let x = left;
+      if (type === 'E') {
+        const dy2 = ((y-cy)/ry)**2;
+        while (x <= cx && ((x-cx)/rx)**2 + dy2 > 1) x++;
+        if (x > cx) continue;
       }
+      words.fill(fill, y*width+x, y*width+right-(x-left)+1);
     }
   }
   for (let i = 0; i < pixels.length; i += 4) {

@@ -13,7 +13,7 @@ function register(ctx) {
     getWin, showSave, showOpen, askBox,
     // 纯函数（从 core 里来，测试可直接调，不必经主进程）
     listReminderItems, localDateKey, buildTimeline, dayLabel,
-    packForExport, validatePack, applyPack, runBackup, withImportGate = commit => commit()
+    exportInBackground, validatePack, applyPack, runBackup, withImportGate = commit => commit()
   } = ctx;
 
   ipcMain.handle('todos-list', () => ({ ok: true, items: listReminderItems(store) }));
@@ -40,15 +40,13 @@ function register(ctx) {
     let work;
     try {
       if (store.locked) return { ok:false, reason:'正在切换记忆' };
-      // 在选好位置后取快照，取消导出时不占用主进程读取历史。
-      const pack = packForExport(store);
-      const json = JSON.stringify(pack, null, 2);
-      if (Buffer.byteLength(json) > MAX_PACK_BYTES) return { ok: false, reason: '记忆包超过可导入的 50MB 上限' };
       work = await fs.promises.mkdtemp(path.join(path.dirname(r.filePath), '.ai-child-export-'));
       const staged = path.join(work, 'pack.json');
-      await fs.promises.writeFile(staged, json, 'utf8');
+      const result = await exportInBackground(staged);
+      if (!result.ok) return result;
+      if (store.locked) return { ok:false, reason:'正在切换记忆' };
       await fs.promises.rename(staged, r.filePath);
-      return { ok: true, path: r.filePath, count: Object.keys(pack.files).length, archiveMonths: Object.keys(pack.files).filter(archiveName).length };
+      return { ...result, path: r.filePath };
     } catch (e) { return { ok: false, reason: e.message }; }
     finally {
       if (work) await fs.promises.rm(work, { recursive: true, force: true })

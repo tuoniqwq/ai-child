@@ -336,7 +336,10 @@
     $('plant-controls').classList.toggle('hidden',!plant);
     $('plant-status').textContent=plant ? `${plant.name} · 第 ${plant.days+1} 天 · ${plant.label}` : '种一盆小苗，日子到了会长出新叶。';
     if (!plant) return;
-    if (document.activeElement !== $('plant-name')) $('plant-name').value = plant.name;
+    if (document.activeElement !== $('plant-name')) {
+      $('plant-name').value = plant.name;
+      $('plant-name').defaultValue = plant.name;
+    }
     $('plant-pot').value = plant.pot;
     $('plant-water').disabled = plant.wateredToday;
     $('plant-water').textContent = plant.wateredToday ? '今天已浇水' : '浇水';
@@ -378,6 +381,8 @@
   const originalSelect = $('paint-source');
   const editionSelect = $('paint-edition');
   const note = $('paint-note');
+  window.workshopIdle = () => !dirty && !loading && !saving && !handBusy && !drawing && !selectionDrag &&
+    !undo.length && !$('topic-text').value && !$('paint-idea').value && $('plant-name').value === $('plant-name').defaultValue;
   function markCanvasSaved() {
     savedPixels = ctx.getImageData(0,0,size,size).data;
     savedNote = note.value;
@@ -523,8 +528,8 @@
   editionSelect.addEventListener('change',()=>switchCanvas(original,editionSelect.value));
   note.addEventListener('input',()=>{dirty = pixelsChanged || note.value !== savedNote;});
 
-  function checkpoint(bitmap = ctx.getImageData(0,0,size,size)) {
-    undo.push(bitmap);
+  function checkpoint(patches) {
+    undo.push(patches);
     if (undo.length > 20) undo.shift();
     pixelsChanged = dirty = true;
     paintEnabled();
@@ -541,6 +546,20 @@
     ctx.fillStyle = $('paint-color').value;
     const width = Number($('paint-width').value) || size / 128;
     const offset = Math.floor(width / 2);
+    // 一次拖动只保存画笔碰到的区域，每块在第一笔之前取一次原像素。
+    const tile = 64;
+    const left = Math.max(0, Math.min(x,endX)-offset);
+    const top = Math.max(0, Math.min(y,endY)-offset);
+    const right = Math.min(size, Math.max(x,endX)-offset+width);
+    const bottom = Math.min(size, Math.max(y,endY)-offset+width);
+    for (let ty=Math.floor(top/tile)*tile; ty<bottom; ty+=tile) {
+      for (let tx=Math.floor(left/tile)*tile; tx<right; tx+=tile) {
+        const key = ty*size + tx;
+        if (drawing.tiles.has(key)) continue;
+        drawing.tiles.add(key);
+        drawing.patches.push({x:tx,y:ty,bitmap:ctx.getImageData(tx,ty,Math.min(tile,size-tx),Math.min(tile,size-ty))});
+      }
+    }
     for (let i=0; i<=count; i++) {
       const col = Math.round(x + (endX-x)*i/count);
       const row = Math.round(y + (endY-y)*i/count);
@@ -559,8 +578,8 @@
       pickRegion(point,point);
       return;
     }
-    checkpoint();
-    drawing = {id:e.pointerId,point};
+    drawing = {id:e.pointerId,point,tiles:new Set(),patches:[]};
+    checkpoint(drawing.patches);
     if (e.isTrusted) canvas.setPointerCapture(e.pointerId);
     stroke(point,point);
   });
@@ -632,15 +651,11 @@
       stamp.src = dataUrl;
       await stamp.decode();
       if (original !== selectedOriginal) return;
-      const before = ctx.getImageData(0,0,size,size);
+      const before = ctx.getImageData(selection.x,selection.y,selection.width,selection.height);
       ctx.drawImage(stamp,selection.x,selection.y,selection.width,selection.height);
       const after = ctx.getImageData(selection.x,selection.y,selection.width,selection.height).data;
-      const changed = after.some((byte,index) => {
-        const row = Math.floor(index/(selection.width*4));
-        const column = index % (selection.width*4);
-        return byte !== before.data[((selection.y+row)*size+selection.x)*4+column];
-      });
-      if (changed) checkpoint(before);
+      const changed = after.some((byte,index) => byte !== before.data[index]);
+      if (changed) checkpoint([{x:selection.x,y:selection.y,bitmap:before}]);
       selectMode(false);
       showRegion(null);
       paintCompletion = changed ? '它添好了一笔。可以撤销，或者另存为修改版。' : '这一笔和原来的像素一样，画布没有变化。';
@@ -654,10 +669,9 @@
     finally { handBusy = false; paintEnabled(); }
   });
   $('paint-undo').addEventListener('click',()=>{
-    if (!undo.length || loading || saving || handBusy) return;
-    const previous = undo.pop();
-    ctx.putImageData(previous,0,0);
-    pixelsChanged = previous.data.some((value,index) => value !== savedPixels[index]);
+    if (!undo.length || loading || saving || handBusy || drawing) return;
+    for (const patch of undo.pop()) ctx.putImageData(patch.bitmap,patch.x,patch.y);
+    pixelsChanged = ctx.getImageData(0,0,size,size).data.some((value,index) => value !== savedPixels[index]);
     dirty = pixelsChanged || note.value !== savedNote;
     paintCompletion = '';
     tell('');
@@ -673,9 +687,8 @@
     const [r,g,b] = hex.match(/../g).map(v=>parseInt(v,16));
     const ink = (0xff000000 | b << 16 | g << 8 | r) >>> 0;
     if (ink === old) return;
-    checkpoint();
     const queue = new Uint32Array(pixels.length);
-    let tail = 1;
+    let tail = 1, maxX = 0, maxY = 0;
     pixels[0] = ink;
     function visit(point) {
       if (pixels[point] !== old) return;
@@ -684,11 +697,14 @@
     }
     for (let i=0;i<tail;i++) {
       const point = queue[i], x = point % size;
+      maxX = Math.max(maxX,x);
+      maxY = Math.max(maxY,Math.floor(point/size));
       if (x > 0) visit(point-1);
       if (x < size-1) visit(point+1);
       if (point >= size) visit(point-size);
       if (point < pixels.length-size) visit(point+size);
     }
+    checkpoint([{x:0,y:0,bitmap:ctx.getImageData(0,0,maxX+1,maxY+1)}]);
     ctx.putImageData(bitmap,0,0);
   });
 

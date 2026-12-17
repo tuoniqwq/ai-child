@@ -27,6 +27,7 @@ const { DEFAULT_DIARY_CFG } = require('./diary');
 const { DEFAULT_PROMPT_CFG, PROMPT_LIMITS } = require('./prompt');
 const { DEFAULT_FILE_CFG } = require('./fileaccess');
 const { localMonth } = require('./historyview');
+const { chatBytes } = require('./chat-bytes');
 const { formatRecord, archiveFingerprint, archiveLinesWithinLimit } = require('./archive-text');
 const { DEFAULT_BACKUP_CFG } = require('./backup');
 const { DEFAULT_WEB_CFG } = require('./web');
@@ -36,6 +37,9 @@ const { localDateKey, validCalendarDay, parseDueDate, recordedDate, localMinute,
 const DEFAULT_SETTINGS = {
   active: 'agnes',
   resident: true,        // 托盘常驻；false = 关窗即退出
+  lowMemory: false,
+  sleepWhenHidden: false,
+  hardwareAcceleration: true,
   proactive: true,       // 主动冒泡开关（无上限，用户已确认）
   reflectEvery: 10,      // 每多少条用户消息触发一次反思
   providers: null,       // 服务商列表，在构造函数里生成（见 defaultProviders）
@@ -351,7 +355,7 @@ class MemoryStore {
     const target = path.join(this.dir, 'chat-history.json');
     const tmp = target + '.' + randomUUID() + '.tmp';
     try {
-      await fs.promises.writeFile(tmp, JSON.stringify(this.history), 'utf8');
+      await fs.promises.writeFile(tmp, chatBytes(this), 'utf8');
       if (this.locked) throw new Error('正在导入记忆，聊天暂停保存');
       if (ticket <= (this.historyCommitted || 0)) return;
       fs.renameSync(tmp, target);

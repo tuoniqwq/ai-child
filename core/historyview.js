@@ -11,6 +11,12 @@ const sessions = new WeakMap();
 const HISTORY_PAGE_CHARS = 512 * 1024;
 const indexes = new WeakMap();
 const largeRecords = new WeakMap();
+function releaseHistoryCache(store) {
+  // 活跃翻页游标仍由 sessions 持有，清缓存后可以接着翻。
+  indexes.delete(store);
+  artworkLists.delete(store);
+  largeRecords.delete(store);
+}
 function localMonth(time, fallback = UNKNOWN) {
   const d = time ? new Date(time) : null;
   return d && Number.isFinite(d.getTime()) ? localDateKey(d).slice(0, 7) : fallback;
@@ -245,7 +251,8 @@ async function archiveIndex(store, selectedMonths, errors = new Map(), previews 
 async function listHistoryMonths(store) {
   const months = new Set(store.history.messages.filter(Boolean).map(m => localMonth(m.time)));
   const errors = new Map();
-  for (const {byMonth} of await archiveIndex(store, null, errors)) for (const month of byMonth.keys()) months.add(month);
+  const previews = !store.settings?.lowMemory && require('./comfort').canUse(store,'recall');
+  for (const {byMonth} of await archiveIndex(store, null, errors, previews)) for (const month of byMonth.keys()) months.add(month);
   for (const month of errors.keys()) months.add(month);
   const unknown = months.delete(UNKNOWN);
   return [...months].sort().reverse().concat(unknown ? [UNKNOWN] : []);
@@ -423,17 +430,39 @@ async function archiveActivityDays(store, days) {
   }
   return found;
 }
-// 首次回忆才建立跨行预览，之后复用大小写归一化结果。
+// 每个月按需记住最近 32 个关键词的命中位置。文件版本变化时随当月索引一起失效。
+function keywordScores(page, words) {
+  const {users} = page;
+  const index = page.keywords ||= new Map();
+  const scores = new Uint8Array(users.length);
+  for (const word of words) {
+    let hits = index.get(word);
+    if (!hits) {
+      hits = new Uint8Array(users.length);
+      for (let i=0; i<users.length; i++) {
+        const item = users[i];
+        if ((item.lower ??= item.text.toLowerCase()).includes(word)) hits[i] = 1;
+      }
+      if (index.size >= 32) index.delete(index.keys().next().value);
+    } else index.delete(word);
+    index.set(word,hits);
+    for (let i=0; i<hits.length; i++) scores[i] += hits[i];
+  }
+  return scores;
+}
+
 async function recallArchive(store, query, included = store._chatWindow?.('')?.included || new Set()) {
   const {tokenize}=require('./prompt');
   const words=tokenize(String(query).slice(0,120)).filter(w=>!['你还','还记','记得','之前','上次','以前','那次','我们','那个','什么','时候','说的'].includes(w)).slice(0,24);
   if (!words.length) return [];
   const best=[];
   const seen = new Set();
-  function consider(text,time,entry) {
+  function consider(text,time,score) {
     if (!text || !Number.isFinite(time) || seen.has(text)) return;
-    const lower=entry ? (entry.lower ??= text.toLowerCase()) : text.toLowerCase();
-    const score=words.reduce((n,w)=>n+Number(lower.includes(w)),0);
+    if (score === undefined) {
+      const lower=text.toLowerCase();
+      score=words.reduce((n,w)=>n+Number(lower.includes(w)),0);
+    }
     if (!score || best.length===4 && score<=best[3].score) return;
     seen.add(text);
     best.push({score,text,date:localDateKey(new Date(time))});
@@ -451,13 +480,16 @@ async function recallArchive(store, query, included = store._chatWindow?.('')?.i
       consider(preview.trim(),Date.parse(item.time));
     }
   }
-  if (!full()) for (const {users} of (await archiveIndex(store,null,undefined,true)).reverse()) {
+  if (!full()) for (const page of (await archiveIndex(store,null,undefined,true)).reverse()) {
+    const {users} = page;
+    const scores = !store.settings?.lowMemory && users.length >= 128 ? keywordScores(page,words) : null;
     for (let i=users.length-1; i>=0 && !full(); i--) {
+      if (scores && !scores[i]) continue;
       const item = users[i];
-      if (!includedIds.has(item.id)) consider(item.text,item.timestamp,item);
+      if (!includedIds.has(item.id)) consider(item.text,item.timestamp,scores?.[i]);
     }
     if (full()) break;
   }
   return best.map(item=>item.date+' '+JSON.stringify(item.text));
 }
-module.exports = { historyMarkers, recallArchive, listHistoryMonths, readHistoryPage, localMonth, archivedArtworks, archiveActivityDays, locateHistoryMessage };
+module.exports = { historyMarkers, recallArchive, listHistoryMonths, readHistoryPage, localMonth, archivedArtworks, archiveActivityDays, locateHistoryMessage, releaseHistoryCache };

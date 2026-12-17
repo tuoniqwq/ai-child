@@ -23,13 +23,14 @@ const { checkHealth } = require('./core/health');
 const secure = require('./core/secure');
 const { imageAbs, storedImagePath, readImageAsDataUrl, MIME_BY_EXT } = require('./core/imagefs');
 const { imageDimensions, checkPixels } = require('./core/image-size');
-const { historyMarkers, listHistoryMonths, readHistoryPage, archivedArtworks, locateHistoryMessage, recallArchive } = require('./core/historyview');
+const { historyMarkers, listHistoryMonths, readHistoryPage, archivedArtworks, locateHistoryMessage, recallArchive, releaseHistoryCache } = require('./core/historyview');
+const { releaseChatCache } = require('./core/chat-bytes');
 const {
   IMAGE_MAX_BYTES, EDITABLE_PIXEL_SIZES, subjectKey, drawingStopped, cfgOf: imageCfgOf, looksLikeDrawAsk, simpleDrawCancellation, drawSubject, recentArtwork, artworkMemoryReply, generatedImagePath, artworkQuestion, buildGenBody,
   extractImage, decodeDataUrl, extForMime, toDataUrl, saveImage, attachImage
 } = require('./core/image');
 const { buildTimeline, dayLabel } = require('./core/timeline');
-const { packForExport, validatePack, applyPack } = require('./core/pack');
+const { validatePack, applyPack } = require('./core/pack');
 const { chatHeader, chatImage, archiveName, archiveExportBlocks } = require('./core/archive-text');
 const { Workshop } = require('./core/workshop');
 const comfort = require('./core/comfort');
@@ -56,6 +57,11 @@ app.isQuitting = false; // 自定义标记：区分"关窗只是藏起来"与"�
 if (!gotLock) {
   app.quit();
 } else {
+  // Electron 要求在 ready 之前决定硬件加速，不提前初始化记忆库。
+  try {
+    const settings = JSON.parse(fs.readFileSync(path.join(dataDir(),'settings.json'),'utf8'));
+    if (settings.hardwareAcceleration === false) app.disableHardwareAcceleration();
+  } catch { /* 配置不可读时沿用默认值，由记忆库处理文件恢复。 */ }
   app.on('second-instance', () => showWindow());
 }
 
@@ -189,10 +195,43 @@ function closePet(persist = true) {
   petWin = null;
 }
 
+let sleepingBounds;
+function trimChatCaches() {
+  releaseHistoryCache(store);
+  releaseChatCache(store);
+  store.archiveMarkers?.clear();
+}
+
+function watchHiddenWindow(window) {
+  let timer;
+  function cancel() { clearTimeout(timer); timer = null; }
+  window.on('show',cancel);
+  window.once('closed',cancel);
+  window.on('hide', () => {
+    cancel();
+    if (store.settings.lowMemory) trimChatCaches();
+    if (!store.settings.sleepWhenHidden) return;
+    const current = timer = setTimeout(async () => {
+      const hidden = () => current === timer && win === window && !window.isDestroyed() &&
+        !window.isVisible() && !window.isMinimized() && !app.isQuitting && tray && !tray.isDestroyed() &&
+        store.settings.resident && store.settings.sleepWhenHidden && !store.locked && !importing;
+      if (!hidden() || window.webContents.isLoadingMainFrame()) return;
+      try {
+        // 只问是否空闲。草稿、附件和画布不离开渲染进程。
+        const idle = await window.webContents.executeJavaScript('canSleepChatWindow()');
+        if (idle !== true || !hidden() || store.chatWrites || exportTask) return;
+        sleepingBounds = window.getNormalBounds();
+        window.destroy();
+      } catch (err) { console.log('[休眠] 保留聊天窗口：' + err.message); }
+    }, 5 * 60000);
+  });
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 480,
     height: 720,
+    ...sleepingBounds,
     minWidth: 360,
     minHeight: 520,
     autoHideMenuBar: true,
@@ -205,6 +244,8 @@ function createWindow() {
     }
   });
   restrictWindow(win);
+  sleepingBounds = undefined;
+  watchHiddenWindow(win);
   const checkReminders = () => reminderLoop?.checkNow();
   win.on('show', checkReminders);
   win.on('restore', checkReminders);
@@ -432,6 +473,16 @@ async function maybeReflect() {
   }
 }
 
+function backgroundFileJob(script, label, payload) {
+  return new Promise((resolve,reject) => {
+    const child = utilityProcess.fork(path.join(__dirname,'core',script),[],{serviceName:'AI 孩子'+label});
+    let result;
+    child.once('spawn', () => child.postMessage(payload));
+    child.once('message', data => { result = data; child.kill(); });
+    child.once('exit', code => result ? resolve(result) : reject(new Error(label+'进程退出：'+code)));
+  });
+}
+
 let backupTask = null;
 function backgroundBackup() {
   if (backupTask) return backupTask;
@@ -450,16 +501,9 @@ function backgroundBackup() {
     return Promise.resolve({ ok: false, reason: err.message });
   }
   const date = localDateKey(new Date());
-  backupTask = new Promise((resolve, reject) => {
-    const child = utilityProcess.fork(path.join(__dirname, 'core', 'backup-job.js'), [], { serviceName: 'AI 孩子备份' });
-    let result;
-    child.once('spawn', () => child.postMessage({ dir: store.dir, backup, date, rootSnapshot: snapshot }));
-    child.once('message', data => {
-      result = data.result;
-      for (const note of data.notes) console.log(note);
-      child.kill();
-    });
-    child.once('exit', code => result ? resolve(result) : reject(new Error('备份进程退出：' + code)));
+  backupTask = backgroundFileJob('backup-job.js','备份',{dir:store.dir,backup,date,rootSnapshot:snapshot}).then(data => {
+    for (const note of data.notes) console.log(note);
+    return data.result;
   }).catch(err => ({ ok: false, reason: err.message })).finally(() => {
     backupTask = null;
     try { fs.rmSync(snapshot, { recursive: true, force: true }); }
@@ -1572,7 +1616,7 @@ async function withImportGate(commit) {
         if (!ready) return {ok:false,reason:'提醒尚未保存，已暂缓导入，请稍后重试'};
       } finally { clearTimeout(timer); }
     }
-    while (store.chatWrites || backupTask) await Promise.all([store.chatWrites,backupTask]);
+    while (store.chatWrites || backupTask || exportTask) await Promise.all([store.chatWrites,backupTask,exportTask]);
     return commit();
   } finally { importing = false; }
 }
@@ -1911,6 +1955,7 @@ function registerChatIPC() {
   handleIPC('history-page', (_event, month, cursor) => readHistoryPage(store, month, cursor, 50, true));
   handleIPC('paper-history-location', (_event, note) => locateHistoryMessage(store, note));
   handleIPC('get-state', (_event, consumePending) => {
+    if (consumePending === 'settings') return {settings:publicSettings()};
     if (consumePending === 'comfort') return {spent:comfort.spent(store),notes:comfort.lines(store)};
     if (consumePending === 'pet') return {settings:{pet:{...store.settings.pet}}};
     const pending = consumePending === false ? [] : pendingProactive;
@@ -2260,6 +2305,15 @@ function registerWorkshopIPC() {
   handleIPC('workshop-paint-together', (_event, edit) => paintTogether(edit));
 }
 
+let exportTask;
+function exportInBackground(staged) {
+  if (store.locked || importing) return Promise.resolve({ok:false,reason:'正在切换记忆'});
+  if (exportTask) return Promise.resolve({ok:false,reason:'已在导出记忆包'});
+  exportTask = backgroundFileJob('export-job.js','导出',{dir:store.dir,staged})
+    .finally(() => { exportTask = null; });
+  return exportTask;
+}
+
 // 待办、用量、时间轴、教它一件事、记忆包、引导：实现在 ipc/extras.js，这里只注入依赖
 function registerExtrasIPC() {
   require('./ipc/extras').register({
@@ -2275,7 +2329,7 @@ function registerExtrasIPC() {
     localDateKey,
     buildTimeline,
     dayLabel,
-    packForExport,
+    exportInBackground,
     validatePack,
     applyPack,
     runBackup,
@@ -2317,6 +2371,9 @@ function applyProviderSettings(inc) {
   store.settings.active = store.settings.providers.some(p => p.id === chosen)
     ? chosen : (fallback ? fallback.id : 'agnes');
   store.settings.resident = !!inc.resident;
+  for (const key of ['lowMemory','sleepWhenHidden','hardwareAcceleration']) {
+    if (typeof inc[key] === 'boolean') store.settings[key] = inc[key];
+  }
   store.settings.proactive = !!inc.proactive;
   store.settings.proactiveMinutes = clampInt(inc.proactiveMinutes ?? store.settings.proactiveMinutes, 5, 120, 15);
   store.settings.reflectEvery = clampInt(inc.reflectEvery, 3, 50, 10);
@@ -2494,6 +2551,7 @@ function applySettings(incoming) {
   if (store.settings.pet.enabled) syncPetNote();
 
   // 常驻开关热切换：动态创建/销毁托盘
+  if (store.settings.lowMemory && !previous.lowMemory) trimChatCaches();
   if (previous.resident !== store.settings.resident) {
     if (store.settings.resident) createTray(); else destroyTray();
   }

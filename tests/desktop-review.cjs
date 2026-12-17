@@ -26,7 +26,10 @@ function finish(e) {
   fs.writeFileSync(path.join(base,'result.json'),JSON.stringify(report,null,2)); app.exit(e?1:0);
 }
 dialog.showErrorBox=(title,msg)=>finish(Error(title+' '+msg));
-app.disableHardwareAcceleration();
+if (auditMode === 'review-056') {
+  const disable = app.disableHardwareAcceleration.bind(app);
+  app.disableHardwareAcceleration = () => { report.accelerationDisabled=true; disable(); };
+} else app.disableHardwareAcceleration();
 app.setPath('userData',path.join(base,'profile'));
 let fail=false,holding=false,release;
 const calls=[], pixelPrompts=[];
@@ -259,10 +262,47 @@ server.listen(0,'127.0.0.1',async()=>{try {
     header.writeUInt32BE(100000,20);
     fs.writeFileSync(path.join(avatar,'平静.png'),header);
   }
+  if (auditMode === 'review-056') {
+    settings.onboarded=true;
+    settings.resident=true;
+    settings.image.autonomous=false;
+    settings.hardwareAcceleration=false;
+    process.env.AI_CHILD_PROACTIVE_MS='3000';
+    const timeout = global.setTimeout;
+    global.setTimeout = (fn,ms,...args) => timeout(fn,ms===300000 ? 120 : ms,...args);
+    require('electron').Tray.prototype.displayBalloon=()=>{};
+  }
   save('settings.json',settings);
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if (auditMode==='review-056') {
+    assert.equal(report.accelerationDisabled,true);
+    assert.equal(await js("document.getElementById('set-acceleration').checked"),false);
+    assert.equal(await js("canSleepChatWindow()"),false);
+    w.show();
+    await js("document.getElementById('btn-settings').click();document.getElementById('set-sleep').checked=true;document.getElementById('set-low-memory').checked=true;document.getElementById('btn-save-settings').click();true");
+    await wait(()=>js("settings.sleepWhenHidden && settings.lowMemory && canSleepChatWindow()"));
+    assert.equal(read('settings.json').hardwareAcceleration,false);
+    assert.deepEqual(await js("window.child.getState('settings').then(Object.keys)"),['settings']);
+    assert.equal(await js("pendingFile={};const safeFile=canSleepChatWindow();pendingFile=null;safeFile"),false);
+    assert.equal(await js("sendBtn.disabled=true;const safeStream=canSleepChatWindow();sendBtn.disabled=false;safeStream"),false);
+    await js("inputEl.value='待发草稿'");
+    w.hide();await sleep(350);
+    assert.equal(await js('inputEl.value'),'待发草稿');
+    w.show();await js("inputEl.value=''");
+    w.hide();w.show();await sleep(300);
+    assert.ok(!w.isDestroyed());
+    report.sleepGuards=true;
+    w.hide();await wait(()=>w.isDestroyed());
+    await wait(()=>read('chat-history.json').messages.some(m=>m.content==='本机配文'));
+    app.emit('second-instance',{},[],base,{});
+    const reopened=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
+    await wait(()=>reopened.webContents.executeJavaScript("typeof settings!=='undefined' && settings?.lowMemory && settings.sleepWhenHidden"));
+    assert.equal(await reopened.webContents.executeJavaScript("Array.from(messagesEl.children).filter(el=>el.textContent.includes('本机配文')).length"),1);
+    report.sleepAndWake=true;
+    server.close();return finish();
+  }
   if(auditMode==='pending-reminder') {
     w.show();
     if(w.isMinimized()) w.restore();
@@ -1128,6 +1168,22 @@ server.listen(0,'127.0.0.1',async()=>{try {
   await js("Array.from(document.querySelectorAll('#wish-cards button')).find(e=>e.textContent==='一起画').click();true");
   await wait(()=>js("document.getElementById('paint-source').value==="+JSON.stringify(card.image)+" && !document.getElementById('paint-save').disabled"));
   const oldBytes=fs.readFileSync(path.join(data,card.image));
+  assert.equal(await js(`(() => {
+    const canvas=document.getElementById('paint-canvas'), rect=canvas.getBoundingClientRect();
+    const initial=canvas.toDataURL();
+    const point=(event,x,y)=>canvas.dispatchEvent(new PointerEvent(event,{pointerId:1,button:0,
+      clientX:rect.left+rect.width*x/512,clientY:rect.top+rect.height*y/512}));
+    point('pointerdown',3,3);point('pointermove',65,65);point('pointermove',510,510);point('pointerup',510,510);
+    if(canvas.toDataURL()===initial || window.workshopIdle())return false;
+    document.getElementById('paint-undo').click();
+    if(canvas.toDataURL()!==initial)return false;
+    document.getElementById('paint-color').value='#12cc33';
+    document.getElementById('paint-bg').click();
+    if(canvas.toDataURL()===initial)return false;
+    document.getElementById('paint-undo').click();
+    return canvas.toDataURL()===initial;
+  })()`),true);
+  report.undoTilesAndFill=true;
   const pixelColor=await js(`(() => {
     const canvas=document.getElementById('paint-canvas'),rect=canvas.getBoundingClientRect();
     document.getElementById('paint-color').value='#ff3300';

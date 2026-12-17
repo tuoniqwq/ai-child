@@ -3,7 +3,7 @@
 // 带过去只会带来"钥匙明明填了却用不了"的困惑。
 const fs = require('fs');
 const path = require('path');
-const { archiveName, mergeArchives, formatRecord, digest, messageDigest, archiveLinesWithinLimit } = require('./archive-text');
+const { archiveName, archiveFingerprint, mergeArchives, formatRecord, digest, messageDigest, archiveLinesWithinLimit } = require('./archive-text');
 const { restoredOrigin } = require('./file-context');
 const { normalizeUsageDay, localDateKey, validCalendarDay, parseDueDate } = require('./util');
 const { localMonth } = require('./historyview');
@@ -64,12 +64,38 @@ function readPackEntry(pack, name) {
   return value;
 }
 
+function exportNames(dir) {
+  const folder = archiveFolder(dir, false);
+  const archives = folder ? fs.readdirSync(folder).map(n => '归档/' + n).filter(archiveName).sort() : [];
+  return [...PACK_FILES, ...archives];
+}
+
+function exportVersion(dir) {
+  return JSON.stringify(exportNames(dir).map(name => {
+    const st = fs.lstatSync(targetPath(dir,name),{throwIfNoEntry:false});
+    return [name,st && archiveFingerprint(st)];
+  }));
+}
+
+function stagePack(dir, staged) {
+  // 主程序仍可聊天。读取期间如果有文件替换，只重取一次完整快照。
+  for (let attempt=0; attempt<2; attempt++) {
+    const version = exportVersion(dir);
+    const pack = packForExport({dir});
+    if (version !== exportVersion(dir)) continue;
+    const json = JSON.stringify(pack,null,2);
+    if (Buffer.byteLength(json) > MAX_PACK_BYTES) throw new Error('记忆包超过可导入的 50MB 上限');
+    fs.writeFileSync(staged,json,{flag:'wx'});
+    const names = Object.keys(pack.files);
+    return {count:names.length, archiveMonths:names.filter(archiveName).length};
+  }
+  throw new Error('记忆正在更新，请稍后再试');
+}
+
 function packForExport(store) {
   const files = {};
-  const folder = archiveFolder(store.dir, false);
-  const archives = folder ? fs.readdirSync(folder).map(n => '归档/' + n).filter(archiveName).sort() : [];
   let size = 0;
-  for (const name of [...PACK_FILES, ...archives]) {
+  for (const name of exportNames(store.dir)) {
     try {
       const file = targetPath(store.dir, name);
       size += fs.statSync(file).size;
@@ -293,4 +319,4 @@ function applyPack(store, obj) {
   return { ok: true, written: checked.files };
 }
 
-module.exports = { PACK_FILES, MAX_PACK_BYTES, packForExport, validatePack, applyPack, recoverImport, readPackEntry };
+module.exports = { PACK_FILES, MAX_PACK_BYTES, packForExport, stagePack, validatePack, applyPack, recoverImport, readPackEntry };
