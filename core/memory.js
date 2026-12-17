@@ -160,6 +160,7 @@ class MemoryStore {
       }
     }
     this.history = this._loadHistory();
+    this._restoreChatInteraction();
     this.diary = this._load('diary.json', { entries: [] });
     this._cleanList('diary.json', this.diary, 'entries', ['date','content']);
     this.profile = this._load('profile.json', { notes: [], updatedAt: null }); // 关于养育者的稳定信息
@@ -323,7 +324,10 @@ class MemoryStore {
   }
 
   savePersona() { this._save('persona.json', this.persona); }
-  saveEmotion() { this._save('emotion.json', this.emotion); }
+  saveEmotion() {
+    this._save('emotion.json', this.emotion);
+    this.chatEmotionPending = false;
+  }
   saveMemory() {
     if (this.memorySaveBlocked) throw new Error('原记忆文件暂未能保全，已暂停保存记忆');
     this._save('memory.json', this.memory);
@@ -728,7 +732,44 @@ class MemoryStore {
 
   _chatInteraction() {
     const { lastInteraction, mood, sulkSince } = this.emotion;
-    return { lastInteraction, mood, sulkSince, daily:this.history.dailyUsers && { ...this.history.dailyUsers } };
+    return { lastInteraction, mood, sulkSince, userProgress:this.history.userProgress,
+      daily:this.history.dailyUsers && { ...this.history.dailyUsers } };
+  }
+
+  // 聊天先落盘，情绪文件可能仍是上一轮。启动时仅用有效的用户发言校准，不把主动消息当作回复。
+  _restoreChatInteraction() {
+    const now = new Date(), emotion = this.emotion;
+    const saved = recordedDate(emotion.lastInteraction, now);
+    let latest, latestTime, users = 0, missing = 0;
+    for (const item of this.history.messages) {
+      if (item.role !== 'user') continue;
+      const time = recordedDate(item.time, now);
+      if (!time) continue;
+      users++;
+      if (saved && time > saved) missing++;
+      if (!latest || time >= latestTime) {
+        latest = item;
+        latestTime = time;
+      }
+    }
+    if (!latest || (saved && saved > latestTime)) return;
+    const progress = this.history.userProgress;
+    const exact = latest.archiveId && progress?.id === latest.archiveId &&
+      Number.isSafeInteger(progress.count) && progress.count >= users;
+    // 旧版没有随原文保存累计数，只补上次互动后仍可验证的发言，不能用近期条数覆盖历史总数。
+    const total = exact ? Math.max(emotion.totalMessages, progress.count) :
+      Math.max(users, emotion.totalMessages + missing);
+    if (saved && +saved === +latestTime && total === emotion.totalMessages) return;
+    emotion.totalMessages = total;
+    emotion.lastInteraction = latest.time;
+    if (Date.parse(emotion.sulkSince) <= +latestTime) this._clearSulk();
+    this._saveChatEmotion('user');
+  }
+
+  _clearSulk() {
+    if (!this.emotion.sulkSince) return;
+    delete this.emotion.sulkSince;
+    if (this.emotion.mood === '有点别扭') this.emotion.mood = '平静';
   }
 
   _undoChatAppend(item, before) {
@@ -741,6 +782,10 @@ class MemoryStore {
     }
     if (item.role !== 'user') return;
     this.emotion.totalMessages = Math.max(0, this.emotion.totalMessages - 1);
+    if (this.history.userProgress?.id === item.archiveId) {
+      if (before.userProgress) this.history.userProgress = before.userProgress;
+      else delete this.history.userProgress;
+    }
     const daily = this.history.dailyUsers;
     if (daily?.date === localDateKey(new Date(item.time))) {
       if (before.daily) this.history.dailyUsers = before.daily;
@@ -755,9 +800,12 @@ class MemoryStore {
   }
 
   _saveChatEmotion(role) {
-    if (role === 'user' && !this.locked) {
+    if ((role === 'user' || this.chatEmotionPending) && !this.locked) {
       try { this.saveEmotion(); }
-      catch (err) { console.log('[聊天] 已保存原文，情绪计数暂未保存：' + err.message); }
+      catch (err) {
+        this.chatEmotionPending = true;
+        console.log('[聊天] 已保存原文，互动时间和计数稍后再保存：' + err.message);
+      }
     }
   }
 
@@ -798,11 +846,9 @@ class MemoryStore {
     if (role === 'user') {
       this.emotion.totalMessages++;
       this.emotion.lastInteraction = item.time;
+      this.history.userProgress = {id:item.archiveId, count:this.emotion.totalMessages};
       // 你一开口，别扭就过去了（亲密度本来也没扣，见 proactive.js 的 sulkPlan）
-      if (this.emotion.sulkSince) {
-        delete this.emotion.sulkSince;
-        if (this.emotion.mood === '有点别扭') this.emotion.mood = '平静';
-      }
+      this._clearSulk();
     }
     // 连续消息暂留在近期记录并随每条消息落盘，最多多留 15 条再合并归档。
     if (drop.length) {
