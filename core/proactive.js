@@ -75,17 +75,28 @@ function proactiveText(reply) {
   return text;
 }
 
-function similarMessage(a, b) {
-  if (String(a).trim() === String(b).trim()) return true;
-  const clean = value => String(value || '').normalize('NFKC').toLowerCase().replace(/[\p{P}\p{S}\s]/gu, '');
-  const x = clean(a), y = clean(b);
-  if (!x || !y) return false;
-  if (x === y) return true;
-  if (Math.min(x.length, y.length) < 6) return false;
-  const pairs = str => new Set(Array.from({length:str.length - 1}, (_, i) => str.slice(i, i + 2)));
-  const left = pairs(x), right = pairs(y);
-  const overlap = [...left].filter(pair => right.has(pair)).length;
-  return 2 * overlap / (left.size + right.size) >= 0.76;
+function messageFeatures(text) {
+  const raw = String(text || '').trim();
+  const clean = raw.normalize('NFKC').toLowerCase().replace(/[\p{P}\p{S}\s]/gu, '');
+  const pairs = new Set();
+  if (clean.length >= 6) {
+    for (let i = 1; i < clean.length; i++) pairs.add(clean.slice(i-1, i+1));
+  }
+  return {raw, clean, pairs};
+}
+
+function repeatedMessage(message, recent) {
+  const current = messageFeatures(message);
+  return recent.some(item => {
+    const other = messageFeatures(item.message);
+    if (current.raw === other.raw) return true;
+    if (!current.clean || !other.clean) return false;
+    if (current.clean === other.clean) return true;
+    if (!current.pairs.size || !other.pairs.size) return false;
+    let overlap = 0;
+    for (const pair of current.pairs) if (other.pairs.has(pair)) overlap++;
+    return 2 * overlap / (current.pairs.size + other.pairs.size) >= 0.76;
+  });
 }
 
 function recentMessages(store) {
@@ -292,6 +303,17 @@ function rememberDelivery(store, cue, wish, recent, keyOf, message, reason, save
   save('saveEmotion', () => store.addEvent('proactive', reason || '主动说了一句'));
 }
 
+function recordAttempt(store, now, cue, priorTries) {
+  store.emotion.lastProactiveTry = now.toISOString();
+  if (cue?.type === 'file') {
+    const attempts = Array.isArray(store.emotion.fileTries) ? store.emotion.fileTries : [];
+    store.emotion.fileTries = [...attempts.filter(item => item?.until > now.getTime() && item.key !== cue.key),
+      {key:cue.key,until:now.getTime() + 45 * 60000}].slice(-64);
+  }
+  if (cue?.type === 'topic') store.emotion.topicTries = [...priorTries, { id:cue.id, time:now.toISOString() }].slice(-50);
+  store.saveEmotion();
+}
+
 // 返回 { stop, tickNow }：tickNow 给托盘里的"现在试着说一句"和排查用
 function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
   let running = false; // 互斥：托盘手动触发撞上定时那一次时，别同时问两遍模型
@@ -368,14 +390,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
       const blockedCue = cueBlocked();
       if (blockedCue) return blockedCue;
       if (!source && cues.length) store.emotion.proactiveTopic = (cursor + 1) % cues.length;
-      store.emotion.lastProactiveTry = now.toISOString();
-      if (cue?.type === 'file') {
-        const attempts = Array.isArray(store.emotion.fileTries) ? store.emotion.fileTries : [];
-        store.emotion.fileTries = [...attempts.filter(item => item?.until > now.getTime() && item.key !== cue.key),
-          {key:cue.key,until:now.getTime() + 45 * 60000}].slice(-64);
-      }
-      if (cue?.type === 'topic') store.emotion.topicTries = [...priorTries, { id:cue.id, time:now.toISOString() }].slice(-50);
-      store.saveEmotion();
+      recordAttempt(store, now, cue, priorTries);
       let message;
       let reason;
       if (cue?.type === 'draw') {
@@ -393,7 +408,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
         const blockedAfterReply = unavailable() || cueBlocked();
         if (blockedAfterReply) return blockedAfterReply;
         message = proactiveText(reply);
-        if (!message || silentReply(message) || recent.some(e => similarMessage(message, e.message))) {
+        if (!message || silentReply(message) || repeatedMessage(message, recent)) {
           log('[冒泡] 跳过空白或重复消息');
           return '这次没有新的合适内容';
         }

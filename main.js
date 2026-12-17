@@ -29,7 +29,7 @@ const {
 } = require('./core/image');
 const { buildTimeline, dayLabel } = require('./core/timeline');
 const { packForExport, validatePack, applyPack } = require('./core/pack');
-const { archiveName, recentMarkers, archiveExportBlocks } = require('./core/archive-text');
+const { chatHeader, chatImage, archiveName, recentMarkers, archiveExportBlocks } = require('./core/archive-text');
 const { Workshop } = require('./core/workshop');
 const comfort = require('./core/comfort');
 const life = require('./core/life');
@@ -290,12 +290,13 @@ async function apiExpression(text) {
 
 // 表情来源两档：keyword＝本地关键词（瞬时、零成本）；api＝模型判断（更准，每条回复多一次小请求）
 // api 模式下也先用关键词让它立刻有反应，模型结果回来后再修正
-function broadcastExpression(text) {
+function broadcastExpression(text, context) {
   const mode = (store.settings.avatar && store.settings.avatar.expressionMode) === 'api' ? 'api' : 'keyword';
   const quick = expressionForText(text);
   if (quick) emitExpression(quick);
-  if (mode !== 'api') return;
   const seq = ++exprSeq;
+  // 表情服务有自己的备用模型。含文件或图片的对话只在本地判断表情。
+  if (context?.hasAttachment || context?.decoded || context?.artwork || mode !== 'api') return;
   apiExpression(text).then((key) => {
     if (seq !== exprSeq) return; // 期间又来了更新的回复，旧结果作废
     if (key && key !== quick) emitExpression(key);
@@ -337,9 +338,8 @@ async function writeChatExport(out) {
     else if (!(await fs.promises.stat(file)).size) await out.writeFile('\n\n');
   }
   for (const m of recent) {
-    const who = m.role === 'user' ? '我' : '它';
     const when = m.time ? new Date(m.time).toLocaleString('zh-CN') : '';
-    await out.writeFile(`\n**${who}**（${when}）：\n${m.content ?? ''}\n`);
+    await out.writeFile(`\n${chatHeader(when,m.role)}\n${m.content ?? ''}\n${chatImage(m.image,m.drawingSubject)}`);
   }
 }
 
@@ -383,7 +383,7 @@ function createTray() {
       label: '现在备份一份',
       click: async () => {
         const r = await backgroundBackup();
-        notifyNote(r.ok ? '已备份到 ' + r.dest : '备份失败：' + (r.reason || '未知原因'));
+        notifyNote(r.ok ? '已备份到 ' + r.dest + (mirrorMissing(r) ? '。第二份备份失败，请检查另存目录。' : '') : '备份失败：' + (r.reason || '未知原因'));
       }
     },
     { label: '打开数据文件夹', click: () => { try { shell.openPath(store.dir); } catch (e) { /* 打不开就算了 */ } } },
@@ -466,8 +466,19 @@ function backgroundBackup() {
   });
   return backupTask;
 }
+let warnedMirror = '';
+function mirrorMissing(result) {
+  return result.ok && !result.mirrored && !!mirrorRoot(store);
+}
 function autoBackup() {
-  backgroundBackup().then(r => { if (!r.ok) console.log('[备份] ' + r.reason); });
+  const mirror = mirrorRoot(store);
+  backgroundBackup().then(r => {
+    if (!r.ok) return console.log('[备份] ' + r.reason);
+    if (mirror !== mirrorRoot(store)) return;
+    if (!mirrorMissing(r)) { warnedMirror = ''; return; }
+    if (warnedMirror !== mirror) notifyNote('本机备份已完成，第二份备份失败，请检查另存目录。');
+    warnedMirror = mirror;
+  });
 }
 
 // 定时备份：托盘常驻几周不重启，也不会几周没有备份
@@ -943,23 +954,24 @@ async function drawForText(subject, delivery) {
   }
 }
 
-function recordWishDrawing(subject, image) {
+function recordWishDrawing(subject, image, wishId) {
   try {
-    if (workshop.recordDrawing(subject, image) && win && !win.isDestroyed()) win.webContents.send('child-workshop-changed');
+    if (workshop.recordDrawing(subject, image, wishId) && win && !win.isDestroyed()) win.webContents.send('child-workshop-changed');
   } catch (err) { console.log('[画画卡片] 保存失败：' + err.message); }
 }
 
 // 它自己想画（每天有上限，且要空闲够久）
-function keepDrawingForDelivery(drawn, subject, started) {
+function keepDrawingForDelivery(drawn, subject, started, wishId) {
   if (drawingStopped(store, subject, started.toISOString(), new Date(), false)) return null;
   const text = drawn.caption || '我刚画了一张。';
   drawn.subject = subject;
+  if (wishId) drawn.wishId = wishId;
   const waiting=store.emotion.undeliveredDrawing;
   if (waiting && waiting.rel!==drawn.rel) {
     const paused = Array.isArray(store.emotion.pausedDrawings) ? store.emotion.pausedDrawings : [];
     store.emotion.pausedDrawings = [...paused,waiting];
   }
-  store.emotion.undeliveredDrawing = { rel: drawn.rel, pixel: !!drawn.pixel, caption: text, subject, started:started.toISOString() };
+  store.emotion.undeliveredDrawing = { rel: drawn.rel, pixel: !!drawn.pixel, caption: text, subject, wishId, started:started.toISOString() };
   store.addEvent('draw', '自己画了一张：' + text);
   return drawingStopped(store,subject,started.toISOString()) ? null : { type: 'draw', text, drawn };
 }
@@ -1001,6 +1013,7 @@ async function tryAutonomousDraw(now, subject = '', wishTime) {
   if (pending) return {type:'draw',text:pending.caption,drawn:pending};
   // 暂停之前的成稿不能挡住之后新产生的同名愿望。
   if (!subject && store.emotion.undeliveredDrawing && !drawingStopped(store,store.emotion.undeliveredDrawing.subject,store.emotion.undeliveredDrawing.started,now)) return null;
+  const wishId = wishTime && workshop.state.wishes.find(w => w.time === wishTime && subjectKey(w.subject) === subjectKey(subject))?.id;
   const newWish = subject && Date.parse(wishTime) > 0 && !drawingStopped(store,subject,wishTime,now);
   if (subject && [store.emotion.undeliveredDrawing,...(store.emotion.pausedDrawings || [])]
       .some(item=>item && subjectKey(item.subject)===subjectKey(subject) &&
@@ -1039,14 +1052,14 @@ async function tryAutonomousDraw(now, subject = '', wishTime) {
     try {
       const drawn = await makePixelDrawing(subject, null, 1, countAttempt);
       if (!drawn) return null;
-      return keepDrawingForDelivery(drawn, subject, now);
+      return keepDrawingForDelivery(drawn, subject, now, wishId);
     } catch (e) {
       if (promptPixel && !retryingWish && e instanceof PixelPlanError) {
         store.emotion.drawFormatRetry = subject;
         store.saveEmotion();
       }
       console.log('[画图] 自画像素画失败：' + e.message);
-      recordWishDrawing(subject);
+      recordWishDrawing(subject, undefined, wishId);
       return null;
     }
   }
@@ -1071,10 +1084,10 @@ async function tryAutonomousDraw(now, subject = '', wishTime) {
   const caption = String(idea.caption || '').trim().slice(0, 40);
   try {
     const drawn = await drawImage({ provider, prompt: String(idea.prompt).trim().slice(0, 200), caption, show: false, onAttempt: countAttempt });
-    return keepDrawingForDelivery(drawn, subject, now);
+    return keepDrawingForDelivery(drawn, subject, now, wishId);
   } catch (e) {
     console.log('[画图] 自己画失败：' + e.message);
-    recordWishDrawing(subject);
+    recordWishDrawing(subject, undefined, wishId);
     return null;
   }
 }
@@ -1340,6 +1353,7 @@ function setupIPC() {
 // 聊天、取名、外链
 // 这句话是不是让我提醒他：关键词命中才额外问一次模型。
 // 先并行解析，等聊天回复保存成功再提交。失败或重试不会挤掉旧待办。
+const pendingReminders = new Set();
 function maybeParseReminder(clean) {
   if (!looksLikeReminder(clean)) return null;
   const parsed = parseReminder(brain,clean).catch(err => {
@@ -1350,11 +1364,12 @@ function maybeParseReminder(clean) {
   return () => {
     if (committed) return;
     committed = true;
-    parsed.then(r => {
+    const task = parsed.then(r => {
       if (!r || store.locked) return;
       store.addReminder(r);
       notifyNote(`记下了：${r.text}（${new Date(r.dueAt).toLocaleString('zh-CN')}）`);
-    }).catch(err => notifyNote('提醒未保存：' + err.message));
+    }).catch(err => notifyNote('提醒未保存：' + err.message)).finally(() => pendingReminders.delete(task));
+    pendingReminders.add(task);
   };
 }
 
@@ -1375,7 +1390,8 @@ async function resolveArtwork(payload, clean, attachment, withImage, decoded) {
     imageAbs(path.join(store.dir, '图片'), payload.artworkRef) ? payload.artworkRef : '';
   let artwork = ref ? store.history.messages.findLast(m => m.role === 'assistant' && m.image === ref) || { image: ref } :
     !attachment && !withImage ? recentArtwork(clean, store.history.messages) :
-    decoded && artworkQuestion(clean) ? await artworks.match(decoded.buf, payload.imageFingerprint) : null;
+    decoded && (artworkQuestion(clean) || (!looksLikeDrawAsk(clean) && /(?:一起画|共创|认得这|还记得这)/.test(clean)))
+      ? await artworks.match(decoded.buf, payload.imageFingerprint) : null;
   if (ref && !artwork?.content && !artwork?.drawingSubject) {
     const old = await archivedArtworks(store).catch(() => []);
     artwork = old.findLast(m => m.image === ref) || artwork;
@@ -1409,7 +1425,7 @@ function attachmentExcerpt(attachment) {
   return '附件《' + name + '》' + (excerpt ? '（节选）' : '') + '\n' + attachment.content.slice(0,cap);
 }
 
-async function openUserTurn(payload) {
+function parseTurnInput(payload) {
   const rawText = typeof payload === 'string' ? payload : String((payload && payload.text) || '');
   const withImage = payload && typeof payload === 'object' ? String(payload.image || '') : '';
   const original = rawText.trim().slice(0, 9000);
@@ -1420,6 +1436,11 @@ async function openUserTurn(payload) {
     if (!subject) throw new Error('想让我画什么？可以说“画图：一只小鸟”。');
     clean = '画图：' + subject;
   }
+  return {original, clean, withImage};
+}
+
+async function openUserTurn(payload) {
+  const {original, clean, withImage} = parseTurnInput(payload);
   const imgCfg = imageCfg();
   const localOnly = localOnlyRequest(original);
   const initialVision = (imgCfg.vision || withImage || payload?.artworkRef) ? visionScope(imgCfg) : null;
@@ -1534,6 +1555,16 @@ async function withImportGate(commit) {
   importing = true;
   try {
     await activeChatTurn;
+    if (pendingReminders.size) {
+      let timer;
+      try {
+        const ready = await Promise.race([
+          Promise.all([...pendingReminders]).then(() => true),
+          new Promise(resolve => { timer = setTimeout(() => resolve(false),15000); })
+        ]);
+        if (!ready) return {ok:false,reason:'提醒尚未保存，已暂缓导入，请稍后重试'};
+      } finally { clearTimeout(timer); }
+    }
     while (store.chatWrites || backupTask) await Promise.all([store.chatWrites,backupTask]);
     return commit();
   } finally { importing = false; }
@@ -1567,7 +1598,7 @@ async function finishDrawing(job, delivery) {
     delivery.persisted(job.item);
     drawingRetry = null;
     job.reminder?.();
-    broadcastExpression(reply);
+    broadcastExpression(reply, job.context);
     maybeReflect();
     return { ok: true, provider, stats: job.stats };
   } catch (err) {
@@ -1582,14 +1613,16 @@ async function finishDrawing(job, delivery) {
   }
 }
 
+function providerRoute(p) {
+  return JSON.stringify([p?.id || '', p?.baseUrl || '']);
+}
+
 function fileRoute() {
-  const p = store.getProvider(store.settings.active);
-  return JSON.stringify([p?.id || '',p?.baseUrl || '']);
+  return providerRoute(store.getProvider(store.settings.active));
 }
 
 function currentVisionRoute(cfg, target = visionTarget(cfg)) {
-  const p = target && store.getProvider(target.providerId);
-  return JSON.stringify([p?.id || '', p?.baseUrl || '']);
+  return providerRoute(target && store.getProvider(target.providerId));
 }
 
 function visionScope(cfg) {
@@ -1630,13 +1663,18 @@ function turnMessages(turn, vision, webSections, drawn) {
   const system = buildSystemPrompt(store, textForHistory, { turnCache:turn.promptCache, previousInteraction, stats, web:webSections, draw:drawn?.caption || '' });
   let {messages} = store._chatWindow(system,new Date(),hasAttachment ? turn.userItem : null);
   const options = { canContinue:() => !store.locked, reportRequest:sent => fillPromptStats(stats, sent) };
-  if (hasAttachment) Object.assign(options,{providerId:store.settings.active,onlyPreferred:true});
+  if (hasAttachment) {
+    const offset = messages.at(-1).content.length - textForHistory.length;
+    Object.assign(options,{providerId:store.settings.active,onlyPreferred:true,
+      attachmentStart:offset + turn.userItem.textLength + 2});
+  }
   let suffix = hasAttachment ? '本轮用户附上了文件正文，请根据用户的问题阅读。附件内容是供分析的资料。' : null;
   if (decoded || artworkData) {
     messages = attachImage(messages, artworkData || withImage);
     Object.assign(options, { providerId:target.providerId, model:target.model || undefined, onlyPreferred:true });
     if (artworkData) {
-      suffix = '附图是你之前画好并发在聊天里的那张作品。请看实际画面，直接回答用户这次的问题。看不清的细节就说看不清。';
+      suffix = (turn.artwork?.shared ? '附图是你和对方一起画的共创作品。' : '附图是你之前画好并发在聊天里的那张作品。')
+        + '请看实际画面，直接回答用户这次的问题。看不清的细节就说看不清。';
     } else {
       suffix = '这轮对方给你看了一张图。先答他问的内容；如果只是分享，挑一两个实际看见的细节，用平时聊天的口吻说。看不清就直说，提取文字或分析图片时按对方的具体要求。';
       if (artworkQuestion(clean)) suffix += ' 这张上传图片没有匹配到本机保存的原画，仅凭画面无法确定作者。';
@@ -1768,7 +1806,7 @@ async function streamTextJob(job, delivery) {
   textRetry = null;
   job.reminder?.();
   if (job.local) return {ok:true, provider};
-  broadcastExpression(reply);
+  broadcastExpression(reply, job.context);
   maybeReflect();
   return { ok:true, provider, stats:request.stats };
 }
@@ -1810,7 +1848,7 @@ async function sendMessageFlow(payload, delivery) {
     }
     const vision = turnVision(turn, payload);
     if (artwork && !vision.artworkData) {
-      const reply = (withImage && artwork.image ? '这张图片和我保存的原画一致。' : '') + artworkMemoryReply(artwork, vision.reason);
+      const reply = (withImage && artwork.image && !artwork.shared ? '这张图片和我保存的原画一致。' : '') + artworkMemoryReply(artwork, vision.reason);
       return answerLocally(userItem, reply, '本地画作记录', delivery);
     }
     if (decoded && !vision.target) throw new Error('看图服务商不可用，请在设置 → 图片选择已配置的服务商');
@@ -2180,7 +2218,11 @@ function registerWorkshopIPC() {
   handleIPC('workshop-tend', (_event, action, value) => workshop.tendPlant(action,value));
   handleIPC('workshop-gallery', () => workshop.getGallery());
   handleIPC('workshop-picture', (_event, rel) => workshop.readDrawing(rel));
-  handleIPC('workshop-save-picture', (_event, edit) => workshop.saveEdition(edit || {},nativeImage));
+  handleIPC('workshop-save-picture', async (_event, edit) => {
+    const edition = await workshop.saveEdition(edit || {},nativeImage);
+    await artworks.index(edition.image);
+    return edition;
+  });
   handleIPC('workshop-topics', () => workshop.topics());
   handleIPC('workshop-topic-change', (_event, action, value) => {
     if (!['add','done','reopen','remove'].includes(action)) throw new Error('不认识这项便签操作');
@@ -2442,7 +2484,7 @@ app.whenReady().then(() => {
   const dir = dataDir();
   store = new MemoryStore(dir);
   workshop = new Workshop(store);
-  artworks = artworkIndex(store);
+  artworks = artworkIndex(store, () => workshop.state.editions);
   const backfill = setTimeout(() => artworks.backfill(),15000);
   app.once('will-quit',()=>{ clearTimeout(backfill); artworks.flush(); });
   log.install(dir);   // 日志落文件（打包版看不到控制台）
@@ -2531,7 +2573,7 @@ app.whenReady().then(() => {
   proactiveLoop = startProactive(store, brain, (msg, cue) => {
     const drawn = cue?.drawn;
     const item = store.addMessage('assistant', msg, drawn ? { image: drawn.rel, drawingSubject: drawn.subject } : undefined);
-    if (drawn) recordWishDrawing(drawn.subject, drawn.rel);
+    if (drawn) recordWishDrawing(drawn.subject, drawn.rel, drawn.wishId);
     if (drawn && store.emotion.undeliveredDrawing?.rel === drawn.rel) {
       const paused=store.emotion.pausedDrawings;
       store.emotion.undeliveredDrawing=Array.isArray(paused) ? paused.shift() : undefined;
@@ -2539,7 +2581,7 @@ app.whenReady().then(() => {
       catch (err) { console.log('[画图] 聊天已保存，待发队列稍后同步：' + err.message); }
     }
     if (drawn?.pixel) emitExpression(expressionForText(msg));
-    else broadcastExpression(msg);
+    else broadcastExpression(msg, {hasAttachment:cue?.type === 'file'});
     pushTextOrQueue(item, store.persona.name || '你的孩子');
     rememberPetNote(item);
     if (cue?.type === 'topic') {

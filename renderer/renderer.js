@@ -1046,14 +1046,17 @@ window.child.onDelta((chunk) => {
   requestAnimationFrame(flushDelta);
 });
 
-function imageRoute() {
-  const p = settings?.providers?.find(p => p.id === settings?.image?.resolvedVisionId);
+function providerRoute(id) {
+  const p = settings?.providers?.find(provider => provider.id === id);
   return JSON.stringify([p?.id || '', p?.baseUrl || '']);
 }
 
+function imageRoute() {
+  return providerRoute(settings?.image?.resolvedVisionId);
+}
+
 function fileRoute() {
-  const p = settings?.providers?.find(p => p.id === settings.active);
-  return JSON.stringify([p?.id || '', p?.baseUrl || '']);
+  return providerRoute(settings?.active);
 }
 
 function approveFileRecipient(turn) {
@@ -1142,7 +1145,7 @@ async function send(textOverride, previousTurn, draw = false) {
   };
   const { text, image: imageToSend } = turn;
   if (!text && !imageToSend && !turn.file) return;
-  if ((turn.file || (previousTurn && !turn.image && /\.[a-z\d]{1,8}\b/i.test(text))) && !approveFileRecipient(turn)) return;
+  if ((turn.file || turn.needsFileApproval) && !approveFileRecipient(turn)) return;
   if (previousTurn && !approveImageRetry(turn)) return;
   if (fromInput) inputEl.value = '';
   if (!previousTurn) {
@@ -1203,6 +1206,8 @@ async function send(textOverride, previousTurn, draw = false) {
     flushDelta();
     if (liveBubble && !liveBubble.textContent.trim()) liveBubble.remove();
     addBubble('note', '它刚才没接上话——' + friendlyError(e) + '。');
+    // 点名读取由主进程解析。只有确实找到附件并且接收方变化才要求重新授权。
+    if (String(e?.message || e).includes('文件接收方已变更')) turn.needsFileApproval = true;
     lastFailedTurn = turn;
     const label = turn.saveOnly ? '只保存已生成的回复，不重新请求模型' :
       turn.retryText ? '只重试回复，不重复创建提醒' : turn.retryDrawing ? '只重试配文' :
@@ -1600,16 +1605,17 @@ function speak(text) {
       }
       return;
     }
-    // 按句排队念完整一条（以前固定截断 + cancel，长回复的后半句永远听不到）；
-    // 排队超过 6 句就停在 6 句，免得一句话要等前面十句
+    // 每段最多 120 个字符，长句接着读，最多排队 6 段。
     synth.cancel();
     let queue = 0;
     for (const piece of clean.split(/(?<=[。！？!?…])/).map(x => x.trim()).filter(Boolean)) {
-      const u = new SpeechSynthesisUtterance(piece.slice(0, 120));
-      u.lang = 'zh-CN';
-      u.rate = Math.min(2, Math.max(0.5, Number(cfg.rate) || 1.05));
-      synth.speak(u);
-      if (++queue >= 6) break;
+      for (const part of piece.match(/.{1,120}/gu) || []) {
+        const u = new SpeechSynthesisUtterance(part);
+        u.lang = 'zh-CN';
+        u.rate = Math.min(2, Math.max(0.5, Number(cfg.rate) || 1.05));
+        synth.speak(u);
+        if (++queue >= 6) return;
+      }
     }
   } catch (e) { /* 系统没装中文语音就静默 */ }
 }

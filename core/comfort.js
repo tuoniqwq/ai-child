@@ -30,9 +30,14 @@ function canUse(store,key,need=1) {
   return settings.limited === false || spent(store)+need <= (settings.budget ?? config(store).budget);
 }
 
+function validCount(value) {
+  return (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) &&
+    Number.isSafeInteger(Number(value)) && Number(value) >= 0;
+}
+
 // 总数不能当作输入或输出。缺少分项时单独记录未拆分的用量。
 function usageParts(usage) {
-  const count = value => Number.isSafeInteger(Number(value)) && Number(value)>0 ? Number(value) : 0;
+  const count = value => validCount(value) ? Number(value) : 0;
   const prompt = count(usage?.prompt_tokens);
   const completion = count(usage?.completion_tokens);
   const total = Math.max(count(usage?.total_tokens), prompt + completion);
@@ -76,15 +81,13 @@ function prepare(store,opts,body,baseline) {
   if (detail) return usage => {
     // 同一幅画没有再请求一次普通版，按超过普通输出上限的部分估算增量。
     const parts = usageParts(usage);
-    if (parts.total && usage?.completion_tokens != null && Number.isSafeInteger(Number(usage.completion_tokens)) && Number(usage.completion_tokens)>=0)
+    if (parts.total && validCount(usage?.completion_tokens))
       finish(added + Math.max(0,parts.completion-baseline.max_tokens));
   };
   if (incremental || extra.tokens) return null;
   return usage => {
-    const valid = n => (typeof n === 'number' || (typeof n === 'string' && n.trim())) &&
-      Number.isSafeInteger(Number(n)) && Number(n) >= 0;
-    const complete = valid(usage?.total_tokens) && Number(usage.total_tokens)>0 ||
-      valid(usage?.prompt_tokens) && valid(usage?.completion_tokens);
+    const complete = validCount(usage?.total_tokens) && Number(usage.total_tokens)>0 ||
+      validCount(usage?.prompt_tokens) && validCount(usage?.completion_tokens);
     const {total} = usageParts(usage);
     if (complete && total) finish(total);
   };
@@ -133,7 +136,7 @@ async function rewrite(s,brain,result,canContinue) {
   const text = result.reply;
   if (!canUse(s,'polish') || !canContinue() || text.length>400 || protectedText(text) || !needsRewrite(text)) return result;
   // 只删明确的开场套话。包含具体偏好、称呼或事实时避免让模型改写。
-  const factual = /喜欢|讨厌|偏爱|最爱|名字|叫做|住在|来自|出生|记得|见过|去了|是[\p{L}]|[「『《“"]/u;
+  const factual = /喜欢|讨厌|偏爱|最爱|名字|姓名|称呼|小名|昵称|外号|叫|喊我|喊你|称我|称你|住在|来自|出生|记得|见过|去了|是[\p{L}]|[「『《“"]/u;
   const plain = text.replace(/^(?:作为(?:一个)?(?:AI|助手|模型)|很高兴为你(?:服务|解答)|感谢你的(?:提问|分享))[，,。！!\s]+/i,'');
   if (plain !== text && plain.length >= 5 && !needsRewrite(plain)) return {...result,reply:plain};
   if (factual.test(text)) return result;

@@ -59,6 +59,14 @@ const server=http.createServer((req,res)=>{
     calls.push({draw,image,pixel,max:body.max_tokens,...(['review-047','review-051'].includes(auditMode)?{route:req.url}:{})});
     if (pixel) pixelPrompts.push(body.messages[0].content);
     const send=()=>{
+      if (auditMode==='pending-reminder' && typeof requestText==='string' && requestText.includes('isReminder')) {
+        release=()=>{
+          const content=JSON.stringify({isReminder:true,text:'导入前的喝水提醒',dueAt:new Date(Date.now()+3600000).toISOString()});
+          res.writeHead(200,{'Content-Type':'application/json'});
+          res.end(JSON.stringify({choices:[{message:{content}}]}));
+        };
+        return;
+      }
       if(auditMode==='review-049'){
         const q=typeof requestText==='string'?requestText:requestText[0].text;
         const content=q.includes('独处片刻')?JSON.stringify({thought:'想知道燕子怎么认路',interest:'候鸟迁徙',mood:'有点期待',growth:'更喜欢观察身边的小事',dream:'我梦见一片云'}):
@@ -189,6 +197,17 @@ server.listen(0,'127.0.0.1',async()=>{try {
       drawingStops:[{key:'小鸟',before:+now-3600000,until:+now+3*3600000}]});
     save('chat-history.json',{messages:[{role:'assistant',content:'我想画一只小鸟给你看。',time:new Date(+now-1800000).toISOString()}]});
   }
+  if (auditMode === 'pending-reminder') {
+    settings.onboarded=true;
+    settings.proactive=false;
+    settings.backup.extraDir=path.join(base,'不可用目录');
+    fs.writeFileSync(settings.backup.extraDir,'模拟不可写目录');
+  }
+  if (auditMode === 'review-052') {
+    settings.onboarded=true;
+    settings.proactive=false;
+    settings.avatar={expressionMode:'api'};
+  }
   if (auditMode === 'quota') settings.image.maxPerDay = 1;
   if (['review-046','review-047'].includes(auditMode)) {settings.onboarded=true;settings.proactive=false;}
   if (auditMode === 'review-051') {
@@ -227,6 +246,91 @@ server.listen(0,'127.0.0.1',async()=>{try {
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if(auditMode==='pending-reminder') {
+    w.show();
+    if(w.isMinimized()) w.restore();
+    await wait(()=>js("document.getElementById('messages').textContent.includes('第二份备份失败')"));
+    assert.ok(fs.existsSync(path.join(data,'备份',day(now),'profile.json')));
+    report.backupWarning=true;
+    assert.ok((await js("window.child.sendMessage('明天提醒我喝水')")).ok);
+    await wait(()=>release);
+    const old=path.join(base,'old.json');
+    fs.writeFileSync(old,JSON.stringify({app:'ai-child',version:1,files:{'profile.json':'{"notes":["旧版资料"]}'}}));
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[old]});
+    let asked=false,finished=false;
+    dialog.showMessageBox=async()=>{asked=true;return {response:0};};
+    app.relaunch=()=>{};
+    const importing=js('window.child.importPack()').then(r=>{finished=true;return r;});
+    await wait(()=>asked);await sleep(150);
+    assert.equal(finished,false);
+    release();
+    const result=await importing;
+    assert.ok(result.ok,result.reason);
+    const root=path.join(data,'备份','导入前');
+    const files=fs.readdirSync(root).map(name=>path.join(root,name,'reminders.json'));
+    assert.ok(files.some(file=>fs.existsSync(file) && fs.readFileSync(file,'utf8').includes('导入前的喝水提醒')));
+    assert.ok(read('reminders.json').items.some(item=>item.text==='导入前的喝水提醒'));
+    report.pendingReminderPreserved=true;
+    server.close();return finish();
+  }
+  if(auditMode==='review-052') {
+    const send=payload=>js("window.child.sendMessage("+JSON.stringify(payload)+")");
+    const file={name:'样本.txt',content:'模拟报告正文'};
+    for (const text of ['请勿将这份报告上传','不要把我的这份资料发给模型','只在我电脑上看']) {
+      assert.ok((await send({file,text})).ok);
+    }
+    assert.equal(calls.length,0);
+    assert.ok(!JSON.stringify(read('chat-history.json')).includes(file.content));
+    assert.ok((await send({file,text:'读一下'})).ok);
+    await sleep(200);
+    assert.equal(calls.length,1);
+    assert.ok(JSON.stringify(lastRequest).includes(file.content));
+    report.localOnlyAndExpression=true;
+
+    const png=nativeImage.createFromBitmap(Buffer.alloc(128*128*4,255),{width:128,height:128}).toPNG();
+    const edit={original:oldPixel,note:'测试共创',dataUrl:'data:image/png;base64,'+png.toString('base64')};
+    const saved=await js('window.child.workshop.savePicture('+JSON.stringify(edit)+')');
+    const image='data:image/png;base64,'+fs.readFileSync(path.join(data,saved.image)).toString('base64');
+    await send({text:'还记得我们一起画的吗？',image,allowVision:false});
+    assert.match(read('chat-history.json').messages.at(-1).content,/我们一起画的/);
+    assert.equal(calls.length,1);
+    await send({text:'这张画是你画的吗？',image,allowVision:true,visionOnce:true});
+    assert.match(JSON.stringify(lastRequest),/一起画的共创作品/);
+    await sleep(150);
+    assert.equal(calls.length,2);
+    report.sharedArt=true;
+    const voice=await js(`(()=>{
+      const utterances=[];
+      const before=settings.voice;
+      settings.voice={enabled:true};
+      const synth=window.speechSynthesis;
+      synth.getVoices=()=>[{}]; synth.cancel=()=>{}; synth.speak=u=>utterances.push(u.text);
+      speak('甲'.repeat(250)); settings.voice=before;
+      return utterances.map(text=>text.length);
+    })()`);
+    assert.deepEqual(voice,[120,120,10]);
+    report.longVoice=true;
+    const markdown=path.join(base,'export-chat.md');
+    dialog.showSaveDialog=async()=>({canceled:false,filePath:markdown});
+    assert.ok((await js("window.child.exportData('chat')")).ok);
+    const recent=read('chat-history.json').messages.findLast(m=>m.image);
+    assert.ok(fs.readFileSync(markdown,'utf8').includes('图片：'+recent.image));
+    report.recentExport=true;
+    const prompts=await js(`(async()=>{
+      const old=window.confirm; let prompts=0;
+      window.confirm=()=>{prompts++; return false;};
+      try {
+        const previous={text:'版本 0.10.51',fileRoute:JSON.stringify(['old','https://example.invalid']),draft:null};
+        await send('',previous);
+        const plain=prompts;
+        await send('',{...previous,file:{name:'样本.txt',content:'不能发出'}});
+        return [plain,prompts];
+      } finally {window.confirm=old;}
+    })()`);
+    assert.deepEqual(prompts,[0,1]);
+    report.onlyRealAttachmentsPrompt=true;
+    server.close();return finish();
+  }
   if(auditMode==='review-051') {
     const send=payload=>js("window.child.sendMessage("+JSON.stringify(payload)+").catch(e=>({error:String(e)}))");
     const file={name:'样本.txt',content:'本机测试正文'};

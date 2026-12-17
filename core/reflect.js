@@ -13,6 +13,15 @@ const RAW_KEEP = 60;
 const SUMMARY_TRIGGER = 1200;
 const SUMMARY_KEEP = 600;
 
+async function completeSummary(brain, content, canContinue) {
+  let truncated = false;
+  const { reply } = await brain.chat([{ role:'user', content }], null, {
+    canContinue, reportRequest: info => { if (info.outputLimit) truncated = true; }
+  });
+  if (truncated) throw new Error('摘要输出不完整，保留原记忆');
+  return reply;
+}
+
 async function reflect(store, brain, log = console.log) {
   const canContinue = () => !store.locked;
   if (!canContinue()) return null;
@@ -91,7 +100,7 @@ async function reflect(store, brain, log = console.log) {
     try {
       if (!batch.length) throw new Error('服务商上下文不足以整理早期聊天');
       const sPrompt = buildSummaryPrompt(store, batch);
-      const { reply: summary } = await brain.chat([{ role: 'user', content: sPrompt }], null, { canContinue });
+      const summary = await completeSummary(brain, sPrompt, canContinue);
       if (!canContinue()) return null;
       if (store.chatWrites) await store.chatWrites;
       if (!canContinue()) return null;
@@ -113,10 +122,8 @@ async function reflect(store, brain, log = console.log) {
   // 6) 摘要总长设上限：超过 SUMMARY_TRIGGER 再压缩一轮，防止提示词预算无限膨胀
   if (canContinue() && store.memory.summary.length > SUMMARY_TRIGGER) {
     try {
-      const { reply: compressed } = await brain.chat([{
-        role: 'user',
-        content: '把下面这段回忆压缩成 400 字以内的"日子轮廓"，保留关键事件、对方告诉过你的重要事实、关系变化节点，用第一人称回忆口吻：\n\n' + store.memory.summary
-      }], null, { canContinue });
+      const compressed = await completeSummary(brain,
+        '把下面这段回忆压缩成 400 字以内的"日子轮廓"，保留关键事件、对方告诉过你的重要事实、关系变化节点，用第一人称回忆口吻：\n\n' + store.memory.summary, canContinue);
       if (!canContinue()) return null;
       if (!compressed.trim()) return r;
       store._withRollback(['memory'], () => {

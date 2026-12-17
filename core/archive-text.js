@@ -51,6 +51,23 @@ function includeArchiveRecord(marker, seen) {
   return true;
 }
 
+// 归档使用孩子自述的“他/我”，聊天导出统一按用户视角显示。
+function chatHeader(when, role) {
+  return '**' + (role === 'user' ? '我' : '它') + '**（' + when + '）：';
+}
+
+function chatImage(image, subject, newline = '\n') {
+  if (!image) return '';
+  return (subject ? '  画题：' + subject + newline : '') + '  图片：' + image + newline;
+}
+
+function exportLine(line, newline, modern) {
+  const header = HEADER.exec(line);
+  if (!header) return modern ? archiveTextLine(line) : line;
+  const body = modern ? archiveTextLine(header[3]) : header[3];
+  return chatHeader(header[1], header[2] === '他' ? 'user' : 'assistant') + newline + body;
+}
+
 function archiveExportText(text, seen) {
   const markers = text.matchAll(/^(<!-- ai-child:[a-f0-9]{64}:\d+ -->)\r?\n/gm);
   const chunks = [];
@@ -60,16 +77,17 @@ function archiveExportText(text, seen) {
     const chunk = text.slice(start, end);
     const newline = chunk.match(/\r?\n/);
     const meta = marked && newline && archiveMeta(chunk.slice(0, newline.index));
-    if (!meta) { chunks.push(chunk); return; }
+    if (!meta) {
+      chunks.push(chunk.replace(/^- .{0,100}? [他我]：[^\r\n]*/gm,line => exportLine(line, newline?.[0] || '\n', false)));
+      return;
+    }
     const content = chunk.slice(newline.index + newline[0].length);
     const lines = content.split(/\r?\n/);
-    const header = HEADER.exec(lines[0]);
-    if (header) lines[0] = '- ' + header[1] + ' ' + header[2] + '：' + archiveTextLine(header[3]);
+    lines[0] = exportLine(lines[0],newline[0],true);
     for (let i = 1; i < lines.length; i++) lines[i] = archiveTextLine(lines[i]);
     if (meta.image && lines.at(-1) === '') {
       lines.pop();
-      if (meta.subject) lines.push('  画题：' + meta.subject);
-      lines.push('  图片：' + meta.image, '');
+      lines.push(chatImage(meta.image,meta.subject,newline[0]));
     }
     chunks.push(lines.join(newline[0]));
   };
@@ -89,8 +107,7 @@ async function* archiveExportBlocks(chunks, seen) {
   function* emit(line, ending) {
     if (ending && MARKER.test(line)) {
       if (meta?.image && lastEnded) {
-        if (meta.subject) yield '  画题：' + meta.subject + newline;
-        yield '  图片：' + meta.image + newline;
+        yield chatImage(meta.image,meta.subject,newline);
       }
       include = includeArchiveRecord(line, seen);
       expectingMeta = include;
@@ -110,11 +127,10 @@ async function* archiveExportBlocks(chunks, seen) {
       }
     }
     lastEnded = !!ending;
-    if (!meta) { yield line + ending; return; }
-    const header = firstBody && HEADER.exec(line);
+    if (!meta) { yield exportLine(line,ending || '\n',false) + ending; return; }
+    const content = firstBody ? exportLine(line,newline,true) : archiveTextLine(line);
     firstBody = false;
-    yield (header ? '- ' + header[1] + ' ' + header[2] + '：' + archiveTextLine(header[3]) : archiveTextLine(line)) +
-      (ending ? newline : '');
+    yield content + (ending ? newline : '');
   }
   for await (const chunk of chunks) {
     let start = 0;
@@ -129,8 +145,7 @@ async function* archiveExportBlocks(chunks, seen) {
   }
   if (partial.length) yield* emit(partial.join(''), '');
   if (meta?.image && lastEnded) {
-    if (meta.subject) yield '  画题：' + meta.subject + newline;
-    yield '  图片：' + meta.image + newline;
+    yield chatImage(meta.image,meta.subject,newline);
   }
 }
 
@@ -195,5 +210,5 @@ function mergeArchives(existing, incoming) {
   return old.join('') + marked.join('');
 }
 
-module.exports = { archiveName, MARKER, HEADER, digest, formatRecord, mergeArchives, recentMarkers, includeArchiveRecord, archiveExportText,
+module.exports = { chatHeader, chatImage, archiveName, MARKER, HEADER, digest, formatRecord, mergeArchives, recentMarkers, includeArchiveRecord, archiveExportText,
   archiveMeta, archiveTextLine, archiveFingerprint, archiveExportBlocks, MAX_ARCHIVE_LINE_BYTES, archiveLinesWithinLimit };

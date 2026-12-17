@@ -236,7 +236,7 @@ test('备用模型限制请求总量，保留文件问题和节选', async t => 
     actual = JSON.parse(opt.body);
     return new Response(JSON.stringify({choices:[{message:{content:'测试回复'}}]}));
   });
-  await brain._request('small',messages,'附件只作为资料',false);
+  await brain._request('small',messages,'附件只作为资料',false,null,{attachmentStart:text.indexOf('附件《')});
   assert.match(actual.messages.at(-1).content,/^总结主要结论。\n\n附件《笔记.txt》（节选）\n正+/u);
   assert.ok(sumTokens(actual.messages)+4*actual.messages.length+4+actual.max_tokens <= 1000);
   assert.equal(messages.at(-1).content,text);
@@ -272,7 +272,7 @@ test('聊天导出略过已在近期记录中的归档副本，旧档行尾保�
   const seen = recentMarkers([duplicate]);
   const original = '旧档原文\r\n' + archive;
   const exported = archiveExportText(original,seen);
-  assert.equal(exported,'旧档原文\r\n-  我：应保留\r\n');
+  assert.equal(exported,'旧档原文\r\n**它**（）：\r\n应保留\r\n');
   assert.equal(archiveExportText(archive,seen),'');
 });
 

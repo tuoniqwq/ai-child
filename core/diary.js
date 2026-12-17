@@ -152,7 +152,11 @@ async function generateDiary(store, brain, now, log, opts) {
   // 手动"再写一篇"：当天已经有日记时追加，不覆盖（定时写 / 夜里补记仍保持"当天一篇"）
   const manualAppend = !!(opts.force && store.getDiary(key));
   const messageCount = todayUserMessages(store, now);
-  const { reply } = await brain.chat([{ role: 'user', content: buildDiaryPrompt(store, now) }], null, { canContinue });
+  let truncated = false;
+  const { reply } = await brain.chat([{ role: 'user', content: buildDiaryPrompt(store, now) }], null, {
+    canContinue, reportRequest: info => { if (info.outputLimit) truncated = true; }
+  });
+  if (truncated) throw new Error('日记输出未完成，原日记已保留');
   if (!canContinue()) return { ok: false, reason: '正在加载导入的记忆' };
 
   let title = '';
@@ -166,7 +170,8 @@ async function generateDiary(store, brain, now, log, opts) {
     mood = String(r.mood || '').trim().slice(0, 10);
     innerVoice = String(r.innerVoice || '').trim().slice(0, 200);
   } catch (e) {
-    // 模型没按格式回：把原文当日记正文，宁可粗糙也不丢
+    // 仍接受纯文本日记，不把损坏的 JSON 当正文保存。
+    if (/^\s*(?:```(?:json)?\s*)?(?:\{|\[\s*\{)/i.test(reply)) throw new Error('日记格式不完整，原日记已保留');
     content = String(reply || '').trim().slice(0, 1200);
   }
   if (!content) throw new Error('日记内容为空');

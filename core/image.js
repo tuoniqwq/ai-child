@@ -118,6 +118,7 @@ function recentArtwork(text, messages, now = new Date()) {
 }
 
 function artworkMemoryReply(item, reason) {
+  if (item?.shared) return '这是我们一起画的。' + reason + '，这次没能看图核对细节。';
   if (item.reason) return item.reason;
   if (!item.image) return '这段聊天里还没找到我以前画的图。';
   const subject = String(item.drawingSubject || '').trim().slice(0, 200);

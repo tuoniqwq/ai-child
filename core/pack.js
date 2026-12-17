@@ -184,8 +184,8 @@ function applyPack(store, obj) {
       const extras = local?.date === today ? {date:today, used:local.used} : undefined;
       writes.set('usage.json', JSON.stringify({ ...usage, days, extras }));
     }
-    // 新包替换近期对话前，先把接收端独有的原话放入同一笔事务的月份归档。
-    if (obj.version >= 2 && writes.has('chat-history.json')) {
+    // 包括旧版记忆包。替换近期对话前，先把接收端独有的原话放入同一笔事务的月份归档。
+    if (writes.has('chat-history.json')) {
       const incoming = readPackEntry(obj, 'chat-history.json').messages;
       // 断流重试会沿用消息 ID。仅在内容也相同时才可省略本机版本。
       const messageKey = m => m.archiveId && typeof m.archiveId === 'string'

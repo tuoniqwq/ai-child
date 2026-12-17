@@ -83,4 +83,5 @@ function wrapConsole() {
 
 function close() { /* 同步追加，无需收尾 */ }
 
+// 兼容旧调用方的 KEEP_DAYS 名称，实际限制的是日志文件数。
 module.exports = { install, write, wrapConsole, close, KEEP_DAYS: MAX_LOG_FILES };

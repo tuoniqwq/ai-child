@@ -217,17 +217,20 @@ class Workshop {
     return this.getWishes();
   }
 
-  recordDrawing(subject, image) {
+  recordDrawing(subject, image, wishId = null) {
     const key = subjectKey(subject);
     if (!key || (image && !validDrawing(image))) return;
-    let changed = false;
+    const now = new Date();
+    const wish = this.state.wishes.find(w => (!wishId || w.id === wishId) && w.status !== 'finished' && !w.cancelledAt &&
+      !(w.pausedUntil > now.getTime()) && !drawingStopped(this.store, w.subject, w.time, now) &&
+      subjectKey(w.subject) === key && (image || w.status !== 'failed'));
+    if (!wish) return false;
     const wishes = this.state.wishes.map(w => {
-      if (w.status === 'finished' || w.cancelledAt || drawingStopped(this.store, w.subject, w.time, new Date(), false) || subjectKey(w.subject) !== key || (!image && w.status === 'failed')) return w;
-      changed = true;
+      if (w !== wish) return w;
       return image ? { ...w, status:'finished', image } : { ...w, status:'failed' };
     });
-    if (changed) this.commit({ ...this.state, wishes });
-    return changed;
+    this.commit({ ...this.state, wishes });
+    return true;
   }
 
   nextWish(now) {

@@ -31,7 +31,7 @@ const { formatRecord, archiveFingerprint, archiveLinesWithinLimit } = require('.
 const { DEFAULT_BACKUP_CFG } = require('./backup');
 const { DEFAULT_WEB_CFG } = require('./web');
 const { DEFAULT_IMAGE_CFG, IMAGE_DIR_NAME, generatedImagePath } = require('./image');
-const { localDateKey, recordedDate, localMinute, clampInt, estimateTokens, estimateContentTokens } = require('./util');
+const { localDateKey, validCalendarDay, recordedDate, localMinute, clampInt, estimateTokens, estimateContentTokens } = require('./util');
 
 const DEFAULT_SETTINGS = {
   active: 'agnes',
@@ -410,7 +410,7 @@ class MemoryStore {
     for (const raw of (Array.isArray(notes) ? notes : [])) {
       const n = typeof raw === 'string' ? raw.trim().slice(0, 80) : '';
       if (!n) continue;
-      const dup = this.profile.notes.some(x => x.includes(n) || n.includes(x));
+      const dup = this.profile.notes.some(x => (x.includes(n) || n.includes(x)) && !factConflict(x,n));
       if (!dup) { this.profile.notes.push(n); changed = true; }
     }
     if (changed) {
@@ -429,7 +429,8 @@ class MemoryStore {
       if (!raw || typeof raw !== 'object') continue;
       const text = String(raw.text || '').trim().slice(0, 100);
       if (!text) continue;
-      const d = /^\d{4}-\d{2}-\d{2}$/.test(String(raw.date || '')) ? String(raw.date) : today;
+      if (raw.date && !validCalendarDay(raw.date)) continue;
+      const d = raw.date || today;
       if (this.memory.events.some(e => e.text === text)) continue;
       this.memory.events.push({ date: d, text });
       changed = true;
@@ -521,7 +522,10 @@ class MemoryStore {
       const text = String(raw.text || '').trim().slice(0, 100);
       if (!text) continue;
       const by = raw.by === 'user' ? 'user' : 'child';
-      let due = new Date(String(raw.dueAt || ''));
+      const value = String(raw.dueAt || '').trim();
+      const day = value.match(/^\d{4}-\d{2}-\d{2}/)?.[0];
+      if (day && !validCalendarDay(day)) continue;
+      let due = new Date(value);
       if (!Number.isFinite(due.getTime())) continue;
       // 模型算错日期时会给一个早于"说出口"的时间（实测出现过到期日比承诺日早一天）。
       // 只在"解析模型输出"这条路上纠正（opts.fixPast），改成 24 小时后；
@@ -627,9 +631,7 @@ class MemoryStore {
     return found;
   }
 
-  // 同一天只存一篇：已有就替换**最后一篇**，没有就追加（按日期排序，最多留 400 篇）
-  // 只替换最后一篇、保留更早的：手动"再写一篇"之后，夜里定时补记会把当天两篇一起吞掉——
-  // 旧写法是 filter 掉当天全部再 push，实测"上午 + 下午"两篇在补记后只剩一条"补记"。
+  // 定时补记只替换当天最后一篇，保留其他手动日记。当天还没有日记时追加。
   upsertDiaryEntry(entry) {
     this._saveDiaryEntries([entry], true);
   }
@@ -970,9 +972,23 @@ function similarFacts(a, b) {
   return matchesFact(normalizeFact(a), y, y.length >= 6 ? bigramSet(y) : null);
 }
 
+// 相似度无法区分改口和复述。冲突时保留新旧两条，避免直接吞掉更正。
+function factConflict(x, y) {
+  const negatives = /不|没|无|非|讨厌|拒绝/;
+  if (negatives.test(x) !== negatives.test(y)) return true;
+  const numbers = text => text.match(/\d+|[零〇一二两三四五六七八九十百千万]+(?=[年月日号点时分秒岁个次])/g)?.join(',') || '';
+  const a = numbers(x), b = numbers(y);
+  if (a && b && a !== b) return true;
+  if (x.includes(y) || y.includes(x)) return false;
+  const value = text => text.match(/(?:叫做?|名为|名字是|颜色是|喜欢的.{0,8}?是)(.+)$/)?.[1];
+  const left = value(x), right = value(y);
+  return !!(left && right && left !== right);
+}
+
 function matchesFact(x, y, by) {
   if (!x || !y) return false;
   if (x === y) return true;
+  if (factConflict(x, y)) return false;
   if (x.length < 6 || y.length < 6) return x.includes(y) || y.includes(x);
   const bx = bigramSet(x);
   let inter = 0;
@@ -988,7 +1004,7 @@ function matchesFact(x, y, by) {
 const DEFAULT_CONTEXT_TOKENS = 8192;
 // 两层预留，作用不同，不是重复：
 //  - WINDOW_SHARE：建对话窗口时按这个比例装（剩下留给回复）
-//  - core/brain.js 的 REQUEST_SHARE（0.9）是发请求前按"这一家自己的上下文"再裁一刀的最后保险
+//  - core/brain.js 的 _trimToContext（0.9）是发请求前按"这一家自己的上下文"再裁一刀的最后保险
 // 改这里之前先看 brain.js 那一处注释，两处比例刻意不同。
 const WINDOW_SHARE = 0.85;
 function contextTokensOf(settings) {

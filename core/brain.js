@@ -79,21 +79,21 @@ function prefixWithinTokens(text, room) {
   return text.slice(0,lo).replace(/[\ud800-\udbff]$/u, '');
 }
 
-function trimAttachment(message, room) {
+function trimAttachment(message, room, attachmentStart) {
   if (messageTokens(message) <= room) return message;
   const content = message.content;
   const textIndex = Array.isArray(content) ? content.findIndex(part => typeof part?.text === 'string') : -1;
   const text = textIndex >= 0 ? content[textIndex].text : content;
   if (typeof text !== 'string') return null;
-  const attachment = /\n附件《[^\r\n]+?》(?:（节选）)?\r?\n/g;
-  let match;
-  for (const line of text.matchAll(attachment)) match = line;
+  // 正文也能包含相同标题。只按本轮真实附件在合并消息中的起点裁剪。
+  if (!Number.isSafeInteger(attachmentStart) || attachmentStart < 0) return null;
+  const match = /^附件《[^\r\n]+?》(?:（节选）)?\r?\n/.exec(text.slice(attachmentStart));
   if (!match) return null;
-  const prefix = text.slice(0,match.index) + match[0].trimEnd().replace(/（节选）$/, '') + '（节选）\n';
+  const prefix = text.slice(0,attachmentStart) + match[0].trimEnd().replace(/（节选）$/, '') + '（节选）\n';
   const other = messageTokens(message) - estimateTokens(text);
   const remaining = room - other - estimateTokens(prefix);
   if (remaining < 1) return null;
-  const excerpt = prefixWithinTokens(text.slice(match.index + match[0].length),remaining);
+  const excerpt = prefixWithinTokens(text.slice(attachmentStart + match[0].length),remaining);
   if (!excerpt) return null;
   const nextText = prefix + excerpt;
   const next = textIndex < 0 ? nextText : content.map((part,index) => index === textIndex ? { ...part, text:nextText } : part);
@@ -315,7 +315,7 @@ class Brain {
   // 每一跳按“这家自己的上下文”再裁一刀：
   // 窗口是按默认那家算的，回退（或看图指定别家）时对方上下文可能小得多（32k → 8k），
   // 不重裁就会把 8000+ tokens 塞给 8k 的模型，直接被拒。
-  _trimToContext(cfg, messages, systemSuffix) {
+  _trimToContext(cfg, messages, systemSuffix, attachmentStart) {
     const ctx = contextLimit(cfg);
     if (!ctx || !Array.isArray(messages) || !messages.length) return messages;
     const suffixCost = systemSuffix ? messageTokens({content:systemSuffix}) : 0;
@@ -328,7 +328,7 @@ class Brain {
     if (latestCost + sysCost > limit) {
       // 优先保留用户问题和图像；从附件正文或较早的历史中腾空间。
       const keepSystem = Math.min(sysCost, Math.max(0, Math.floor(limit / 3)));
-      const reduced = trimAttachment(latest,limit - keepSystem) || trimAttachment(latest,limit);
+      const reduced = trimAttachment(latest,limit - keepSystem,attachmentStart) || trimAttachment(latest,limit,attachmentStart);
       if (reduced) {
         latest = reduced;
         latestCost = messageTokens(latest);
@@ -351,11 +351,11 @@ class Brain {
     return kept.reverse();
   }
 
-  _shorterWindow(cfg,messages,systemSuffix,fitted,emptyRetry) {
+  _shorterWindow(cfg,messages,systemSuffix,fitted,emptyRetry,attachmentStart) {
     for (let nextTry=emptyRetry; nextTry<Brain.EMPTY_RETRY_KEEP.length; nextTry++) {
       const keep = Brain.EMPTY_RETRY_KEEP[nextTry];
       const shortened = Brain._tailFor(messages,keep);
-      if (!isDeepStrictEqual(this._trimToContext(cfg,shortened,systemSuffix),fitted)) {
+      if (!isDeepStrictEqual(this._trimToContext(cfg,shortened,systemSuffix,attachmentStart),fitted)) {
         return {keep,shortened,nextTry};
       }
     }
@@ -363,7 +363,7 @@ class Brain {
   }
 
   _fitRequest(cfg, id, input, suffix, stream, options) {
-    const fitted = this._trimToContext(cfg,input,suffix);
+    const fitted = this._trimToContext(cfg,input,suffix,options?.attachmentStart);
     const body = this._bodyFor(cfg,id,fitted,suffix,stream,options);
     const ctx = contextLimit(cfg);
     if (ctx && body.max_tokens) {
@@ -446,7 +446,7 @@ class Brain {
       recordUsage(usage, reply.length);
       if (!reply) {
         if (flushing) throw new Error('流式响应为空');
-        const {keep,shortened,nextTry} = this._shorterWindow(cfg,messages,systemSuffix,fitted,emptyRetry);
+        const {keep,shortened,nextTry} = this._shorterWindow(cfg,messages,systemSuffix,fitted,emptyRetry,opts.attachmentStart);
         console.log('[空回复] ' + this._label(id) + ' 没出声，改用最近 ' + keep + ' 条上下文再试');
         clearTimeout(timer);
         await new Promise(resolve => setTimeout(resolve, 400));
