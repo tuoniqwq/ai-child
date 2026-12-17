@@ -134,7 +134,10 @@ const activeWrites = new WeakMap();
 function writeDiary(store, brain, now = new Date(), log = console.log, opts = {}) {
   const date = localDateKey(now);
   const previous = activeWrites.get(store);
-  if (previous?.date === date) return previous.task;
+  if (previous?.date === date) {
+    if (opts.force) return Promise.resolve({ok:false, reason:'它正在写日记，写完后可以再写一篇。'});
+    return previous.task;
+  }
   const task = generateDiary(store, brain, now, log, opts).finally(() => {
     if (activeWrites.get(store)?.task === task) activeWrites.delete(store);
   });
@@ -159,21 +162,19 @@ async function generateDiary(store, brain, now, log, opts) {
   if (truncated) throw new Error('日记输出未完成，原日记已保留');
   if (!canContinue()) return { ok: false, reason: '正在加载导入的记忆' };
 
-  let title = '';
-  let content = '';
-  let mood = '';
-  let innerVoice = '';
-  try {
-    const r = Brain.extractJSON(reply);
-    title = String(r.title || '').trim().slice(0, 20);
-    content = String(r.content || '').trim().slice(0, 1200);
-    mood = String(r.mood || '').trim().slice(0, 10);
-    innerVoice = String(r.innerVoice || '').trim().slice(0, 200);
-  } catch (e) {
-    // 仍接受纯文本日记，不把损坏的 JSON 当正文保存。
+  let raw;
+  try { raw = Brain.extractJSON(reply); }
+  catch {
+    // 允许纯文本，损坏的结构化输出不能作为正文覆盖原日记。
     if (/^\s*(?:```(?:json)?\s*)?(?:\{|\[\s*\{)/i.test(reply)) throw new Error('日记格式不完整，原日记已保留');
-    content = String(reply || '').trim().slice(0, 1200);
+    raw = {content:reply};
   }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || typeof raw.content !== 'string') {
+    throw new Error('日记正文格式无效，原日记已保留');
+  }
+  const field = (key, limit) => typeof raw[key] === 'string' ? raw[key].trim().slice(0, limit) : '';
+  const title = field('title',20), content = field('content',1200);
+  const mood = field('mood',10), innerVoice = field('innerVoice',200);
   if (!content) throw new Error('日记内容为空');
 
   const entry = {

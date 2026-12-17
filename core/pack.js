@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { archiveName, mergeArchives, formatRecord, digest, archiveLinesWithinLimit } = require('./archive-text');
-const { normalizeUsageDay, localDateKey } = require('./util');
+const { normalizeUsageDay, localDateKey, validCalendarDay } = require('./util');
 const { localMonth } = require('./historyview');
 const { WORKSHOP_FILE, validWorkshop } = require('./workshop');
 
@@ -90,6 +90,21 @@ function packForExport(store) {
   return pack;
 }
 
+function entryError(name, data) {
+  const dates = name === 'memory.json' ? data.events : name === 'diary.json' ? data.entries : null;
+  if (dates?.some(e => !validCalendarDay(e.date))) return '含有无效日期';
+  if (name !== 'reminders.json' && name !== 'promises.json') return;
+  const ids = new Set();
+  for (const item of data.items) {
+    const due = item.dueAt.trim();
+    if (!validCalendarDay(due.slice(0,10)) || !Number.isFinite(Date.parse(due))) return '含有无效的到期时间';
+    if (name === 'reminders.json') {
+      if (!item.id.trim() || ids.has(item.id)) return '含有空白或重复的提醒编号';
+      ids.add(item.id);
+    }
+  }
+}
+
 function validatePack(obj) {
   if (!obj || typeof obj !== 'object') return { ok: false, reason: '这不是一个记忆包' };
   if (obj.app !== PACK_APP) return { ok: false, reason: '这不是 AI 孩子的记忆包' };
@@ -110,6 +125,8 @@ function validatePack(obj) {
     try { parsed = readPackEntry(obj, n); } catch (e) { return { ok: false, reason: n + ' 内容坏了（不是合法 JSON）' }; }
     const shape = SHAPES[n];
     if (!record(parsed) || !shape(parsed)) return { ok: false, reason: n + ' 结构不对（可能不是这个程序导出的包）' };
+    const error = entryError(n, parsed);
+    if (error) return {ok:false, reason:n + ' ' + error + '，请核对后再导入'};
     if (n === 'chat-history.json') {
       for (const m of parsed.messages) {
         // 短消息即使逐字转义也不会越界，避免给整份历史重复编码。
@@ -156,6 +173,36 @@ function recoverImport(dir) {
   fs.unlinkSync(journal);
   cleanWorkDir(work);
 }
+// 优先按标识与正文逐条抵消。只有一侧缺标识时才用时间和正文兜底，保留真正重复的发言。
+function matchedMessages(local, incoming) {
+  const id = m => typeof m.archiveId === 'string' && m.archiveId;
+  const key = (m, identity) => digest([identity,m.role,m.content,m.image || '',m.drawingSubject || '']);
+  const exact = new Map(), matched = new Set(), used = new Set();
+  const add = (map,k,i) => {
+    if (!map.has(k)) map.set(k,[]);
+    map.get(k).push(i);
+  };
+  incoming.forEach((m,i) => { if (id(m)) add(exact,key(m,id(m)),i); });
+  local.forEach((m,i) => {
+    if (!id(m)) return;
+    const index = exact.get(key(m,id(m)))?.pop();
+    if (index !== undefined) { used.add(index); matched.add(i); }
+  });
+  if (matched.size === local.length || used.size === incoming.length) return matched;
+  const legacy = new Map(), modern = new Map();
+  const timeKey = m => Number.isFinite(Date.parse(m.time)) ? key(m,Date.parse(m.time)) : digest(m);
+  incoming.forEach((m,i) => {
+    if (!used.has(i)) add(id(m) ? modern : legacy,timeKey(m),i);
+  });
+  local.forEach((m,i) => {
+    if (matched.has(i)) return;
+    const k = timeKey(m);
+    const hit = id(m) ? legacy.get(k)?.pop() : modern.get(k)?.pop() ?? legacy.get(k)?.pop();
+    if (hit !== undefined) matched.add(i);
+  });
+  return matched;
+}
+
 function applyPack(store, obj) {
   const checked = validatePack(obj);
   if (!checked.ok) return checked;
@@ -187,15 +234,19 @@ function applyPack(store, obj) {
     // 包括旧版记忆包。替换近期对话前，先把接收端独有的原话放入同一笔事务的月份归档。
     if (writes.has('chat-history.json')) {
       const incoming = readPackEntry(obj, 'chat-history.json').messages;
-      // 断流重试会沿用消息 ID。仅在内容也相同时才可省略本机版本。
-      const messageKey = m => m.archiveId && typeof m.archiveId === 'string'
-        ? digest([m.archiveId,m.role,m.content,m.image || '',m.drawingSubject || '']) : digest(m);
-      const counts = new Map(), occurrences = new Map(), groups = new Map();
-      for (const m of incoming) { const key = messageKey(m); counts.set(key, (counts.get(key) || 0) + 1); }
-      for (const m of store.history?.messages || []) {
-        const key = messageKey(m);
+      const local = store.history?.messages || [];
+      const matched = matchedMessages(local,incoming);
+      const occurrences = new Map(), groups = new Map();
+      for (const [i,m] of local.entries()) {
+        if (matched.has(i)) {
+          // 完全相同的旧消息可能出现多次，跳过时仍要保留原有的序号。
+          if (!m.archiveId) {
+            const hash = digest(m);
+            occurrences.set(hash,(occurrences.get(hash)||0)+1);
+          }
+          continue;
+        }
         const block = formatRecord(m, occurrences);
-        if (counts.get(key)) { counts.set(key, counts.get(key) - 1); continue; }
         const name = '归档/' + localMonth(m.time) + '.md';
         if (!archiveLinesWithinLimit(block.text)) throw new Error(name + ' 单行超过 16 MB，已停止导入');
         if (!groups.has(name)) groups.set(name, []);

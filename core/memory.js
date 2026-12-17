@@ -92,7 +92,12 @@ function normalizeEmotion(raw) {
   d.intimacy = Number.isFinite(Number(d.intimacy)) ? Math.max(0, Math.min(100, Math.round(Number(d.intimacy)))) : DEFAULT_EMOTION.intimacy;
   d.totalMessages = Number.isFinite(Number(d.totalMessages)) ? Math.max(0, Math.round(Number(d.totalMessages))) : 0;
   d.reflectedCount = Number.isFinite(Number(d.reflectedCount)) ? Math.max(0, Math.round(Number(d.reflectedCount))) : 0;
+  d.reflectedCount = Math.min(d.totalMessages, d.reflectedCount);
   if (typeof d.mood !== 'string' || !d.mood.trim()) d.mood = DEFAULT_EMOTION.mood;
+  if (Array.isArray(d.recentProactive)) {
+    d.recentProactive = d.recentProactive.map(e => String(e?.cue).startsWith('file:')
+      ? {...e,message:'（已分享文件）'} : e);
+  }
   if (!Array.isArray(d.timeline)) d.timeline = [];
   if (d.life?.room && typeof d.life.room.text !== 'string') delete d.life.room;
   d.timeline = d.timeline.slice(); // 同上：别让多处共享 DEFAULT_EMOTION.timeline
@@ -121,6 +126,7 @@ function validFact(fact) {
 
 const PROMISE_GRACE_MS = 48 * 3600 * 1000; // 承诺到期后的宽限
 const { randomUUID } = require('crypto');
+const {chatRow} = require('./file-context');
 
 const DEFAULT_MEMORY = {
   facts: [],            // [{content, importance, time}]
@@ -496,11 +502,13 @@ class MemoryStore {
     if (!t) return { ok: false, reason: '没有内容' };
     // addFact 会告诉我们这条到底怎么处理的：新增 / 更新了更详细的说法 / 已有等价记忆。
     // 以前靠"条数变没变 + 有没有相似句"猜，结果是"已有更短的那句"时也说"记住了"，其实没存。
-    const result = this.addFact(t, 4);
-    const total = this.memory.facts.length;
-    if (result === 'duplicate') return { ok: true, added: false, total };
-    this.addEvent('teach', t.slice(0, 60));
-    return { ok: true, added: true, total };
+    return this._withRollback(['memory','emotion'], () => {
+      const result = this.addFact(t, 4);
+      const total = this.memory.facts.length;
+      if (result === 'duplicate') return { ok:true, added:false, total };
+      this.addEvent('teach', t.slice(0,60));
+      return { ok:true, added:true, total };
+    });
   }
 
   // ===== 内心独白 =====
@@ -771,6 +779,7 @@ class MemoryStore {
       catch (err) { for (const m of missing) delete m.archiveId; throw err; }
     }
     const item = { role, content, time: new Date().toISOString(), archiveId: randomUUID() };
+    if (role === 'assistant' && meta?.fileOrigin) item.fileOrigin = meta.fileOrigin;
     if (role === 'user' && Number.isSafeInteger(meta?.textLength)) {
       item.textLength = meta.textLength;
     }
@@ -818,7 +827,8 @@ class MemoryStore {
     // 已经记过"差不多的话"就不再记（字面包含 + 2 字片段重叠），防止记忆名额被重复内容占满
     const candidate = normalizeFact(key);
     const grams = candidate.length >= 6 ? bigramSet(candidate) : null;
-    const dup = this.memory.facts.find(f => matchesFact(normalizeFact(f.content), candidate, grams));
+    const dup = this.memory.facts.find(f => f.source === 'self-name'
+      ? f.content === key : matchesFact(normalizeFact(f.content), candidate, grams));
     const previous = this.memory.facts;
     const commit = facts => {
       this.memory.facts = facts;
@@ -849,10 +859,13 @@ class MemoryStore {
 
   setName(name) {
     this._withRollback(['persona','memory','emotion'], () => {
+      const previous = this.persona.name;
       this.persona.name = name;
       this.persona.namedAt = new Date().toISOString();
-      this.memory.facts = this.memory.facts.filter(f => !String(f.content || '').includes('给我取名叫「'));
-      this.addFact(`用户给我取名叫「${name}」，这是我的名字`, 5, { deferSave:true });
+      const nameFact = value => `用户给我取名叫「${value}」，这是我的名字`;
+      const facts = this.memory.facts.filter(f => !(previous && f.content === nameFact(previous)));
+      facts.push({source:'self-name',content:nameFact(name),importance:5,time:this.persona.namedAt});
+      this.memory.facts = facts.slice(-300);
       this.savePersona();
       this.saveMemory();
       this.addEvent('naming', `被取名为「${name}」`);
@@ -908,7 +921,7 @@ class MemoryStore {
       // 至少带一条：否则它连你刚说的话都看不到
       if (tail.length && (total + len > maxChars || tokens + tk > tokenBudget)) break;
       included.add(m);
-      tail.push({ role: m.role, time: m.time, content });
+      tail.push({role:m.role, time:m.time, ...chatRow(m,this.history.messages[i-1],content)});
       total += len;
       tokens += tk;
     }
@@ -921,8 +934,9 @@ class MemoryStore {
       if (prev && prev.role === 'user' && m.role === 'user') {
         merged[merged.length - 1] = { role: 'user', content: prev.content + '\n' + m.content };
       } else {
-        merged.push({ role: m.role, content: m.content });
-        startingTimes.push(m.time);
+        const {time, ...row} = m;
+        merged.push(row);
+        startingTimes.push(time);
       }
     }
     const clock = tail.length > 1 ? historyClock(startingTimes, now, tokenBudget - tokens) : '';
@@ -979,7 +993,14 @@ function factConflict(x, y) {
   const numbers = text => text.match(/\d+|[零〇一二两三四五六七八九十百千万]+(?=[年月日号点时分秒岁个次])/g)?.join(',') || '';
   const a = numbers(x), b = numbers(y);
   if (a && b && a !== b) return true;
+  const scope = text => text.match(/(?:不|没|讨厌|拒绝).{0,5}/g)?.join('|');
+  if (negatives.test(x) && scope(x) !== scope(y)) return true;
   if (x.includes(y) || y.includes(x)) return false;
+  // 长度相同但字不同往往是改口，替换地名或偏好也不能只按重合率去重。
+  if (x.length === y.length) return true;
+  const detail = text => text.match(/(?:住在|搬到|地址是|喜欢|偏爱|爱喝|爱吃|讨厌)(.+)$/)?.[1];
+  const dx = detail(x), dy = detail(y);
+  if (dx && dy && !dx.includes(dy) && !dy.includes(dx)) return true;
   const value = text => text.match(/(?:叫做?|名为|名字是|颜色是|喜欢的.{0,8}?是)(.+)$/)?.[1];
   const left = value(x), right = value(y);
   return !!(left && right && left !== right);

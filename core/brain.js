@@ -5,6 +5,7 @@ const { isDeepStrictEqual } = require('node:util');
 const { estimateContentTokens, estimateTokens } = require('./util');
 
 const comfort = require('./comfort');
+const {forRecipient} = require('./file-context');
 const MESSAGE_OVERHEAD = 4;
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const MAX_STREAM_MS = 180000;
@@ -54,6 +55,14 @@ async function readResponseText(resp, maxBytes = MAX_RESPONSE_BYTES, allowPrefix
   } finally {
     reader.releaseLock();
   }
+}
+
+// 部分兼容接口不提供结束标志。明确报告未完成时不能把残文当成功回复或转给备用服务。
+function checkFinish(choice) {
+  const reason = choice?.finish_reason;
+  if (!reason || ['stop','end_turn','completed','complete','success','length'].includes(reason)) return;
+  if (reason === 'error') throw new Error('服务商报告回复失败，未收到完整内容');
+  throw Object.assign(new Error('服务商未完整返回文字，本轮未完成'), {incomplete:true});
 }
 
 function briefServiceError(text, key, limit) {
@@ -207,7 +216,8 @@ class Brain {
     } catch (e) {
       throw new Error('对方回的不是 JSON（可能不是 OpenAI 兼容接口）');
     }
-    if (data?.error || data?.choices?.[0]?.finish_reason === 'error') throw new Error('服务商报告回复失败，未收到完整内容');
+    checkFinish(data?.choices?.[0]);
+    if (data?.error) throw new Error('服务商报告回复失败，未收到完整内容');
     const content = data?.choices?.[0]?.message?.content;
     return { content: typeof content === 'string' ? content.trim() : '', usage: data?.usage || null, ...(data?.choices?.[0]?.finish_reason === 'length' && {outputLimit:true}) };
   }
@@ -262,6 +272,8 @@ class Brain {
             await reader.cancel().catch(() => {});
             throw new Error('服务商中断了回复：' + briefServiceError(String(j.error?.message || j.error?.code || '流式请求失败'), key, 180));
           }
+          try { checkFinish(choice); }
+          catch (err) { await reader.cancel().catch(() => {}); throw err; }
           if (j.usage) usage = j.usage;
           if (choice?.finish_reason === 'length') outputLimit = true;
           if (choice && choice.finish_reason && choice.finish_reason !== 'error') sawFinish = true;
@@ -283,6 +295,7 @@ class Brain {
         if (j.error || j.choices?.[0]?.finish_reason === 'error') {
           throw new Error('服务商报告回复失败，未收到完整内容');
         }
+        checkFinish(j.choices?.[0]);
         const c = j?.choices?.[0]?.message?.content;
         usage = j?.usage || usage;
         if (typeof c === 'string' && c.trim()) {
@@ -351,11 +364,11 @@ class Brain {
     return kept.reverse();
   }
 
-  _shorterWindow(cfg,messages,systemSuffix,fitted,emptyRetry,attachmentStart) {
+  _shorterWindow(cfg,messages,systemSuffix,fitted,emptyRetry,attachmentStart,id) {
     for (let nextTry=emptyRetry; nextTry<Brain.EMPTY_RETRY_KEEP.length; nextTry++) {
       const keep = Brain.EMPTY_RETRY_KEEP[nextTry];
       const shortened = Brain._tailFor(messages,keep);
-      if (!isDeepStrictEqual(this._trimToContext(cfg,shortened,systemSuffix,attachmentStart),fitted)) {
+      if (!isDeepStrictEqual(this._trimToContext(cfg,forRecipient(shortened,id,cfg.baseUrl),systemSuffix,attachmentStart),fitted)) {
         return {keep,shortened,nextTry};
       }
     }
@@ -363,7 +376,7 @@ class Brain {
   }
 
   _fitRequest(cfg, id, input, suffix, stream, options) {
-    const fitted = this._trimToContext(cfg,input,suffix,options?.attachmentStart);
+    const fitted = this._trimToContext(cfg,forRecipient(input,id,cfg.baseUrl),suffix,options?.attachmentStart);
     const body = this._bodyFor(cfg,id,fitted,suffix,stream,options);
     const ctx = contextLimit(cfg);
     if (ctx && body.max_tokens) {
@@ -371,6 +384,16 @@ class Brain {
       body.max_tokens = Math.max(1, Math.min(body.max_tokens, ctx - cost));
     }
     return {body,fitted};
+  }
+
+  _prepareRequest(cfg, id, messages, systemSuffix, stream, opts) {
+    const fit = (input,options) => this._fitRequest(cfg,id,input,systemSuffix,stream,options);
+    const {body,fitted} = fit(messages,opts);
+    const baseline = opts.basic && (opts.extra?.measureWindow || opts.extra?.key==='detail')
+      ? fit(opts.basic.messages,opts.basic.options || opts).body : null;
+    if (opts.canContinue && !opts.canContinue()) throw new Error('本轮模型请求已取消');
+    if (opts.deadline && Date.now() >= opts.deadline) throw new Error('本次后台任务已超时');
+    return {body,fitted,settle:comfort.prepare(this.store,opts,body,baseline)};
   }
 
   async _request(id, messages, systemSuffix, stream, onDelta, opts = {}, retried = false, emptyRetry = 0) {
@@ -382,19 +405,14 @@ class Brain {
     if (ctx && opts.fitBackground && messages.length === 1 && messageTokens(messages[0]) > ctx * 0.85) {
       messages = [{role:'user', content:opts.fitBackground(Math.floor(ctx * 0.8))}];
     }
-    const fit = (input,options) => this._fitRequest(cfg,id,input,systemSuffix,stream,options);
-    const {body,fitted} = fit(messages,opts);
-    const baseline = opts.basic && (opts.extra?.measureWindow || opts.extra?.key==='detail')
-      ? fit(opts.basic.messages,opts.basic.options || opts).body : null;
-    if (opts.canContinue && !opts.canContinue()) throw new Error('本轮模型请求已取消');
-    if (opts.deadline && Date.now() >= opts.deadline) throw new Error("本次后台任务已超时");
-    let settle;
-    try { settle = comfort.prepare(this.store,opts,body,baseline); }
+    let prepared;
+    try { prepared = this._prepareRequest(cfg,id,messages,systemSuffix,stream,opts); }
     catch (err) {
       if (!err.extraUnavailable || !opts.basic) throw err;
       const {messages:base,options} = opts.basic;
       return this._request(id,base,systemSuffix,stream,onDelta,{...opts,...options,extra:null,basic:null},retried,emptyRetry);
     }
+    const {body,fitted,settle} = prepared;
     const ctrl = new AbortController();
     const timeout = stream ? 120000 : opts.extra && !opts.basic ? 30000 : 60000;
     let timer = setTimeout(() => ctrl.abort(), opts.deadline ? Math.min(timeout,Math.max(1,opts.deadline-Date.now())) : timeout);
@@ -404,7 +422,7 @@ class Brain {
         method: 'POST',
         headers: Brain._headers(key),
         body: JSON.stringify(body),
-        signal: ctrl.signal
+        signal: opts.signal ? AbortSignal.any([ctrl.signal,opts.signal]) : ctrl.signal
       }, opts.canContinue);
       if (!resp.ok) {
         const text = await readResponseText(resp, 4096, true).catch(() => '');
@@ -446,7 +464,7 @@ class Brain {
       recordUsage(usage, reply.length);
       if (!reply) {
         if (flushing) throw new Error('流式响应为空');
-        const {keep,shortened,nextTry} = this._shorterWindow(cfg,messages,systemSuffix,fitted,emptyRetry,opts.attachmentStart);
+        const {keep,shortened,nextTry} = this._shorterWindow(cfg,messages,systemSuffix,fitted,emptyRetry,opts.attachmentStart,id);
         console.log('[空回复] ' + this._label(id) + ' 没出声，改用最近 ' + keep + ' 条上下文再试');
         clearTimeout(timer);
         await new Promise(resolve => setTimeout(resolve, 400));
@@ -503,7 +521,7 @@ class Brain {
       } catch (e) {
         if (e.extraUnavailable) throw e;
         fails.push('[' + this._label(id) + '] ' + e.message);
-        if (emitted || e.damagedStream) break;
+        if (emitted || e.damagedStream || e.incomplete) break;
       }
     }
     throw new Error(fails.length ? fails.join('；') : '没有可用的服务商：请在设置里添加一家并填写钥匙');

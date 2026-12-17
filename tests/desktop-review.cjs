@@ -59,6 +59,14 @@ const server=http.createServer((req,res)=>{
     calls.push({draw,image,pixel,max:body.max_tokens,...(['review-047','review-051'].includes(auditMode)?{route:req.url}:{})});
     if (pixel) pixelPrompts.push(body.messages[0].content);
     const send=()=>{
+      if (auditMode==='review-053') {
+        if (draw) {
+          setTimeout(()=>{res.writeHead(503);res.end('模拟绘图失败');},150);
+        } else {
+          res.once('close',()=>{report.parallelWebAborted=!res.writableEnded;});
+        }
+        return;
+      }
       if (auditMode==='pending-reminder' && typeof requestText==='string' && requestText.includes('isReminder')) {
         release=()=>{
           const content=JSON.stringify({isReminder:true,text:'导入前的喝水提醒',dueAt:new Date(Date.now()+3600000).toISOString()});
@@ -203,6 +211,12 @@ server.listen(0,'127.0.0.1',async()=>{try {
     settings.backup.extraDir=path.join(base,'不可用目录');
     fs.writeFileSync(settings.backup.extraDir,'模拟不可写目录');
   }
+  if (auditMode === 'review-053') {
+    settings.onboarded=true;
+    settings.web.enabled=true;
+    settings.image.enabled=false;
+    settings.image.drawMode='image';
+  }
   if (auditMode === 'review-052') {
     settings.onboarded=true;
     settings.proactive=false;
@@ -273,6 +287,48 @@ server.listen(0,'127.0.0.1',async()=>{try {
     report.pendingReminderPreserved=true;
     server.close();return finish();
   }
+  if(auditMode==='review-053') {
+    const send=payload=>js("window.child.sendMessage("+JSON.stringify(payload)+")");
+    const file={name:'本地.txt',content:'这段模拟正文只允许预览'};
+    const before=read('chat-history.json').messages.length;
+    const text='测'.repeat(9000)+'不可以上传';
+    await assert.rejects(send({text,file}),/9000/);
+    assert.equal(read('chat-history.json').messages.length,before);
+    const kept=await js(`(async()=>{
+      inputEl.value='测'.repeat(9001);
+      pendingFile={name:'草稿.txt',content:'草稿'};
+      await send();
+      const result=[inputEl.value.length,pendingFile?.content,document.getElementById('messages').textContent.includes('9000')];
+      pendingFile=null;inputEl.value='';
+      return result;
+    })()`);
+    assert.deepEqual(kept,[9001,'草稿',true]);
+    report.longDraft=true;
+    for (const text of ['只能在本地看','不可以上传','仅供本地查看','禁止将这份文件，上传到网上']) {
+      assert.ok((await send({text,file})).ok);
+    }
+    assert.ok(!JSON.stringify(read('chat-history.json')).includes(file.content));
+    assert.equal(calls.length,0);
+    report.privateFiles=true;
+    await assert.rejects(send('画图：先上网查一下知更鸟的颜色，再画一只小鸟'),/画图已关闭/);
+    await sleep(200);
+    assert.equal(calls.length,0);
+    report.noWebWhenDrawingDisabled=true;
+    await send('别画那只小鸟了');
+    const history=read('chat-history.json').messages;
+    assert.ok(history.find(m=>m.content.startsWith('我想画一只小鸟')).drawingCancelledAt);
+    assert.equal(history.at(-1).content,'好的，这次不画。');
+    await send('别画那只小鸟了');
+    assert.match(read('chat-history.json').messages.at(-1).content,/没有找到对应的待画任务/);
+    assert.equal(calls.length,0);
+    report.unknownWish=true;
+    await js("(()=>{const inc=collectSettings();inc.image.enabled=true;inc.image.drawMode='image';inc.web.enabled=true;return window.child.saveSettings(inc)})()");
+    await assert.rejects(send('画图：先上网查一下知更鸟的颜色，再画一只小鸟'),/这张没画成/);
+    await wait(()=>report.parallelWebAborted);
+    assert.equal(calls.filter(c=>!c.draw).length,1);
+    assert.equal(calls.filter(c=>c.draw).length,1);
+    server.close();return finish();
+  }
   if(auditMode==='review-052') {
     const send=payload=>js("window.child.sendMessage("+JSON.stringify(payload)+")");
     const file={name:'样本.txt',content:'模拟报告正文'};
@@ -285,6 +341,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await sleep(200);
     assert.equal(calls.length,1);
     assert.ok(JSON.stringify(lastRequest).includes(file.content));
+    assert.match(read('chat-history.json').messages.at(-1).fileOrigin,/^[a-f0-9]{64}$/);
     report.localOnlyAndExpression=true;
 
     const png=nativeImage.createFromBitmap(Buffer.alloc(128*128*4,255),{width:128,height:128}).toPNG();

@@ -6,6 +6,7 @@ const { drawingSubject } = require('./proactive');
 const { localDateKey, validCalendarDay } = require('./util');
 const { subjectKey, drawingStopped, generatedImagePath, saveImage, toDataUrl, IMAGE_DIR_NAME, EDITABLE_PIXEL_SIZES, storedImageRoot } = require('./image');
 const { storedImagePath } = require('./imagefs');
+const {backgroundRows} = require('./file-context');
 const { validRoom, visitRoom } = require('./room');
 
 const WORKSHOP_FILE = 'workshop.json';
@@ -96,7 +97,7 @@ function plantView(plant, now) {
 
 function candidateWishes(messages) {
   const candidates = [];
-  for (const turn of messages.slice(-160).reverse()) {
+  for (const turn of backgroundRows(messages,160).reverse()) {
     if (turn?.role !== 'assistant' || turn.image || turn.drawingCancelledAt || !Number.isFinite(Date.parse(turn.time))) continue;
     const subject = drawingSubject(turn.content);
     if (subject) candidates.push({

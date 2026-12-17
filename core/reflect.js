@@ -1,5 +1,6 @@
 // reflect.js - 反思循环：孩子定期回顾对话，自己书写自我认知、抽取记忆、调整情感
 
+const {backgroundRows} = require('./file-context');
 const { Brain } = require('./brain');
 const { buildReflectPrompt, buildSummaryPrompt, backgroundPromptBudget, fitBackgroundHistory } = require('./prompt');
 const { estimateTokens } = require('./util');
@@ -31,7 +32,11 @@ async function reflect(store, brain, log = console.log) {
   const prompt = fitBackground();
   const messageCount = store.emotion.totalMessages;
   const messages = [{ role: 'user', content: prompt }];
-  const { reply } = await brain.chat(messages, null, { canContinue, fitBackground });
+  let truncated = false;
+  const { reply } = await brain.chat(messages, null, {
+    canContinue, fitBackground, reportRequest: info => { if (info.outputLimit) truncated = true; }
+  });
+  if (truncated) { log('[反思] 输出被截断，本轮跳过'); return null; }
   if (!canContinue()) return null;
   // 模型偶尔会完全不给 JSON（实测"今天没什么特别的。"会让 extractJSON 直接抛错）。
   // 这里兜住：本轮跳过，不累计失败次数——否则两次跑偏就把整个反思关掉。
@@ -95,7 +100,7 @@ async function reflect(store, brain, log = console.log) {
   if (store.history.messages.length > RAW_TRIGGER) {
     const old = store.history.messages.slice(0, store.history.messages.length - RAW_KEEP);
     const room = backgroundPromptBudget(store) - estimateTokens(buildSummaryPrompt(store, [])) - 20;
-    const batch = fitBackgroundHistory(old, room);
+    const batch = fitBackgroundHistory(backgroundRows(old), room);
     const oldSet = new Set(old.slice(0, batch.length));
     try {
       if (!batch.length) throw new Error('服务商上下文不足以整理早期聊天');

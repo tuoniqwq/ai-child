@@ -17,7 +17,33 @@ function artworkIndex(store, editions = () => []) {
   const cache = new Map();
   const byHash = new Map();
   let dirty = false, timer, filling = false;
+  // 只跳过本次运行中核验过、且仍被监听的非候选文件。漏掉变动时最多缓存一分钟。
+  const checked = new Map();
+  let watcher;
+  function watchFiles() {
+    if (watcher !== undefined) return;
+    try {
+      watcher = fs.watch(dir,{persistent:false},(event,name) => {
+        // Windows 删除整个目录时会持续发出绝对路径的 rename 事件，必须关闭旧句柄。
+        if (!name || path.isAbsolute(name) || (event === 'rename' && name === path.basename(dir))) {
+          checked.clear();
+          watcher?.close();
+          return;
+        }
+        checked.delete(String(name).toLowerCase());
+      });
+      watcher.on('error', () => { checked.clear(); watcher?.close(); watcher = null; });
+      watcher.on('close', () => { checked.clear(); watcher = null; });
+    } catch { watcher = null; }
+  }
+  const fileKey = rel => path.win32.basename(rel).toLowerCase();
+  function recentMismatch(rel, hashes) {
+    const age = Date.now() - checked.get(fileKey(rel));
+    const hit = cache.get(rel);
+    return watcher && age >= 0 && age < 60000 && hit && !hashes.has(hit.hash);
+  }
   function forget(rel) {
+    checked.delete(fileKey(rel));
     const hash = cache.get(rel)?.hash;
     const paths = byHash.get(hash);
     paths?.delete(rel);
@@ -48,16 +74,22 @@ function artworkIndex(store, editions = () => []) {
   async function index(rel, bytes, targets) {
     if (!indexable(rel) || store.locked) return;
     try {
+      watchFiles();
       const file = storedImagePath(dir,rel);
       const stat = await fs.promises.stat(file);
-      if (stat.size > IMAGE_MAX_BYTES || (targets && !targets.has(stat.size))) return;
+      if (stat.size > IMAGE_MAX_BYTES) return;
       const version = archiveFingerprint(stat);
       const hit = cache.get(rel);
-      if (hit?.version === version && !bytes) return hit.hash;
+      if (hit?.version === version && !bytes) {
+        if (watcher) checked.set(fileKey(rel),Date.now());
+        return hit.hash;
+      }
+      if (targets && !targets.has(stat.size)) return;
       const data = bytes || await fs.promises.readFile(file);
       if (data.length !== stat.size || archiveFingerprint(await fs.promises.stat(file)) !== version) return;
       const hash = digest(data);
       remember(rel,{version,hash});
+      if (watcher) checked.set(fileKey(rel),Date.now());
       dirty = true;
       if (!filling) timer ||= setTimeout(flush,3000);
       return hash;
@@ -74,6 +106,7 @@ function artworkIndex(store, editions = () => []) {
     const candidates = new Set();
     for (const hash of hashes) for (const rel of byHash.get(hash) || []) candidates.add(rel);
     const shared = editions();
+    if (watcher) await new Promise(resolve => setImmediate(resolve));
     const seen = new Set();
     async function find(messages, cachedOnly, isEdition = false) {
       for (let i = messages.length - 1; i >= 0; i--) {
@@ -81,15 +114,21 @@ function artworkIndex(store, editions = () => []) {
         if (seen.has(rel) || (cachedOnly && !candidates.has(rel))) continue;
         if (isEdition ? !editionPath(rel) : item?.role !== 'assistant' || !generatedImagePath(rel)) continue;
         seen.add(rel);
-        if (hashes.has(await index(rel,null,targets))) {
-          return isEdition ? {role:'assistant',image:rel,time:item.time,shared:true} : item;
-        }
+        if (recentMismatch(rel,hashes)) continue;
+        const hash = await index(rel,null,targets);
+        if (!hashes.has(hash)) continue;
+        if (!isEdition) return item;
+        const sameOriginal = generatedImagePath(item.original) && hash === await index(item.original,null,targets);
+        return {role:'assistant',image:rel,time:item.time,shared:true,sameOriginal};
       }
     }
+    // 修改版与原画完全相同时，归属不能依赖后台索引建立的先后顺序。
+    const edition = await find(shared,true,true) || await find(shared,false,true);
+    if (edition) return edition;
     let archived;
     for (const cachedOnly of [true,false]) {
       if (cachedOnly && !candidates.size) continue;
-      const found = await find(shared,cachedOnly,true) || await find(store.history.messages,cachedOnly);
+      const found = await find(store.history.messages,cachedOnly);
       if (found) return found;
       archived ||= await archivedArtworks(store).catch(()=>[]);
       const old = await find(archived,cachedOnly);

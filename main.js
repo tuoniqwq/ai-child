@@ -3,6 +3,7 @@ const { app, BrowserWindow, Tray, Menu, utilityProcess, ipcMain, nativeImage, sh
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const fileContext = require('./core/file-context');
 const { artworkIndex } = require('./core/artwork-index');
 let artworks;
 const { pathToFileURL } = require('url');
@@ -365,7 +366,7 @@ function createTray() {
         if (!hasUsable()) { notifyNote('还没有可用的服务商，写不了日记'); return; }
         try {
           const r = await writeDiary(store, brain, new Date(), console.log, { force: true });
-          notifyNote(r.ok ? '日记写好了：' + r.entry.title : '日记没写成：' + r.reason);
+          notifyNote(r.ok ? '日记写好了：' + r.entry.title : r.reason);
         } catch (e) { notifyNote('日记没写成：' + e.message); }
       }
     },
@@ -646,11 +647,11 @@ async function readTopResults(items, cfg, userRequestedSearch, canContinue = () 
 }
 
 // 这句话要不要联网、要查什么：模型判断为主，写明了网址就按读页处理
-async function webIntent(text, canContinue) {
+async function webIntent(text, canContinue, signal) {
   if (deniesWeb(text)) return null;
   let intent = null;
   try {
-    const { reply } = await brain.chat([{ role: 'user', content: buildWebIntentPrompt(text) }], null, { canContinue });
+    const { reply } = await brain.chat([{ role: 'user', content: buildWebIntentPrompt(text) }], null, { canContinue, signal });
     intent = Brain.extractJSON(reply);
   } catch (e) {
     console.log('[联网] 判断要不要查失败：' + e.message);
@@ -931,7 +932,7 @@ function visionTarget(cfg) {
 }
 
 // 调用方已经识别出绘图请求。
-async function drawForText(subject, delivery) {
+function checkedDrawingProvider(subject) {
   const cfg = imageCfg();
   if (!cfg.enabled) throw new Error('画图已关闭，请在设置 → 图片中打开允许画图');
   const provider = imageProvider(cfg, false);
@@ -940,6 +941,10 @@ async function drawForText(subject, delivery) {
     // 只说了一个"画"字：不要拿它当提示词去烧钱，问清楚要画什么
     throw new Error('请写下画面内容，例如“画图：一朵白色小花”');
   }
+  return provider;
+}
+
+async function drawForText(subject, delivery, provider) {
   // 慢的时候才提示：一两秒就出图的话，多一条灰字只会显得吵
   const slowHint = setTimeout(() => notifyNote('它去画「' + subject + '」了，要等十几秒'), 12000);
   try {
@@ -1095,27 +1100,26 @@ async function tryAutonomousDraw(now, subject = '', wishTime) {
 // 聊天里"查一下/搜一下/给个网址"这一路
 const manualWebRequests = new Set();
 let webPermissionRevision = 0;
-async function withManualWebRequest(cfg, run) {
-  const request = new AbortController();
+async function withManualWebRequest(cfg, run, request = new AbortController()) {
   manualWebRequests.add(request);
   const canContinue = () => !request.signal.aborted && !store.locked && store.settings.web.enabled;
   try { return await run({ ...cfg, signal:request.signal }, canContinue); }
   finally { manualWebRequests.delete(request); }
 }
 
-async function runWebForText(text) {
+async function runWebForText(text, request) {
   const cfg = webRuntimeCfg();
   if (!cfg.enabled || !looksLikeWebAsk(text)) return null;
   return withManualWebRequest(cfg, async (options, canContinue) => {
     const allowed = () => !deniesWeb(text) && canContinue();
-    const intent = await webIntent(text, allowed);
+    const intent = await webIntent(text, allowed, options.signal);
     if (!intent || !canContinue()) return null;
     const got = await gatherWeb(intent, options, allowed);
     if (!got || !canContinue()) return null;
     const sec = buildWebSection(got);
     if (!sec) notifyNote('查到了结果，但没有能用的内容');
     return sec;
-  });
+  }, request);
 }
 
 // 它自己上网：只在长时间没人理、且它有一件具体想知道的事时才出去
@@ -1374,11 +1378,12 @@ function maybeParseReminder(clean) {
 }
 
 // 这句话是不是要它上网查：关键词先筛（跟"提醒"同一套），再由模型确认查什么
-async function collectWebSections(clean) {
+async function collectWebSections(clean, request) {
   try {
-    const sec = await runWebForText(clean);
+    const sec = await runWebForText(clean, request);
     return sec ? [sec] : [];
   } catch (e) {
+    if (request?.signal.aborted) return [];
     console.log('[联网] 出错（这轮当没联网）：' + e.message);
     notifyNote('上网时出了点问题：' + e.message);
     return [];
@@ -1428,10 +1433,11 @@ function attachmentExcerpt(attachment) {
 function parseTurnInput(payload) {
   const rawText = typeof payload === 'string' ? payload : String((payload && payload.text) || '');
   const withImage = payload && typeof payload === 'object' ? String(payload.image || '') : '';
-  const original = rawText.trim().slice(0, 9000);
+  const original = rawText.trim();
+  if (original.length > 9000) throw new Error('消息超过 9000 个字符，请分段发送。本次没有发送文字或附件。');
   let clean = original;
   if (!payload?.file && /^(?:(?:好[的呀啊]?|行|那|那你|你|现在|就)[，,\s]*)*(?:画吧|画一下吧|开始画吧|画给我看)[啦呀啊！!。\s]*$/.test(original)) {
-    const last = store.history.messages.at(-1);
+    const last = fileContext.backgroundRows(store.history.messages,1)[0];
     const subject = last?.role === 'assistant' && !last.image && drawingSubject(last.content);
     if (!subject) throw new Error('想让我画什么？可以说“画图：一只小鸟”。');
     clean = '画图：' + subject;
@@ -1497,7 +1503,8 @@ async function openUserTurn(payload) {
   const userItem = await addImageTurnMessage('user',textForHistory,meta,!!decoded);
   if (cancelDraw && !fileReply) {
     try {
-      stopDrawingWish(store, original, workshop.nextWish(new Date()), new Date(userItem.time), workshop);
+      const matched = stopDrawingWish(store, original, workshop.nextWish(new Date()), new Date(userItem.time), workshop);
+      if (!matched) artwork.reason = '这次不画了。没有找到对应的待画任务。';
       if (windowOpen()) win.webContents.send('child-workshop-changed');
     } catch (err) { artwork.reason = '这次不画了，但没能完整保存取消状态：' + err.message; }
   }
@@ -1580,7 +1587,7 @@ async function finishDrawing(job, delivery) {
   let partial = '';
   try {
     if (!job.item) {
-      job.item = await store.addChatMessage('assistant', job.caption, { image: job.rel, drawingSubject: job.subject });
+      job.item = await store.addChatMessage('assistant', job.caption, { image: job.rel, drawingSubject: job.subject, fileOrigin:job.context.fileOrigin });
       recordWishDrawing(job.subject, job.rel);
     }
     if (store.locked || !store.history.messages.includes(job.item)) throw new Error('这张图已经离开当前聊天记录');
@@ -1673,7 +1680,9 @@ function turnMessages(turn, vision, webSections, drawn) {
     messages = attachImage(messages, artworkData || withImage);
     Object.assign(options, { providerId:target.providerId, model:target.model || undefined, onlyPreferred:true });
     if (artworkData) {
-      suffix = (turn.artwork?.shared ? '附图是你和对方一起画的共创作品。' : '附图是你之前画好并发在聊天里的那张作品。')
+      const source = turn.artwork?.sameOriginal ? '附图是你画的原画，也在共创画布里保存过，画面与原画相同。' :
+        turn.artwork?.shared ? '附图是你和对方一起画的共创作品。' : '附图是你之前画好并发在聊天里的那张作品。';
+      suffix = source
         + '请看实际画面，直接回答用户这次的问题。看不清的细节就说看不清。';
     } else {
       suffix = '这轮对方给你看了一张图。先答他问的内容；如果只是分享，挑一两个实际看见的细节，用平时聊天的口吻说。看不清就直说，提取文字或分析图片时按对方的具体要求。';
@@ -1777,7 +1786,7 @@ async function streamTextJob(job, delivery) {
     if (!acc.trim() && !job.partial) throw err;
     if (!job.partial) {
       try {
-        job.partial = await store.addChatMessage('assistant', acc.trim());
+        job.partial = await store.addChatMessage('assistant', acc.trim(), job.context);
         delivery.persisted(job.partial);
       } catch (saveError) { console.log('[聊天] 部分回复暂未保存：' + saveError.message); }
     }
@@ -1794,7 +1803,7 @@ async function streamTextJob(job, delivery) {
         try { store.saveHistory(); }
         catch (err) { job.partial.content = old; throw err; }
       } else {
-        job.partial = await store.addChatMessage('assistant', reply);
+        job.partial = await store.addChatMessage('assistant', reply, job.context);
       }
     } catch (err) {
       textRetry = job;
@@ -1811,8 +1820,8 @@ async function streamTextJob(job, delivery) {
   return { ok:true, provider, stats:request.stats };
 }
 
-async function sendMessageFlow(payload, delivery) {
-  if (payload?.retryText) {
+async function retryMessage(payload, delivery) {
+  if (payload.retryText) {
     if (!textRetry || payload.retryText !== textRetry.id ||
         (!textRetry.result && textRetry.scope !== retryScope(textRetry.context)) ||
         !store.history.messages.includes(textRetry.partial || textRetry.userItem)) {
@@ -1830,7 +1839,25 @@ async function sendMessageFlow(payload, delivery) {
     if (!drawingRetry.result && drawingRetry.scope !== retryScope(drawingRetry.context)) throw new Error('接收方或授权已改变，请重新选择图片');
     return finishDrawing(drawingRetry, delivery);
   }
-  drawingRetry = null;
+}
+
+async function turnTools(turn, subject, delivery) {
+  const provider = turn.drawRequested && checkedDrawingProvider(subject);
+  const web = new AbortController();
+  try {
+    return await Promise.all([
+      turn.artwork ? [] : collectWebSections(turn.clean, web),
+      provider ? drawForText(subject, delivery, provider) : null
+    ]);
+  } catch (err) {
+    web.abort();
+    throw err;
+  }
+}
+
+async function sendMessageFlow(payload, delivery) {
+  if (payload?.retryText || payload?.retryDrawing) return retryMessage(payload, delivery);
+  textRetry = drawingRetry = null;
   const turn = await openUserTurn(payload);
   const { clean, withImage, decoded, imgCfg, userItem, reminder, artwork, localReply, localProvider, drawRequested } = turn;
   const drawingTopic = drawRequested ? drawSubject(clean) : '';
@@ -1840,6 +1867,7 @@ async function sendMessageFlow(payload, delivery) {
     if (localReply) return answerLocally(userItem, localReply, artwork ? '本地画作记录' : localProvider, delivery);
     const context = {decoded:!!decoded, artwork:artwork?.image ? { image:true } : null, hasAttachment:turn.hasAttachment};
     if (turn.hasAttachment && turn.initialFileRoute !== fileRoute()) throw new Error('文件接收方已变更，请重新确认后发送');
+    if (turn.hasAttachment) context.fileOrigin = fileContext.origin(turn.initialFileRoute);
     const scope = retryScope(context);
     if (context.decoded || context.artwork) {
       if ((turn.initialVision && turn.initialVision !== visionScope(imageCfg())) || (payload?.allowVision && payload.visionRoute && payload.visionRoute !== currentVisionRoute(imageCfg()))) {
@@ -1855,11 +1883,7 @@ async function sendMessageFlow(payload, delivery) {
     if (drawRequested && imgCfg.drawMode === 'pixel') {
       return await completePixelTurn(userItem, drawingTopic, decoded ? { target:vision.target, data:withImage } : null, delivery);
     }
-    // 本轮需要的联网和外部画图可以并行。
-    const [webSections, drawn] = await Promise.all([
-      artwork ? [] : collectWebSections(clean),
-      drawRequested ? drawForText(drawingTopic, delivery) : null
-    ]);
+    const [webSections, drawn] = await turnTools(turn,drawingTopic,delivery);
     const request = turnMessages(turn, vision, webSections, drawn);
     if (!drawn) {
       request.polish = !turn.hasAttachment && !turn.withImage && !turn.artwork && !webSections.length && !looksLikeReminder(turn.clean);
@@ -2572,7 +2596,7 @@ app.whenReady().then(() => {
 
   proactiveLoop = startProactive(store, brain, (msg, cue) => {
     const drawn = cue?.drawn;
-    const item = store.addMessage('assistant', msg, drawn ? { image: drawn.rel, drawingSubject: drawn.subject } : undefined);
+    const item = store.addMessage('assistant', msg, drawn ? { image: drawn.rel, drawingSubject: drawn.subject } : cue?.type === 'file' ? {fileOrigin:fileContext.origin(cue.route)} : undefined);
     if (drawn) recordWishDrawing(drawn.subject, drawn.rel, drawn.wishId);
     if (drawn && store.emotion.undeliveredDrawing?.rel === drawn.rel) {
       const paused=store.emotion.pausedDrawings;

@@ -1,0 +1,42 @@
+// 附件回复留在本地历史中。只有实际投递到原接收方的聊天请求可以还原正文。
+const {createHash} = require('node:crypto');
+const restricted = Symbol('file reply');
+const omitted = '（已省略与文件有关的回复）';
+
+function origin(route) {
+  return createHash('sha256').update(route).digest('hex');
+}
+
+function fromFile(message, previous) {
+  if (message?.role !== 'assistant') return false;
+  if (message.fileOrigin) return true;
+  // 老记录没有服务商信息。只把紧跟真实附件的回复视为来源未知。
+  if (previous?.role !== 'user' || typeof previous.content !== 'string') return false;
+  const end = previous.textLength;
+  return Number.isSafeInteger(end) ? previous.content.startsWith('\n\n附件《',end) :
+    /(?:^|\n)附件《[^\n]*》(?:（节选）)?\r?\n/.test(previous.content);
+}
+
+function backgroundRows(rows, count = rows.length) {
+  const start = Math.max(0,rows.length-count);
+  return rows.slice(start).map((m,i) => fromFile(m,rows[start+i-1]) ? {...m,content:omitted} : m);
+}
+
+function chatRow(message, previous, content) {
+  if (!fromFile(message,previous)) return {content};
+  // Symbol 不进入 JSON，复制图文请求时仍会保留。旧记录无法确定原接收方。
+  const row = {content:omitted};
+  if (message.fileOrigin) row[restricted] = {origin:message.fileOrigin,content};
+  return row;
+}
+
+function forRecipient(messages, id, url) {
+  if (!messages.some(m=>m[restricted])) return messages;
+  const key = origin(JSON.stringify([id || '',url || '']));
+  return messages.map(m => {
+    const record = m[restricted];
+    return record ? {role:m.role,content:record.origin === key ? record.content : omitted} : m;
+  });
+}
+
+module.exports = {origin, backgroundRows, chatRow, forRecipient};

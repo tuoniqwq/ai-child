@@ -71,13 +71,13 @@ function cancelsDrawing(text) {
   return stopDrawing.test(String(text || '')) || /(?:先|暂时)?不画了|(?:画图|绘图)(?:任务)?(?:先)?(?:取消|暂停|停止)/.test(String(text || ''));
 }
 function subjectKey(text) {
-  return String(text || '').trim().toLowerCase().replace(/\s+/gu, '').replace(/^(?:一[只张幅朵个条棵])/, '').replace(/[。！!\s]+$/u, '');
+  return String(text || '').trim().toLowerCase().replace(/\s+/gu, '').replace(/^(?:[这那]一?|一)[只张幅朵个条棵](?=.)/u, '').replace(/[。！!\s]+$/u, '');
 }
 
 function drawingStopped(store, subject, time, now = new Date(), includePause = true) {
   const key = subjectKey(subject);
   const stops = store.emotion?.drawingStops;
-  return Array.isArray(stops) && stops.some(stop => stop?.key === key &&
+  return Array.isArray(stops) && stops.some(stop => stop?.key && subjectKey(stop.key) === key &&
     (Date.parse(time) || 0) <= stop.before && (!stop.until || (includePause && now.getTime() < stop.until)));
 }
 
@@ -118,6 +118,7 @@ function recentArtwork(text, messages, now = new Date()) {
 }
 
 function artworkMemoryReply(item, reason) {
+  if (item?.sameOriginal) return '这张是我之前画的，我们后来还一起打开过它。' + reason + '，这次没能看图核对细节。';
   if (item?.shared) return '这是我们一起画的。' + reason + '，这次没能看图核对细节。';
   if (item.reason) return item.reason;
   if (!item.image) return '这段聊天里还没找到我以前画的图。';

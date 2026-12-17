@@ -153,6 +153,59 @@ function decodeRecord(record) {
   return item;
 }
 
+const loading = new WeakMap();
+const artworkLists = new WeakMap();
+
+async function readIndexPage(store, name, dir, request) {
+  const file = await openMonth(store, name, dir);
+  if (!file) return;
+  try {
+    const key = archiveFingerprint(file.stat);
+    request.started = true;
+    const {previews} = request;
+    const rows = [], byMonth = new Map(), artworks = [], users = previews ? [] : null;
+    for await (const r of records(file.handle, 0, file.stat.size, false, true, previews)) {
+      const header = HEADER.exec(r.body[0] || '');
+      const time = r.meta ? r.meta.time : header?.[1] || '';
+      if (rows.length) rows[rows.length-1].end = r.pos;
+      const row = { name, key, start:r.pos, end:file.stat.size, modern:r.modern, marker:r.mark?.[0],
+        month:localMonth(time, name), timestamp:Date.parse(time) };
+      if (r.preview?.trim()) users.push({text:r.preview.trim(), timestamp:row.timestamp, id:r.meta?.archiveId});
+      if (header?.[2] === '我' && typeof r.meta?.archiveId === 'string') row.archiveId = r.meta.archiveId;
+      if (header?.[2] === '我' && !row.archiveId) row.preview = archiveTextLine(header[3]).trim().slice(0, 100);
+      if (header?.[2] === '我' && (r.meta?.image || r.last?.startsWith('  图片：'))) {
+        const body = r.meta ? r.body : [...r.body, ...(r.penultimate?.startsWith('  画题：') ? [r.penultimate] : []), r.last];
+        const art = decodeRecord({ ...r, body });
+        if (art.image) artworks.push(art);
+      }
+      rows.push(row);
+      // 旧月档可能跨本地月份，按消息时间分组一次，翻页时复用。
+      if (!byMonth.has(row.month)) byMonth.set(row.month, []);
+      byMonth.get(row.month).push(row);
+    }
+    return { key, rows, byMonth, artworks, users };
+  } finally { await file.handle.close(); }
+}
+
+// 同一文件版本共用一次解析。带预览的结果也可满足普通翻页。
+function loadIndexPage(store, name, dir, key, previews) {
+  let tasks = loading.get(store);
+  if (!tasks) { tasks = new Map(); loading.set(store,tasks); }
+  const id = name + ':' + key;
+  const active = tasks.get(id);
+  if (active && (!previews || active.previews || !active.started)) {
+    active.previews ||= previews;
+    return active.task;
+  }
+  const request = {previews};
+  const task = readIndexPage(store,name,dir,request).finally(() => {
+    if (tasks.get(id)?.task === task) tasks.delete(id);
+  });
+  request.task = task;
+  tasks.set(id,request);
+  return task;
+}
+
 async function archiveIndex(store, selectedMonths, errors = new Map(), previews = false) {
   let cache = indexes.get(store);
   if (!cache) { cache = new Map(); indexes.set(store, cache); }
@@ -163,7 +216,7 @@ async function archiveIndex(store, selectedMonths, errors = new Map(), previews 
   const result = [];
   for (const name of names) {
     if (selectedMonths && !selectedMonths.has(name)) continue;
-    let file, key;
+    let key;
     try {
       const stat = await fs.promises.lstat(path.join(dir, name + '.md'));
       key = archiveFingerprint(stat);
@@ -173,31 +226,10 @@ async function archiveIndex(store, selectedMonths, errors = new Map(), previews 
         else result.push(page);
         continue;
       }
-      file = await openMonth(store, name, dir);
-      if (file) {
-        key = archiveFingerprint(file.stat);
-        const rows = [], byMonth = new Map(), artworks = [], users = previews ? [] : null;
-        for await (const r of records(file.handle, 0, file.stat.size, false, true, previews)) {
-          const header = HEADER.exec(r.body[0] || '');
-          const time = r.meta ? r.meta.time : header?.[1] || '';
-          if (rows.length) rows[rows.length-1].end = r.pos;
-          const row = { name, key, start:r.pos, end:file.stat.size, modern:r.modern, marker:r.mark?.[0],
-            month:localMonth(time, name), timestamp:Date.parse(time) };
-          if (r.preview?.trim()) users.push({text:r.preview.trim(), timestamp:row.timestamp, id:r.meta?.archiveId});
-          if (header?.[2] === '我' && typeof r.meta?.archiveId === 'string') row.archiveId = r.meta.archiveId;
-          if (header?.[2] === '我' && !row.archiveId) row.preview = archiveTextLine(header[3]).trim().slice(0, 100);
-          if (header?.[2] === '我' && (r.meta?.image || r.last?.startsWith('  图片：'))) {
-            const body = r.meta ? r.body : [...r.body, ...(r.penultimate?.startsWith('  画题：') ? [r.penultimate] : []), r.last];
-            const art = decodeRecord({ ...r, body });
-            if (art.image) artworks.push(art);
-          }
-          rows.push(row);
-          // 旧月档可能跨本地月份，按消息时间分组一次，翻页时复用。
-          if (!byMonth.has(row.month)) byMonth.set(row.month, []);
-          byMonth.get(row.month).push(row);
-        }
-        page = { key, rows, byMonth, artworks, users };
-        cache.set(name, page);
+      page = await loadIndexPage(store,name,dir,key,previews);
+      if (page) {
+        const current = cache.get(name);
+        if (current?.key !== page.key || !current.users) cache.set(name,page);
         result.push(page);
       }
     } catch (err) {
@@ -205,7 +237,7 @@ async function archiveIndex(store, selectedMonths, errors = new Map(), previews 
       const error = name + ' 的聊天归档暂时无法读取。' + err.message;
       if (key && err.code === 'ARCHIVE_LINE_TOO_LONG') cache.set(name, { key, error });
       errors.set(name, error);
-    } finally { if (file) await file.handle.close(); }
+    }
   }
   return result;
 }
@@ -310,9 +342,14 @@ async function readHistoryPage(store, month, cursor = null, limit = 50, includeI
 }
 
 async function archivedArtworks(store) {
-  const art = [];
-  for (const {artworks} of await archiveIndex(store)) for (const item of artworks) art.push(item);
-  return art.sort((a,b) => Date.parse(a.time) - Date.parse(b.time));
+  const pages = await archiveIndex(store);
+  const previous = artworkLists.get(store);
+  if (previous && pages.length === previous.pages.length && pages.every((p,i)=>p === previous.pages[i])) {
+    return previous.list;
+  }
+  const list = pages.flatMap(p=>p.artworks).sort((a,b) => Date.parse(a.time) - Date.parse(b.time));
+  artworkLists.set(store,{pages,list});
+  return list;
 }
 
 async function locateHistoryMessage(store, note) {

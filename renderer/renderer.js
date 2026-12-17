@@ -1145,6 +1145,10 @@ async function send(textOverride, previousTurn, draw = false) {
   };
   const { text, image: imageToSend } = turn;
   if (!text && !imageToSend && !turn.file) return;
+  if (text.length > 9000) {
+    addBubble('note','消息超过 9000 个字符，请分段发送。文字和附件已留在输入区。');
+    return;
+  }
   if ((turn.file || turn.needsFileApproval) && !approveFileRecipient(turn)) return;
   if (previousTurn && !approveImageRetry(turn)) return;
   if (fromInput) inputEl.value = '';
@@ -1447,7 +1451,7 @@ $('btn-clear-web-domains').addEventListener('click', () => {
 $('btn-write-diary').addEventListener('click', async () => {
   try {
     const r = await window.child.writeDiaryNow();
-    addBubble('note', r.ok ? `日记写好了：${r.date}《${r.title}》` : '日记没写成——' + (r.reason || '未知原因'));
+    addBubble('note', r.ok ? `日记写好了：${r.date}《${r.title}》` : (r.reason || '日记没写成，请稍后再试。'));
   } catch (e) {
     addBubble('note', '写日记出错——' + friendlyError(e));
   }

@@ -1,5 +1,6 @@
 // 增强功能独立计量。日常对话、原有的定时任务不依赖这份预算。
-const {localDateKey, sumTokens, withoutAttachment} = require('./util');
+const {localDateKey, sumTokens, withoutAttachment, validCount, usageCount} = require('./util');
+const {backgroundRows} = require('./file-context');
 const KEYS = ['recall','thought','outreach','detail','review','mood','interest','room','dream','polish','growth','canvas'];
 const MODES = {
   save:{budget:10000, history:4000, prompt:4400, art:900, strokes:24, interval:240},
@@ -30,17 +31,11 @@ function canUse(store,key,need=1) {
   return settings.limited === false || spent(store)+need <= (settings.budget ?? config(store).budget);
 }
 
-function validCount(value) {
-  return (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) &&
-    Number.isSafeInteger(Number(value)) && Number(value) >= 0;
-}
-
 // 总数不能当作输入或输出。缺少分项时单独记录未拆分的用量。
 function usageParts(usage) {
-  const count = value => validCount(value) ? Number(value) : 0;
-  const prompt = count(usage?.prompt_tokens);
-  const completion = count(usage?.completion_tokens);
-  const total = Math.max(count(usage?.total_tokens), prompt + completion);
+  const prompt = usageCount(usage?.prompt_tokens);
+  const completion = usageCount(usage?.completion_tokens);
+  const total = Math.max(usageCount(usage?.total_tokens), prompt + completion);
   return {prompt, completion, total, unclassified:total-prompt-completion};
 }
 
@@ -102,7 +97,7 @@ function clean(text,n=120) {
   return typeof text==='string' ? text.replace(/[\s\x00-\x1f]+/g,' ').trim().slice(0,n) : '';
 }
 function recent(s,count=12) {
-  return s.history.messages.slice(-count).map(m=>
+  return backgroundRows(s.history.messages,count).map(m=>
     (m.role==='user'?'对方':'我')+'：'+clean(withoutAttachment(m.content,m),120)).join('\n');
 }
 function lines(s,now=new Date(),usedKeys) {

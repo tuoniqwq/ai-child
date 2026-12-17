@@ -1,5 +1,6 @@
 // proactive.js - 主动冒泡：定时让孩子自己判断要不要找养育者说话（无上限，用户已确认）
 
+const {backgroundRows} = require('./file-context');
 const { subjectKey, drawingStopped } = require('./image');
 const { Brain } = require('./brain');
 const { buildProactivePrompt, collectCues } = require('./prompt');
@@ -103,7 +104,7 @@ function recentMessages(store) {
   if (Array.isArray(store.emotion.recentProactive)) return store.emotion.recentProactive.filter(e => e && typeof e.message === 'string');
   // 旧版只保存事件时间；在同一秒附近找回对应消息，让升级后的第一轮也能避开旧话。
   const events = (store.emotion.timeline || []).filter(e => e?.type === 'proactive').slice(-8);
-  const messages = store.history.messages.slice(-100).filter(m => m.role === 'assistant');
+  const messages = backgroundRows(store.history.messages,100).filter(m => m.role === 'assistant');
   return events.flatMap(e => {
     const m = messages.find(m => Math.abs(Date.parse(m.time) - Date.parse(e.time)) < 1500);
     return m ? [{ time: e.time, message: String(m.content || '').slice(0, 240) }] : [];
@@ -127,8 +128,8 @@ function drawingSubject(text, promise = false) {
   return '';
 }
 
-function pendingDrawing(store, now, includePaused = false) {
-  const history = store.history.messages.slice(-100);
+function pendingDrawing(store, now, includePaused = false, wantedKey) {
+  const history = backgroundRows(store.history.messages,100);
   const completed = new Map(), legacy = [], commitments = new Map();
   for (const [index, m] of history.entries()) {
     if (m?.role !== 'assistant' || !m.image) continue;
@@ -144,7 +145,7 @@ function pendingDrawing(store, now, includePaused = false) {
     const subject = drawingSubject(p.text, true);
     if (!subject) continue;
     const key = subjectKey(subject), time = Date.parse(p.saidAt) || 0;
-    if (due.has(p) && !drawingStopped(store, subject, p.saidAt, now, !includePaused) &&
+    if ((!wantedKey || key === wantedKey) && due.has(p) && !drawingStopped(store, subject, p.saidAt, now, !includePaused) &&
         !(completed.get(key)?.time >= time) && !legacy.some(pic => pic.time >= time && pic.text.includes(subject))) {
       return {subject, time:p.saidAt, promise:p};
     }
@@ -156,6 +157,7 @@ function pendingDrawing(store, now, includePaused = false) {
     const subject = drawingSubject(m.content);
     if (!subject || drawingStopped(store, subject, m.time, now, !includePaused)) continue;
     const key = subjectKey(subject);
+    if (wantedKey && key !== wantedKey) continue;
     if (completed.get(key)?.index > i || legacy.some(pic => pic.index > i && pic.text.includes(subject))) continue;
     if (commitments.get(key) >= (Date.parse(m.time) || 0)) continue;
     return { subject, time:m.time };
@@ -185,14 +187,22 @@ function proactiveChoices(store, hooks, now) {
 // 只停止这次指令以前的画题，之后新提的同名愿望仍可执行。
 function stopDrawingWish(store, text, pinned, now = new Date(), workshop) {
   const pause = /先|暂时|现在|暂停/.test(text) && !/以后|今后/.test(text);
-  const named = String(text).split(/画(?:图)?/).at(-1).replace(/[了啦吧啊。！!\s]+$/u,'').trim();
+  const named = String(text).split(/画(?:图)?/).at(-1).trim()
+    .replace(/[了啦吧啊。！!\s]+$/u,'')
+    .replace(/(?:的)?(?:绘制任务|任务|计划|愿望)$/u,'');
   const specific = text.includes('画') && !/^(?:这[个张幅]|它|那个|一张图|图|画|一幅画|一下)?$/.test(named);
   const waiting = store.emotion.undeliveredDrawing;
   const subject = specific ? named : waiting?.subject || pendingDrawing(store, now, true)?.subject ||
     pinned?.subject || [...(store.promises?.items || [])].reverse()
       .map(p => !p.done && !p.expiredAt && !p.cancelledAt && p.by !== 'user' && drawingSubject(p.text, true)).find(Boolean);
-  if (!subject) return;
+  if (!subject) return false;
   const key = subjectKey(subject), before = now.getTime();
+  if (!key) return false;
+  const matches = value => !!value && subjectKey(value) === key;
+  let found = matches(waiting?.subject) || matches(pinned?.subject) ||
+    (Array.isArray(store.emotion.pausedDrawings) && store.emotion.pausedDrawings.some(item=>matches(item?.subject))) ||
+    !!workshop?.state?.wishes?.some(w=>!w.cancelledAt && w.status !== 'finished' && matches(w.subject)) ||
+    !!pendingDrawing(store,now,true,key);
   const stamp = now.toISOString(), until = before + 4 * 3600000;
   store._withRollback(['emotion','promises','history'], () => {
     const previous = store.emotion.drawingStops;
@@ -208,7 +218,7 @@ function stopDrawingWish(store, text, pinned, now = new Date(), workshop) {
     store.promises.items = store.promises.items.map(p => {
       if (p.done || p.expiredAt || p.cancelledAt || p.by === 'user' || Date.parse(p.saidAt) > before ||
           subjectKey(drawingSubject(p.text,true)) !== key) return p;
-      changed = true;
+      found = changed = true;
       return pause ? {...p,pausedUntil:until} : {...p,cancelledAt:stamp};
     });
     if (changed) store.savePromises();
@@ -225,6 +235,7 @@ function stopDrawingWish(store, text, pinned, now = new Date(), workshop) {
     store.saveEmotion();
     workshop?.stopWish(key, before, pause ? until : 0);
   });
+  return found;
 }
 
 function updateLocalMood(store, now) {
@@ -293,7 +304,7 @@ function blockedCueReason(store,hooks,cue) {
 // 投递已经完成。只补写本地状态，写盘失败不能重发同一条消息。
 function rememberDelivery(store, cue, wish, recent, keyOf, message, reason, save) {
   store.emotion.recentProactive = [...recent, {
-    time:new Date().toISOString(), message:message.slice(0,240), cue:cue ? keyOf(cue) : ''
+    time:new Date().toISOString(), message:cue?.type === 'file' ? '（已分享文件）' : message.slice(0,240), cue:cue ? keyOf(cue) : ''
   }].slice(-8);
   if (cue?.type === 'file') save('saveEmotion', () => markSharedFile(store, cue.key));
   if (cue?.type === 'draw' && wish?.promise && subjectKey(cue.drawn?.subject) === subjectKey(wish.subject)) {

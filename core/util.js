@@ -32,7 +32,7 @@ function localMinute(date) {
 // 空 / 没传 / 非数字 → 回退默认值；其余钳到 [min, max]。
 // 注意 0 是合法值：不能用 Number(v) || def（0 在 JS 里是"假值"，会把用户填的 0 点吞成默认值）
 // 沿用历史导出名；此函数限制范围，保留区间内的小数。
-function clampInt(v, min, max, def) {
+function clampNumber(v, min, max, def) {
   if (v === undefined || v === null || v === '') return def;
   const n = Number(v);
   return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def;
@@ -101,9 +101,13 @@ function localClockAnswer(text, now, previous) {
   return '你上次发消息是本地时间 ' + localMinute(last) + '，到现在' + gap + '。';
 }
 
+function validCount(value) {
+  return (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) &&
+    Number.isSafeInteger(Number(value)) && Number(value) >= 0;
+}
+
 function usageCount(value) {
-  const n = typeof value === 'number' || typeof value === 'string' ? Number(value) : NaN;
-  return Number.isSafeInteger(n) && n >= 0 ? n : 0;
+  return validCount(value) ? Number(value) : 0;
 }
 
 function normalizeUsageDay(record) {
@@ -125,4 +129,4 @@ function withoutAttachment(content, message) {
   return String(content ?? '').replace(/(^|\n)附件《[^\n]*》(?:（节选）)?(?:\r?\n|$)[\s\S]*$/, '$1（过去的附件正文已省略）');
 }
 
-module.exports = { withoutAttachment, normalizeUsageDay, usageCount, localDateKey, validCalendarDay, recordedDate, localMinute, localClockAnswer, clampInt, estimateTokens, estimateContentTokens, IMAGE_TOKEN_COST, sumTokens };
+module.exports = { withoutAttachment, normalizeUsageDay, usageCount, localDateKey, validCalendarDay, recordedDate, localMinute, localClockAnswer, clampInt:clampNumber, validCount, estimateTokens, estimateContentTokens, IMAGE_TOKEN_COST, sumTokens };

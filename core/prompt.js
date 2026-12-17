@@ -1,5 +1,6 @@
 // prompt.js - 系统提示词组装：把孩子的自我认知、情感、记忆织进一条系统提示词
 const comfort = require('./comfort');
+const {backgroundRows} = require('./file-context');
 const { withoutAttachment, localDateKey, recordedDate, localMinute, estimateTokens } = require('./util');
 const { capWebItems, WEB_CAPS } = require('./web');  // 联网内容进提示词前的总长上限（和"自己上网"那条路共用）
 const { describeRoom, furniturePrices, asksFurniturePrice, isRoomTopic, roomViewFacts } = require('./room');
@@ -298,7 +299,7 @@ function buildDrawTopicPrompt(store, now = new Date()) {
 
 // 反思提示词：让孩子自己回顾、更新自己
 function buildReflectPrompt(store, now = new Date(), budget = backgroundPromptBudget(store)) {
-  const messages = store.history.messages.slice(-30).map(m => {
+  const messages = backgroundRows(store.history.messages,30).map(m => {
     const stamp = recordedDate(m.time, now);
     const who = m.role === 'user' ? '养育者' : '我';
     return { role:m.role, textLength:m.textLength, label:(stamp ? localMinute(stamp) + ' ' : '') + who + '：', content:m.content };
@@ -414,7 +415,7 @@ function buildProactivePrompt(store, now = new Date(), cuesIn) {
   const previous = (Array.isArray(e.recentProactive) ? e.recentProactive : []).slice(-6).map(entry => String(entry.message || '').slice(0, 100));
   const topics = cues.filter(c => c.type === 'topic').map(c => JSON.stringify(c.text));
   // 最近对话正文：只取 8 条、每条最多 100 字，防止提示词膨胀
-  const recent = store.history.messages.slice(-8)
+  const recent = backgroundRows(store.history.messages,8)
     .map(m => {
       const when = recordedDate(m.time, now);
       return `${when ? localMinute(when) + ' ' : ''}${m.role === 'user' ? '养育者' : '我'}：${withoutAttachment(m.content,m).slice(0, 100)}`;
@@ -501,17 +502,23 @@ function fitBackgroundHistory(messages, room, newestFirst = false) {
       continue;
     }
     if (selected.length) break;
-    const note = '…（节选）';
+    const note = '…（中间省略）…';
     const text = String(message.content ?? '');
+    // 单条原话放不下时兼顾末尾的更正、日期等细节，不切断代理对。
+    const excerpt = count => {
+      const right = Math.floor(count / 2);
+      return text.slice(0,count-right).replace(/[\ud800-\udbff]$/u,'') + note +
+        text.slice(text.length-right).replace(/^[\udc00-\udfff]/u,'');
+    };
     let start = 0;
     let end = text.length;
     while (start < end) {
       const middle = Math.ceil((start + end) / 2);
-      const preview = { ...message, content:text.slice(0,middle) + note };
+      const preview = { ...message, content:excerpt(middle) };
       if (estimateTokens(backgroundHistoryLine(preview)) + 1 <= room) start = middle;
       else end = middle - 1;
     }
-    if (start) selected.push({ ...message, content:text.slice(0,start).replace(/[\ud800-\udbff]$/u, '') + note });
+    if (start) selected.push({ ...message, content:excerpt(start) });
     break;
   }
   return newestFirst ? selected.reverse() : selected;
@@ -534,7 +541,7 @@ function buildWebIntentPrompt(text) {
 
 // 它自己上网之前先选题：没有具体想知道的事，就不该出去逛
 function buildWebTopicPrompt(store, now = new Date(), budget = backgroundPromptBudget(store)) {
-  const recent = store.history.messages.slice(-12)
+  const recent = backgroundRows(store.history.messages,12)
     .map(m => `${m.role === 'user' ? '养育者' : '我'}：${withoutAttachment(m.content,m).slice(0, 80)}`)
     .join('\n');
   const facts = (store.memory.facts || []).slice(-8).map(f => '- ' + f.content).join('\n');
@@ -578,7 +585,7 @@ const DIARY_JSON_RULES = [
 function buildDiaryPrompt(store, now = new Date()) {
   const key = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日`;
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const today = store.history.messages.filter(m => {
+  const today = backgroundRows(store.history.messages).filter(m => {
     const time = Date.parse(m?.time);
     return time >= start && time <= now.getTime();
   });
