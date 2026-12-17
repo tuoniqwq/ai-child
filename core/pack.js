@@ -167,6 +167,14 @@ function applyPack(store, obj) {
     work = fs.mkdtempSync(path.join(store.dir, '.import-work-'));
     const files = [];
     const writes = new Map(checked.files.map(n => [n, obj.files[n]]));
+    if (writes.has('emotion.json')) {
+      const emotion = readPackEntry(obj,'emotion.json');
+      if (emotion.life?.room && typeof emotion.life.room.text !== 'string') {
+        const life = {...emotion.life};
+        delete life.room;
+        writes.set('emotion.json',JSON.stringify({...emotion,life}));
+      }
+    }
     if (writes.has('usage.json')) {
       const usage = readPackEntry(obj, 'usage.json');
       const days = Object.fromEntries(Object.entries(usage.days).map(([date,day]) => [date, normalizeUsageDay(day)]));
@@ -179,7 +187,9 @@ function applyPack(store, obj) {
     // 新包替换近期对话前，先把接收端独有的原话放入同一笔事务的月份归档。
     if (obj.version >= 2 && writes.has('chat-history.json')) {
       const incoming = readPackEntry(obj, 'chat-history.json').messages;
-      const messageKey = m => typeof m.archiveId === 'string' && m.archiveId ? 'id:' + m.archiveId : digest(m);
+      // 断流重试会沿用消息 ID。仅在内容也相同时才可省略本机版本。
+      const messageKey = m => m.archiveId && typeof m.archiveId === 'string'
+        ? digest([m.archiveId,m.role,m.content,m.image || '',m.drawingSubject || '']) : digest(m);
       const counts = new Map(), occurrences = new Map(), groups = new Map();
       for (const m of incoming) { const key = messageKey(m); counts.set(key, (counts.get(key) || 0) + 1); }
       for (const m of store.history?.messages || []) {

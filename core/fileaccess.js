@@ -163,7 +163,7 @@ async function readAttachment(filePath, cfg, { picked = false, limit = 8000 } = 
 
 function localOnlyRequest(text) {
   const line = String(text || '').replace(/\s+/gu, '');
-  return /(?:仅|只)(?:限|允许|在|用|给我|留在){0,3}(?:本地|本机|离线|电脑上)|(?:禁止|不要|别|不许|不准|不允许|不能|不想让你|不用|无需|请勿|不可|不)(?:再|把|将|给|向|让|这个|这份|我的|文件|图片|内容|正文|它|任何|直接|自动|主动|帮我|往|交给|交由|把它|为我){0,10}(?:上传|外发|发送|发出|发给|传给|传到|发到|传出|分享|提交|联网|上网|交给|给模型|让模型|调用模型|转发)/u.test(line);
+  return /(?:仅|只)(?:限|允许|在|用|给我|留在){0,3}(?:本地|本机|离线|电脑上)|(?:禁止|不要|别|不许|不准|不允许|不能|不想让你|不用|不需要|无需|请勿|不可|不)(?:再|把|将|给|向|让|这个|这份|这张|该|我的|文件|文档|附件|照片|图片|内容|正文|它|任何|直接|自动|主动|帮我|往|交给|交由|把它|为我){0,10}(?:上传|外发|发送|发出|发给|传给|传到|发到|传出|分享|提交|联网|上网|交给|给模型|让模型|调用模型|转发)/u.test(line);
 }
 const LOCAL_ONLY_NOTICE = '按你的要求，没有把附件正文交给模型，也没有写入聊天记录。可以点 📎 在本机预览，分析正文需要允许发送。';
 
@@ -202,7 +202,7 @@ async function readMentionedAttachment(text, cfg, limit) {
   const dirs = activeReadDirs(cfg);
   if (!dirs.length) return { reason:'点名读文件需要同时设置「允许读取」和「主动阅读」。还没有可查找的主动阅读目录，也可以点 📎 选文件。' };
   if (requested.length > 1) return {reason:'检测到多份文件（' + requested.slice(0,3).join('、') + '），这次没有读取。请一次点名一份，或点 📎 单独选择。'};
-  const exact = new Map(names.map(name => [name, new Set()]));
+  const exact = new Set(names), matches = new Set();
   const partial = new Set();
   const terms = names.map(name => ({ ext:path.extname(name), stem:path.basename(name, path.extname(name)) }));
   let unreadable = 0, incomplete = false;
@@ -217,7 +217,10 @@ async function readMentionedAttachment(text, cfg, limit) {
         }
         if (!e.isFile() || sensitiveName.test(e.name)) continue;
         const name = e.name.toLowerCase();
-        if (exact.has(name)) exact.get(name).add(path.join(dir, e.name));
+        if (exact.has(name)) {
+          matches.add(path.join(dir, e.name));
+          if (matches.size > 1) break;
+        }
         else if (partial.size < 5 && terms.some(t => t.stem && name.endsWith(t.ext) && name.includes(t.stem))) partial.add(e.name);
       }
     } catch {
@@ -225,14 +228,16 @@ async function readMentionedAttachment(text, cfg, limit) {
     }
     return subdirs;
   }
-  for (const dir of dirs) {
+  directories: for (const dir of dirs) {
     const subdirs = await scan(dir, true);
-    for (const sub of subdirs) await scan(path.join(dir, sub), false);
+    if (matches.size > 1) break;
+    for (const sub of subdirs) {
+      await scan(path.join(dir, sub), false);
+      if (matches.size > 1) break directories;
+    }
   }
-  const matches = new Set();
-  for (const group of exact.values()) for (const file of group) matches.add(file);
   if (incomplete) return {reason:'子目录超过 12 个，没能全部检查，无法确认文件名是否唯一。请点 📎 手动选文件。'};
-  if (matches.size > 1) return {reason:'发现 ' + matches.size + ' 份同名文件「' + path.basename(matches.values().next().value) + '」。请点 📎 选择要读的那份。'};
+  if (matches.size > 1) return {reason:'发现至少 2 份同名文件「' + path.basename(matches.values().next().value) + '」。请点 📎 选择要读的那份。'};
   if (matches.size === 1) {
     if (unreadable) return {reason:'找到了同名文件，但部分目录读不到，无法确认是否唯一。请点 📎 手动选文件。'};
     const file = matches.values().next().value;

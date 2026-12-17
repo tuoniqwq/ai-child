@@ -351,6 +351,28 @@ class Brain {
     return kept.reverse();
   }
 
+  _shorterWindow(cfg,messages,systemSuffix,fitted,emptyRetry) {
+    for (let nextTry=emptyRetry; nextTry<Brain.EMPTY_RETRY_KEEP.length; nextTry++) {
+      const keep = Brain.EMPTY_RETRY_KEEP[nextTry];
+      const shortened = Brain._tailFor(messages,keep);
+      if (!isDeepStrictEqual(this._trimToContext(cfg,shortened,systemSuffix),fitted)) {
+        return {keep,shortened,nextTry};
+      }
+    }
+    throw new Error('流式响应为空');
+  }
+
+  _fitRequest(cfg, id, input, suffix, stream, options) {
+    const fitted = this._trimToContext(cfg,input,suffix);
+    const body = this._bodyFor(cfg,id,fitted,suffix,stream,options);
+    const ctx = contextLimit(cfg);
+    if (ctx && body.max_tokens) {
+      const cost = body.messages.reduce((total,message) => total + messageTokens(message),MESSAGE_OVERHEAD);
+      body.max_tokens = Math.max(1, Math.min(body.max_tokens, ctx - cost));
+    }
+    return {body,fitted};
+  }
+
   async _request(id, messages, systemSuffix, stream, onDelta, opts = {}, retried = false, emptyRetry = 0) {
     const ep = this._endpoint(id);
     if (!ep) throw new Error('没有这家服务商');
@@ -360,15 +382,7 @@ class Brain {
     if (ctx && opts.fitBackground && messages.length === 1 && messageTokens(messages[0]) > ctx * 0.85) {
       messages = [{role:'user', content:opts.fitBackground(Math.floor(ctx * 0.8))}];
     }
-    const fit = (input,options) => {
-      const fitted = this._trimToContext(cfg,input,systemSuffix);
-      const body = this._bodyFor(cfg,id,fitted,systemSuffix,stream,options);
-      if (ctx && body.max_tokens) {
-        const cost = body.messages.reduce((total,message) => total + messageTokens(message),MESSAGE_OVERHEAD);
-        body.max_tokens = Math.max(1, Math.min(body.max_tokens, ctx - cost));
-      }
-      return {body,fitted};
-    };
+    const fit = (input,options) => this._fitRequest(cfg,id,input,systemSuffix,stream,options);
     const {body,fitted} = fit(messages,opts);
     const baseline = opts.basic && (opts.extra?.measureWindow || opts.extra?.key==='detail')
       ? fit(opts.basic.messages,opts.basic.options || opts).body : null;
@@ -432,16 +446,7 @@ class Brain {
       recordUsage(usage, reply.length);
       if (!reply) {
         if (flushing) throw new Error('流式响应为空');
-        let nextTry = emptyRetry;
-        let shortened;
-        for (; nextTry < Brain.EMPTY_RETRY_KEEP.length; nextTry++) {
-          const tail = Brain._tailFor(messages, Brain.EMPTY_RETRY_KEEP[nextTry]);
-          if (isDeepStrictEqual(this._trimToContext(cfg, tail, systemSuffix), fitted)) continue;
-          shortened = tail;
-          break;
-        }
-        if (!shortened) throw new Error('流式响应为空');
-        const keep = Brain.EMPTY_RETRY_KEEP[nextTry];
+        const {keep,shortened,nextTry} = this._shorterWindow(cfg,messages,systemSuffix,fitted,emptyRetry);
         console.log('[空回复] ' + this._label(id) + ' 没出声，改用最近 ' + keep + ' 条上下文再试');
         clearTimeout(timer);
         await new Promise(resolve => setTimeout(resolve, 400));

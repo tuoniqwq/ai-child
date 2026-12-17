@@ -116,7 +116,12 @@ function normalizeUsageDay(record) {
 }
 
 // 只过滤模型上下文，历史和导出仍保留原文。兼容旧版生成的附件分隔行。
-function withoutAttachment(content) {
+function withoutAttachment(content, message) {
+  const end = message?.textLength;
+  if (Number.isSafeInteger(end) && end >= 0 && typeof content === 'string') {
+    if (end === content.length) return content;
+    if (content.startsWith('\n\n附件《',end)) return content.slice(0,end) + '\n\n（过去的附件正文已省略）';
+  }
   return String(content ?? '').replace(/(^|\n)附件《[^\n]*》(?:（节选）)?(?:\r?\n|$)[\s\S]*$/, '$1（过去的附件正文已省略）');
 }
 

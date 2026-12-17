@@ -3,7 +3,8 @@ const { app, BrowserWindow, Tray, Menu, utilityProcess, ipcMain, nativeImage, sh
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { createHash } = require('node:crypto');
+const { artworkIndex } = require('./core/artwork-index');
+let artworks;
 const { pathToFileURL } = require('url');
 const { MemoryStore, contextTokensOf } = require('./core/memory');
 const { SIZE: PIXEL_SIZE, OUTPUT_LIMIT: PIXEL_OUTPUT_LIMIT, PixelPlanError, pixelPrompt, decodePixelPlan, renderBitmap } = require('./core/pixelart');
@@ -21,7 +22,7 @@ const { checkHealth } = require('./core/health');
 const secure = require('./core/secure');
 const { imageAbs, storedImagePath, readImageAsDataUrl, MIME_BY_EXT } = require('./core/imagefs');
 const { imageDimensions, checkPixels } = require('./core/image-size');
-const { listHistoryMonths, readHistoryPage, archivedArtworks, locateHistoryMessage } = require('./core/historyview');
+const { listHistoryMonths, readHistoryPage, archivedArtworks, locateHistoryMessage, recallArchive } = require('./core/historyview');
 const {
   IMAGE_MAX_BYTES, EDITABLE_PIXEL_SIZES, subjectKey, drawingStopped, cfgOf: imageCfgOf, looksLikeDrawAsk, simpleDrawCancellation, drawSubject, recentArtwork, artworkMemoryReply, generatedImagePath, artworkQuestion, buildGenBody,
   extractImage, decodeDataUrl, extForMime, toDataUrl, saveImage, attachImage
@@ -32,7 +33,6 @@ const { archiveName, recentMarkers, archiveExportBlocks } = require('./core/arch
 const { Workshop } = require('./core/workshop');
 const comfort = require('./core/comfort');
 const life = require('./core/life');
-const { recallArchive } = require('./core/historyview');
 const { localRoomAnswer } = require('./core/room');
 const log = require('./core/log');
 const { looksLikeReminder, parseReminder, listItems: listReminderItems, startReminderLoop } = require('./core/reminders');
@@ -442,6 +442,7 @@ function backgroundBackup() {
   try {
     fs.mkdirSync(root, { recursive: true });
     snapshot = fs.mkdtempSync(path.join(root, '.snapshot-'));
+    fs.writeFileSync(path.join(snapshot,'.ai-child-work.tmp'),'1',{flag:'wx'});
     captureRootFiles(store.dir, snapshot);
   } catch (err) {
     if (snapshot) fs.rmSync(snapshot, { recursive: true, force: true });
@@ -740,6 +741,7 @@ async function drawImage({ provider, prompt, caption, show = true, onAttempt }) 
   }
 
   const saved = await saveImage(path.join(store.dir, '图片'), imageBuf, extForMime(mime), new Date(), '画');
+  await artworks.index(saved.rel,imageBuf);
   if (show && win && !win.isDestroyed()) win.webContents.send('child-image', { caption, rel: saved.rel, kind: 'draw' });
   return { rel: saved.rel, caption };
 }
@@ -850,6 +852,7 @@ async function makePixelDrawing(subject, vision, maxAttempts = 2, onAttempt) {
     png = pixelPNG(bitmap, size, size);
     if (route) png = await reviewPixel(png,bitmap,plan,subject,size,route,!!onAttempt);
     saved = await saveImage(path.join(store.dir, '图片'), png, '.png', new Date(), '像素画');
+    await artworks.index(saved.rel,png);
   } catch (err) {
     console.log('[画图] 像素画保存失败：' + (err.code || err.message));
     throw new Error('像素画没画成：图片保存失败。请检查磁盘空间和图片文件夹的写入权限。');
@@ -966,15 +969,21 @@ function pendingArtwork(now) {
   const emotion = store.emotion;
   const paused = Array.isArray(emotion.pausedDrawings) ? emotion.pausedDrawings : [];
   const queue = [emotion.undeliveredDrawing,...paused].filter(Boolean);
+  const deferred = new Set();
   const kept = queue.filter(item=>{
     if (drawingStopped(store,item.subject,item.started,now,false)) return false;
     try {
       const file = storedImagePath(path.join(store.dir,'图片'),item.rel);
       return generatedImagePath(item.rel) && fs.statSync(file).size<=IMAGE_MAX_BYTES &&
         !store.history.messages.some(m=>m?.role==='assistant' && m.image===item.rel);
-    } catch { return false; }
+    } catch (err) {
+      // 无效路径和确实已删除的文件出队。临时读失败保留，且本轮不发送。
+      if (!err.code || ['ENOENT','ENOTDIR','EINVAL','ELOOP'].includes(err.code)) return false;
+      deferred.add(item);
+      return true;
+    }
   });
-  const index = kept.findIndex(item=>!drawingStopped(store,item.subject,item.started,now));
+  const index = kept.findIndex(item=>!deferred.has(item) && !drawingStopped(store,item.subject,item.started,now));
   if (index>0) kept.unshift(...kept.splice(index,1));
   if (index>0 || kept.length!==queue.length || kept[0]!==emotion.undeliveredDrawing || emotion.pausedDrawings && !Array.isArray(emotion.pausedDrawings)) {
     emotion.undeliveredDrawing=kept[0];
@@ -984,14 +993,18 @@ function pendingArtwork(now) {
   return index<0 ? null : kept[0];
 }
 
-async function tryAutonomousDraw(now, subject = '') {
+async function tryAutonomousDraw(now, subject = '', wishTime) {
   const cfg = imageCfg();
   if (!cfg.enabled || !cfg.autonomous || cfg.maxPerDay <= 0) return null;
   if (inQuietHours(store.settings.quiet, now)) return null;
   const pending = pendingArtwork(now);
   if (pending) return {type:'draw',text:pending.caption,drawn:pending};
+  // 暂停之前的成稿不能挡住之后新产生的同名愿望。
+  if (!subject && store.emotion.undeliveredDrawing && !drawingStopped(store,store.emotion.undeliveredDrawing.subject,store.emotion.undeliveredDrawing.started,now)) return null;
+  const newWish = subject && Date.parse(wishTime) > 0 && !drawingStopped(store,subject,wishTime,now);
   if (subject && [store.emotion.undeliveredDrawing,...(store.emotion.pausedDrawings || [])]
-      .some(item=>item && subjectKey(item.subject)===subjectKey(subject))) return null;
+      .some(item=>item && subjectKey(item.subject)===subjectKey(subject) &&
+        !(newWish && drawingStopped(store,item.subject,item.started,now)))) return null;
   const last = store.emotion.lastInteraction;
   const gapH = last ? (now.getTime() - new Date(last).getTime()) / 3600000 : 999;
   const promptPixel = subject && cfg.drawMode === 'pixel';
@@ -1014,7 +1027,8 @@ async function tryAutonomousDraw(now, subject = '') {
   const lastTry = store.emotion.lastDrawTry ? new Date(store.emotion.lastDrawTry).getTime() : 0;
   const retryingWish = promptPixel && subjectKey(store.emotion.drawFormatRetry) === subjectKey(subject);
   const retryInterval = retryingWish ? 30 * 60000 : 4 * 3600000;
-  if (lastTry && now.getTime() - lastTry < retryInterval &&
+  const afterPause = newWish && drawingStopped(store,subject,store.emotion.lastDrawTry,now);
+  if (!afterPause && lastTry && now.getTime() - lastTry < retryInterval &&
       (!promptPixel || subjectKey(store.emotion.lastDrawSubject) === subjectKey(subject))) return null;
 
   if (cfg.drawMode === 'pixel') {
@@ -1080,9 +1094,10 @@ async function runWebForText(text) {
   const cfg = webRuntimeCfg();
   if (!cfg.enabled || !looksLikeWebAsk(text)) return null;
   return withManualWebRequest(cfg, async (options, canContinue) => {
-    const intent = await webIntent(text, canContinue);
+    const allowed = () => !deniesWeb(text) && canContinue();
+    const intent = await webIntent(text, allowed);
     if (!intent || !canContinue()) return null;
-    const got = await gatherWeb(intent, options, canContinue);
+    const got = await gatherWeb(intent, options, allowed);
     if (!got || !canContinue()) return null;
     const sec = buildWebSection(got);
     if (!sec) notifyNote('查到了结果，但没有能用的内容');
@@ -1324,21 +1339,23 @@ function setupIPC() {
 
 // 聊天、取名、外链
 // 这句话是不是让我提醒他：关键词命中才额外问一次模型。
-// 返回 {promise, ids}：ids 里记下这次新加的提醒，发消息失败时好一起撤回——
-// 否则那条没发出去的话还会留下一条提醒。
+// 先并行解析，等聊天回复保存成功再提交。失败或重试不会挤掉旧待办。
 function maybeParseReminder(clean) {
-  const ids = [];
-  if (!looksLikeReminder(clean)) return { promise: Promise.resolve(), ids };
-  const promise = parseReminder(brain, clean).then((r) => {
-    if (!r) return;
-    const item = store.addReminder(r);
-    ids.push(item.id);
-    notifyNote(`记下了：${r.text}（${new Date(r.dueAt).toLocaleString('zh-CN')}）`);
-  }).catch(e => {
-    if (e.code === 'REMINDER_LIMIT') notifyNote(e.message);
-    else console.log('[提醒] 解析失败：' + e.message);
+  if (!looksLikeReminder(clean)) return null;
+  const parsed = parseReminder(brain,clean).catch(err => {
+    console.log('[提醒] 解析失败：' + err.message);
+    return null;
   });
-  return { promise, ids };
+  let committed = false;
+  return () => {
+    if (committed) return;
+    committed = true;
+    parsed.then(r => {
+      if (!r || store.locked) return;
+      store.addReminder(r);
+      notifyNote(`记下了：${r.text}（${new Date(r.dueAt).toLocaleString('zh-CN')}）`);
+    }).catch(err => notifyNote('提醒未保存：' + err.message));
+  };
 }
 
 // 这句话是不是要它上网查：关键词先筛（跟"提醒"同一套），再由模型确认查什么
@@ -1353,46 +1370,12 @@ async function collectWebSections(clean) {
   }
 }
 
-// 这一轮用户的输入：校验 → 存图 → 落一条用户消息 → 解析提醒
-// 从 sendMessageFlow 里拆出来的第一段：它只管"把用户这句话接住"，不碰模型
-async function matchUploadedArtwork(buffer, original) {
-  const dir = path.join(store.dir, '图片');
-  const matchOriginal = Number.isInteger(original?.size) && original.size > 0 && original.size <= IMAGE_MAX_BYTES &&
-    typeof original.hash === 'string' && /^[a-f0-9]{64}$/.test(original.hash);
-  const seen = new Set();
-  let compared = 0;
-  if (!(await fs.promises.lstat(dir).catch(() => null))?.isDirectory()) return null;
-  async function findMatch(messages) {
-    const artworks = messages.filter(m => m?.role === 'assistant' && generatedImagePath(m.image)).slice(-24).reverse();
-    for (const m of artworks) {
-      if (seen.has(m.image)) continue;
-      seen.add(m.image);
-      try {
-        const file = storedImagePath(dir, m.image);
-        const { size } = await fs.promises.stat(file);
-        if (size !== buffer.length && (!matchOriginal || size !== original.size)) continue;
-        if (compared + size > 32 * 1024 * 1024) continue;
-        compared += size;
-        const bytes = await fs.promises.readFile(file);
-        if (bytes.equals(buffer) || (matchOriginal && bytes.length === original.size &&
-            createHash('sha256').update(bytes).digest('hex') === original.hash)) return m;
-      } catch { /* 文件可能已被移动。 */ }
-    }
-    return null;
-  }
-  const recent = await findMatch(store.history.messages);
-  if (recent || compared >= 32 * 1024 * 1024) return recent;
-  // 明确问作者时才回查旧图。某个月份档打不开时，仍可继续看上传的图。
-  const archived = await archivedArtworks(store).catch(() => []);
-  return findMatch(archived);
-}
-
 async function resolveArtwork(payload, clean, attachment, withImage, decoded) {
   const ref = !withImage && !attachment && generatedImagePath(payload?.artworkRef) &&
     imageAbs(path.join(store.dir, '图片'), payload.artworkRef) ? payload.artworkRef : '';
   let artwork = ref ? store.history.messages.findLast(m => m.role === 'assistant' && m.image === ref) || { image: ref } :
     !attachment && !withImage ? recentArtwork(clean, store.history.messages) :
-    decoded && artworkQuestion(clean) ? await matchUploadedArtwork(decoded.buf, payload.imageFingerprint) : null;
+    decoded && artworkQuestion(clean) ? await artworks.match(decoded.buf, payload.imageFingerprint) : null;
   if (ref && !artwork?.content && !artwork?.drawingSubject) {
     const old = await archivedArtworks(store).catch(() => []);
     artwork = old.findLast(m => m.image === ref) || artwork;
@@ -1440,6 +1423,8 @@ async function openUserTurn(payload) {
   const imgCfg = imageCfg();
   const localOnly = localOnlyRequest(original);
   const initialVision = (imgCfg.vision || withImage || payload?.artworkRef) ? visionScope(imgCfg) : null;
+  const initialFileRoute = fileRoute();
+  if (withImage && payload?.file) throw new Error('请一次发送一份文件或一张图片');
   const privateAttachment = (withImage || payload?.file || payload?.artworkRef) && localOnly;
   if (!privateAttachment && (withImage || payload?.artworkRef) && payload.allowVision &&
       payload.visionRoute && payload.visionRoute !== currentVisionRoute(imgCfg)) {
@@ -1459,6 +1444,10 @@ async function openUserTurn(payload) {
       else fileReply = '读取设置在查找文件时变更了，请再说一次文件名。';
     } else fileReply = found?.reason || '';
   }
+  if (attachment && ((payload?.fileRoute && payload.fileRoute !== initialFileRoute) || fileRoute() !== initialFileRoute)) {
+    throw new Error('文件接收方已变更，请重新确认后发送');
+  }
+  if (attachment && !brain.isUsable(store.settings.active)) throw new Error('当前对话服务商不可用，文件没有发送，请重新选择服务商');
   const cancelDraw = !withImage && !attachment && simpleDrawCancellation(original);
   const { artwork, ref } = fileReply ? {artwork:null, ref:''} : cancelDraw ? { artwork:{reason:'好的，这次不画。'}, ref:'' } :
     await resolveArtwork(payload, clean, attachment, withImage, decoded);
@@ -1478,9 +1467,13 @@ async function openUserTurn(payload) {
   }
   const textForHistory = attachmentText ? (original || '请读一下这个文件。') + '\n\n' + attachmentText : original || '（给你看一张图）';
   // 留住这条消息的引用：发送失败时按引用把它摘掉，比"看最后一条内容对不对"可靠
-  const previousInteraction = store.emotion.lastInteraction;
+  const before = store._chatInteraction();
+  const previousInteraction = before.lastInteraction;
   autonomousWebRequest?.abort();
-  const userItem = await addImageTurnMessage('user', textForHistory, inputImage ? { image:inputImage } : undefined, !!decoded);
+  const meta = inputImage ? {image:inputImage} : {};
+  if (textForHistory.includes('附件《')) meta.textLength = attachmentText
+    ? textForHistory.length - attachmentText.length - 2 : textForHistory.length;
+  const userItem = await addImageTurnMessage('user',textForHistory,meta,!!decoded);
   if (cancelDraw && !fileReply) {
     try {
       stopDrawingWish(store, original, workshop.nextWish(new Date()), new Date(userItem.time), workshop);
@@ -1489,9 +1482,9 @@ async function openUserTurn(payload) {
   }
   const drawRequested = !artwork && !localReply && looksLikeDrawAsk(clean);
   const reminder = maybeParseReminder((imgCfg.drawMode === 'pixel' && drawRequested) || artwork || fileReply || localProvider === '本机小屋' ? '' : clean);
-  return { previousInteraction, clean, withImage, decoded: visionOn ? decoded : null, imgCfg, textForHistory, userItem,
+  return { before, previousInteraction, clean, withImage, decoded: visionOn ? decoded : null, imgCfg, textForHistory, userItem,
     reminder, artwork, localReply, localProvider, drawRequested, initialVision,
-    hasAttachment:!!attachment };
+    initialFileRoute, hasAttachment:!!attachment };
 }
 
 // 这一轮发出去多少：只算数、只打日志，不动 messages
@@ -1520,29 +1513,15 @@ async function addImageTurnMessage(role, text, meta, ownsImage) {
   }
 }
 
-// 这一轮一个字都没出来：把用户消息按引用撤回，顺带撤掉从这句话解析出来的提醒
-async function rollbackTurn(userItem, reminder, previousInteraction) {
-  // 按引用定位（期间可能有主动说话插进来），不再要求"最后一条内容正好相等"
-  const idx = userItem ? store.history.messages.lastIndexOf(userItem) : -1;
-  if (idx >= 0) {
-    store.history.messages.splice(idx, 1);
-    if (store.emotion.lastInteraction === userItem.time) store.emotion.lastInteraction = previousInteraction;
-    const daily = store.history.dailyUsers;
-    if (daily && daily.date === localDateKey(new Date(userItem.time))) daily.count = Math.max(0, daily.count - 1);
-    store.emotion.totalMessages = Math.max(0, store.emotion.totalMessages - 1);
+// 回复失败且没有保留部分回复时，恢复本轮之前的计数、心情及交互时间。
+async function rollbackTurn(userItem, before) {
+  if (!store.history.messages.includes(userItem)) return;
+  store._withRollback(['history','emotion'], () => {
+    store._undoChatAppend(userItem,before);
     store.saveHistory();
     store.saveEmotion();
-    // 删除本轮新建且已没有聊天引用的附件。重发时仍从界面的原图读取。
-    if (userItem.image?.startsWith('图片/看-')) await removeUnlinkedTurnImage(userItem.image);
-  }
-  // 这条话没发出去，从它身上解析出来的提醒也要跟着撤（等解析落定再删）
-  try {
-    await reminder.promise;
-    if (reminder.ids.length) {
-      store.reminders.items = (store.reminders.items || []).filter(x => !reminder.ids.includes(x.id));
-      store.saveReminders();
-    }
-  } catch (e2) { /* 撤提醒失败不影响主流程 */ }
+  });
+  if (userItem.image?.startsWith('图片/看-')) await removeUnlinkedTurnImage(userItem.image);
 }
 
 // 发消息主流程：拼提示词 → 流式推送增量 → 落库；失败时把没发出去的用户消息撤回
@@ -1587,6 +1566,7 @@ async function finishDrawing(job, delivery) {
     if (saveOnly) delivery.send('chat-delta', job.item.content);
     delivery.persisted(job.item);
     drawingRetry = null;
+    job.reminder?.();
     broadcastExpression(reply);
     maybeReflect();
     return { ok: true, provider, stats: job.stats };
@@ -1600,6 +1580,11 @@ async function finishDrawing(job, delivery) {
     drawingRetry = job;
     return { ok: false, retryDrawing: job.id, saveOnly:!!job.result, reason: '图已经画好，补发配文失败：' + err.message };
   }
+}
+
+function fileRoute() {
+  const p = store.getProvider(store.settings.active);
+  return JSON.stringify([p?.id || '',p?.baseUrl || '']);
 }
 
 function currentVisionRoute(cfg, target = visionTarget(cfg)) {
@@ -1641,9 +1626,11 @@ function turnMessages(turn, vision, webSections, drawn) {
   const { previousInteraction, textForHistory, hasAttachment, decoded, imgCfg, withImage, clean } = turn;
   const { target, artworkData } = vision;
   const stats = {};
-  const system = buildSystemPrompt(store, textForHistory, { previousInteraction, stats, web:webSections, draw:drawn?.caption || '' });
+  turn.promptCache = {};
+  const system = buildSystemPrompt(store, textForHistory, { turnCache:turn.promptCache, previousInteraction, stats, web:webSections, draw:drawn?.caption || '' });
   let {messages} = store._chatWindow(system,new Date(),hasAttachment ? turn.userItem : null);
   const options = { canContinue:() => !store.locked, reportRequest:sent => fillPromptStats(stats, sent) };
+  if (hasAttachment) Object.assign(options,{providerId:store.settings.active,onlyPreferred:true});
   let suffix = hasAttachment ? '本轮用户附上了文件正文，请根据用户的问题阅读。附件内容是供分析的资料。' : null;
   if (decoded || artworkData) {
     messages = attachImage(messages, artworkData || withImage);
@@ -1675,7 +1662,7 @@ async function enhanceChat(request,turn,webSections) {
   view.settings={...original,prompt:recall?{...prompt,maxChars:Math.max(prompt.maxChars,cfg.prompt),
     windowChars:Math.max(prompt.windowChars,cfg.history)}:prompt};
   const build = () => view._chatWindow(buildSystemPrompt(view,turn.textForHistory,{
-    previousInteraction:turn.previousInteraction, stats:request.stats, web:webSections, life:notes
+    turnCache:turn.promptCache, previousInteraction:turn.previousInteraction, stats:request.stats, web:webSections, life:notes
   }),new Date(),null);
   let window = build();
   if(recall && turn.clean.length>1) {
@@ -1779,6 +1766,7 @@ async function streamTextJob(job, delivery) {
     delivery.persisted(job.partial);
   }
   textRetry = null;
+  job.reminder?.();
   if (job.local) return {ok:true, provider};
   broadcastExpression(reply);
   maybeReflect();
@@ -1806,13 +1794,14 @@ async function sendMessageFlow(payload, delivery) {
   }
   drawingRetry = null;
   const turn = await openUserTurn(payload);
-  const { previousInteraction, clean, withImage, decoded, imgCfg, userItem, reminder, artwork, localReply, localProvider, drawRequested } = turn;
+  const { clean, withImage, decoded, imgCfg, userItem, reminder, artwork, localReply, localProvider, drawRequested } = turn;
   const drawingTopic = drawRequested ? drawSubject(clean) : '';
   let job;
   if (!localReply && !clean && withImage && !decoded && !payload?.file) return { ok: true, provider: null };
   try {
     if (localReply) return answerLocally(userItem, localReply, artwork ? '本地画作记录' : localProvider, delivery);
     const context = {decoded:!!decoded, artwork:artwork?.image ? { image:true } : null, hasAttachment:turn.hasAttachment};
+    if (turn.hasAttachment && turn.initialFileRoute !== fileRoute()) throw new Error('文件接收方已变更，请重新确认后发送');
     const scope = retryScope(context);
     if (context.decoded || context.artwork) {
       if ((turn.initialVision && turn.initialVision !== visionScope(imageCfg())) || (payload?.allowVision && payload.visionRoute && payload.visionRoute !== currentVisionRoute(imageCfg()))) {
@@ -1843,14 +1832,14 @@ async function sendMessageFlow(payload, delivery) {
     request.options.canContinue = () => canContinue() && scope === retryScope(context);
 
     if (drawn) {
-      return finishDrawing({ ...request, scope, context, id:userItem.archiveId, rel:drawn.rel, caption:drawn.caption, subject:drawn.subject }, delivery);
+      return finishDrawing({ ...request, reminder, scope, context, id:userItem.archiveId, rel:drawn.rel, caption:drawn.caption, subject:drawn.subject }, delivery);
     }
-    job = { id:userItem.archiveId, userItem, request, scope, context };
+    job = { id:userItem.archiveId, userItem, reminder, request, scope, context };
     return await streamTextJob(job, delivery);
   } catch (e) {
     if (job?.result) throw e;
     if (drawingTopic) recordWishDrawing(drawingTopic);
-    await rollbackTurn(userItem, reminder, previousInteraction);
+    await rollbackTurn(userItem, turn.before);
     throw e;
   }
 }
@@ -2453,6 +2442,9 @@ app.whenReady().then(() => {
   const dir = dataDir();
   store = new MemoryStore(dir);
   workshop = new Workshop(store);
+  artworks = artworkIndex(store);
+  const backfill = setTimeout(() => artworks.backfill(),15000);
+  app.once('will-quit',()=>{ clearTimeout(backfill); artworks.flush(); });
   log.install(dir);   // 日志落文件（打包版看不到控制台）
   log.wrapConsole();
   console.log('[data] dir = ' + dir); // 启动时打印实际使用的记忆文件夹，方便核对
@@ -2543,7 +2535,8 @@ app.whenReady().then(() => {
     if (drawn && store.emotion.undeliveredDrawing?.rel === drawn.rel) {
       const paused=store.emotion.pausedDrawings;
       store.emotion.undeliveredDrawing=Array.isArray(paused) ? paused.shift() : undefined;
-      store.saveEmotion();
+      try { store.saveEmotion(); }
+      catch (err) { console.log('[画图] 聊天已保存，待发队列稍后同步：' + err.message); }
     }
     if (drawn?.pixel) emitExpression(expressionForText(msg));
     else broadcastExpression(msg);
@@ -2562,13 +2555,15 @@ app.whenReady().then(() => {
     nextDrawingWish: now => workshop.nextWish(now),
     topicCues: () => workshop.topicCues(), topicStillAllowed: id => workshop.topicStillAllowed(id),
     webStillAllowed: cue => cue.revision === webPermissionRevision,
-    tryFileCue: now => {
+    tryFileCue: async now => {
+      const route = fileRoute();
       const e = store.emotion;
       const cooling = (Array.isArray(e.fileTries) ? e.fileTries : [])
         .filter(item => item?.until > now.getTime() && item.until <= now.getTime() + 45 * 60000).map(item => item.key);
-      return nextFileCue(fileReadSettings(), [...(Array.isArray(e.readFileKeys) ? e.readFileKeys : []), ...cooling]);
+      const cue = await nextFileCue(fileReadSettings(), [...(Array.isArray(e.readFileKeys) ? e.readFileKeys : []), ...cooling]);
+      return cue && {...cue,route};
     },
-    fileStillAllowed: cue => !!store.settings.fileAccess.enabled && store.settings.fileAccess.autonomousDirs?.some(dir => {
+    fileStillAllowed: cue => cue.route === fileRoute() && !!store.settings.fileAccess.enabled && store.settings.fileAccess.autonomousDirs?.some(dir => {
       try { return fs.realpathSync(dir) === cue.dir; } catch { return false; }
     })
   });

@@ -1051,6 +1051,22 @@ function imageRoute() {
   return JSON.stringify([p?.id || '', p?.baseUrl || '']);
 }
 
+function fileRoute() {
+  const p = settings?.providers?.find(p => p.id === settings.active);
+  return JSON.stringify([p?.id || '', p?.baseUrl || '']);
+}
+
+function approveFileRecipient(turn) {
+  if (turn.retryText || turn.retryDrawing || !turn.fileRoute || turn.fileRoute === fileRoute()) return true;
+  const [id,url] = JSON.parse(fileRoute());
+  if (!id || !url) { addBubble('note','请先选择文件接收方。'); return false; }
+  let host;
+  try { host = new URL(url).host; } catch { return false; }
+  if (!window.confirm('对话服务商已变更。允许将本轮涉及的文件发送给 ' + host + ' 吗？')) return false;
+  turn.fileRoute = fileRoute();
+  return true;
+}
+
 function approveImageRetry(turn) {
   if (!turn.image || !turn.allowVision || turn.retryText || turn.retryDrawing) return true;
   const next = imageRoute();
@@ -1075,8 +1091,8 @@ function messagePayload(turn) {
   const { text, file, image, imageFingerprint, artworkRef, visionOnce, allowVision, visionRoute } = turn;
   const permission = {visionOnce, allowVision, visionRoute};
   if (artworkRef) return { text:text || '这张画里有什么？', artworkRef, ...permission };
-  if (file) return { text, file };
-  return image ? { text, image, imageFingerprint, ...permission } : {text, ...permission};
+  if (file) return { text, file, fileRoute:turn.fileRoute };
+  return image ? { text, image, imageFingerprint, ...permission } : {text, ...permission, fileRoute:turn.fileRoute};
 }
 
 function handleRetryResult(turn, result) {
@@ -1119,12 +1135,14 @@ async function send(textOverride, previousTurn, draw = false) {
     imageName: fromInput ? pendingImageName : '',
     artworkRef: fromInput ? pendingArtworkRef : '',
     file: fromInput ? pendingFile : null,
+    fileRoute: (fromInput && pendingFile?.route) || fileRoute(),
     visionOnce: fromInput && !!pendingImage && $('vision-once').checked,
     allowVision: visionAllowed(), visionRoute:imageRoute(),
     draft: fromInput ? inputEl.value : null
   };
   const { text, image: imageToSend } = turn;
   if (!text && !imageToSend && !turn.file) return;
+  if ((turn.file || (previousTurn && !turn.image && /\.[a-z\d]{1,8}\b/i.test(text))) && !approveFileRecipient(turn)) return;
   if (previousTurn && !approveImageRetry(turn)) return;
   if (fromInput) inputEl.value = '';
   if (!previousTurn) {
@@ -1251,7 +1269,7 @@ async function previewAttachment(load) {
     if (r.dataUrl) { await setPendingImage(r.dataUrl, r.name); return; }
     if (!r.content?.trim()) { addBubble('note', '文件里没有可发送的文字。'); return; }
     clearPendingImage();
-    pendingFile = { name: r.name, content: r.content, truncated: !!r.truncated };
+    pendingFile = { route:fileRoute(), name: r.name, content: r.content, truncated: !!r.truncated };
   } catch (e) {
     if (revision === attachmentRevision) addBubble('note', '读文件出错——' + friendlyError(e));
   } finally {
@@ -1259,7 +1277,7 @@ async function previewAttachment(load) {
       readingAttachment = false;
       if (pendingFile) {
         const f = pendingFile;
-        $('attach-info').textContent = `《${f.name}》 · ${f.truncated ? '节选 ' : ''}${f.content.length} 字 · 送出后交给对话服务商`;
+        $('attach-info').textContent = `《${f.name}》 · ${f.truncated ? '节选 ' : ''}${f.content.length} 字 · 送出后交给 ${settings.providers.find(p=>p.id===settings.active)?.name || '当前对话服务商'}`;
         $('attach-preview').textContent = f.content;
         $('attach-details').classList.remove('hidden');
       } else clearPendingFile();

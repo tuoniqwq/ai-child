@@ -95,7 +95,7 @@ async function reflectLife(s,brain,now=new Date(),stillIdle=()=>true) {
 }
 
 async function planContact(s,brain,cue,canContinue) {
-  if(!canUse(s,'outreach') || !canContinue() || ['file','web','topic','promise','todo','userPromise'].includes(cue?.type)) return '';
+  if(!canUse(s,'outreach') || !canContinue() || ['file','web','topic','promise','todo','userPromise','anniversary'].includes(cue?.type)) return '';
   const deadline=Date.now()+8000;
   const guard=()=>Date.now()<deadline && enabled(s,'outreach') && canContinue();
   const previous=(s.emotion.recentProactive||[]).slice(-5).map(e=>clean(e.message,80));
@@ -120,7 +120,7 @@ function roomActivity(s,room,now=new Date()) {
   if (!enabled(s,'room') || !room || s.locked) return null;
   const old=lifeOf(s).room;
   const age=+now-Date.parse(old?.time);
-  if (age>=0 && age<30*minute && (!old.id || room.items.some(item=>item.id===old.id && item.slot===old.slot))) return old;
+  if (typeof old?.text==='string' && old.text.trim() && age>=0 && age<30*minute && (!old.id || room.items.some(item=>item.id===old.id && item.slot===old.slot))) return old;
   const choices=[{text:'在地毯上散步'},...room.items.map(item=>({...item,text:activities[item.id]}))];
   const alternatives=choices.filter(item=>item.text!==old?.text);
   const pick=alternatives.length?alternatives:choices;

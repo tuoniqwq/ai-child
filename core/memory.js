@@ -94,6 +94,7 @@ function normalizeEmotion(raw) {
   d.reflectedCount = Number.isFinite(Number(d.reflectedCount)) ? Math.max(0, Math.round(Number(d.reflectedCount))) : 0;
   if (typeof d.mood !== 'string' || !d.mood.trim()) d.mood = DEFAULT_EMOTION.mood;
   if (!Array.isArray(d.timeline)) d.timeline = [];
+  if (d.life?.room && typeof d.life.room.text !== 'string') delete d.life.room;
   d.timeline = d.timeline.slice(); // 同上：别让多处共享 DEFAULT_EMOTION.timeline
   return d;
 }
@@ -768,6 +769,9 @@ class MemoryStore {
       catch (err) { for (const m of missing) delete m.archiveId; throw err; }
     }
     const item = { role, content, time: new Date().toISOString(), archiveId: randomUUID() };
+    if (role === 'user' && Number.isSafeInteger(meta?.textLength)) {
+      item.textLength = meta.textLength;
+    }
     if (role === 'user') {
       const date = localDateKey(new Date(item.time));
       let daily = this.history.dailyUsers;
@@ -896,7 +900,7 @@ class MemoryStore {
       const content = m.role === 'assistant' && generatedImagePath(m.image)
         ? '【我发出的画' + (m.drawingSubject ? '，画题：' + String(m.drawingSubject).slice(0, 100) : '') + '】' + (m.content || '')
         : m.role === 'user' && m !== current
-          ? withoutAttachment(m.content) : m.content;
+          ? withoutAttachment(m.content,m) : m.content;
       const len = String(content || '').length;
       const tk = estimateContentTokens(content);
       // 至少带一条：否则它连你刚说的话都看不到

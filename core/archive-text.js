@@ -153,6 +153,7 @@ function formatRecord(msg, occurrences) {
     image: typeof msg.image === 'string' ? msg.image.slice(0, 200) : '',
     subject: typeof msg.drawingSubject === 'string' ? msg.drawingSubject.replace(/[\r\n]/g, ' ').slice(0, 100) : ''
   };
+  if (Number.isSafeInteger(msg.textLength) && msg.textLength >= 0) meta.textLength = msg.textLength;
   if (typeof msg.archiveId === 'string' && msg.archiveId.length <= 100) meta.archiveId = msg.archiveId;
   const body = String(msg.content ?? '').split('\n').map(escapeTextLine).join('\n');
   return { marker, text: marker + '\n<!-- ai-child-meta:' + encode(JSON.stringify(meta)) + ' -->\n- '

@@ -226,6 +226,7 @@
     const walker = $('room-walker');
     const url = avatarImgs.idle?.dataUrl || '../assets/character/idle.png';
     if (walker.getAttribute('src') !== url) walker.src = url;
+    if (typeof activity?.text !== 'string') activity = null;
     const pos = activity && furniturePositions[activity.slot];
     $('room-activity').textContent=activity ? '它正在'+activity.text.replace(/^在/,'')+'。' : '';
     $('room-activity').classList.toggle('hidden',!activity);

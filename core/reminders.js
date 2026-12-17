@@ -1,4 +1,5 @@
 // reminders.js - 提醒：只有你说的话里出现"提醒/记得/叫我"这类词，才额外问模型解析时间
+const { validCalendarDay } = require('./util');
 const { Brain } = require('./brain');
 const { inQuietHours } = require('./proactive');
 
@@ -34,7 +35,10 @@ async function parseReminder(brain, text, now = new Date()) {
   if (!r || r.isReminder !== true) return null;
   const what = String(r.text || '').trim().slice(0, 100);
   if (!what) return null;
-  const due = new Date(String(r.dueAt || ''));
+  const stamp = String(r.dueAt || '').trim();
+  const date = stamp.match(/^(\d{4}-\d{2}-\d{2})(?=[Tt ]|$)/);
+  if (date && !validCalendarDay(date[1])) return null;
+  const due = new Date(stamp);
   if (isNaN(due.getTime())) return null;
   if (due.getTime() < now.getTime() - 60000) return null; // 过去的时间不建
   return { text: what, dueAt: due.toISOString() };

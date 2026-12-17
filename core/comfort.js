@@ -1,5 +1,5 @@
 // 增强功能独立计量。日常对话、原有的定时任务不依赖这份预算。
-const {localDateKey, sumTokens} = require('./util');
+const {localDateKey, sumTokens, withoutAttachment} = require('./util');
 const KEYS = ['recall','thought','outreach','detail','review','mood','interest','room','dream','polish','growth','canvas'];
 const MODES = {
   save:{budget:10000, history:4000, prompt:4400, art:900, strokes:24, interval:240},
@@ -80,7 +80,14 @@ function prepare(store,opts,body,baseline) {
       finish(added + Math.max(0,parts.completion-baseline.max_tokens));
   };
   if (incremental || extra.tokens) return null;
-  return usage => { const {total}=usageParts(usage); if(total) finish(total); };
+  return usage => {
+    const valid = n => (typeof n === 'number' || (typeof n === 'string' && n.trim())) &&
+      Number.isSafeInteger(Number(n)) && Number(n) >= 0;
+    const complete = valid(usage?.total_tokens) && Number(usage.total_tokens)>0 ||
+      valid(usage?.prompt_tokens) && valid(usage?.completion_tokens);
+    const {total} = usageParts(usage);
+    if (complete && total) finish(total);
+  };
 }
 
 function fresh(item,now,hours) {
@@ -93,7 +100,7 @@ function clean(text,n=120) {
 }
 function recent(s,count=12) {
   return s.history.messages.slice(-count).map(m=>
-    (m.role==='user'?'对方':'我')+'：'+clean(String(m.content||'').split(/附件《/)[0],120)).join('\n');
+    (m.role==='user'?'对方':'我')+'：'+clean(withoutAttachment(m.content,m),120)).join('\n');
 }
 function lines(s,now=new Date(),usedKeys) {
   const life = s.emotion.life || {};
@@ -125,6 +132,11 @@ function protectedText(text) {
 async function rewrite(s,brain,result,canContinue) {
   const text = result.reply;
   if (!canUse(s,'polish') || !canContinue() || text.length>400 || protectedText(text) || !needsRewrite(text)) return result;
+  // 只删明确的开场套话。包含具体偏好、称呼或事实时避免让模型改写。
+  const factual = /喜欢|讨厌|偏爱|最爱|名字|叫做|住在|来自|出生|记得|见过|去了|是[\p{L}]|[「『《“"]/u;
+  const plain = text.replace(/^(?:作为(?:一个)?(?:AI|助手|模型)|很高兴为你(?:服务|解答)|感谢你的(?:提问|分享))[，,。！!\s]+/i,'');
+  if (plain !== text && plain.length >= 5 && !needsRewrite(plain)) return {...result,reply:plain};
+  if (factual.test(text)) return result;
   const allowed=()=>canContinue() && enabled(s,'polish');
   try {
     const prompt='只润色以下闲聊，去掉客服腔和套话。保留原意、称呼、事实、语气，不新增问题、动作或承诺。只回改后的正文。说话习惯：'+
@@ -133,7 +145,7 @@ async function rewrite(s,brain,result,canContinue) {
     const {reply}=await brain.chat([{role:'user',content:prompt}],null,
       {extra:{key:'polish'},providerId:result.provider,onlyPreferred:true,canContinue:allowed,reportRequest:report=>{truncated=!!report.outputLimit;},outputLimit:500});
     const next=reply.trim();
-    if (allowed() && !truncated && next && next.length<=text.length+30 && !protectedText(next))
+    if (allowed() && !truncated && next && next.length<=text.length+30 && !protectedText(next) && !factual.test(next))
       return {...result, reply:next};
   } catch { /* 润色失败仍展示原话。 */ }
   return result;

@@ -86,7 +86,7 @@ async function* lines(handle, start, end) {
 
 // Old archives delimit by a localized header. Once a modern marker appears, header-like
 // lines inside the message are ordinary content. Unrecognized preamble is kept as text.
-async function* records(handle, start, end, modern, indexOnly) {
+async function* records(handle, start, end, modern, indexOnly, previews = false) {
   let current;
   for await (const line of lines(handle, start, end)) {
     const mark = MARKER.exec(line.text);
@@ -101,14 +101,17 @@ async function* records(handle, start, end, modern, indexOnly) {
       current.meta = archiveMeta(line.text);
       if (current.meta) continue;
     }
-    if (indexOnly && !current.previewDone) {
+    if (previews && !current.previewDone) {
       const head = !current.body.length ? HEADER.exec(line.text.slice(0, PREVIEW_CHARS+128)) : null;
       if (!current.body.length && head?.[2] !== '他') current.previewDone = true;
       else {
         const part = archiveTextLine(head ? head[3] : line.text.slice(0, PREVIEW_CHARS));
         const preview = (current.preview === undefined ? '' : current.preview+'\n') + part;
-        current.preview = preview.split('附件《',1)[0].slice(0, PREVIEW_CHARS);
-        current.previewDone = current.preview.length >= PREVIEW_CHARS || preview.includes('附件《');
+        const boundary = current.meta?.textLength;
+        const userText = Number.isSafeInteger(boundary) && boundary >= 0
+          ? preview.slice(0,boundary) : preview.split('附件《',1)[0];
+        current.preview = userText.slice(0,PREVIEW_CHARS);
+        current.previewDone = current.preview.length >= PREVIEW_CHARS || userText.length < preview.length;
       }
     }
     if (!indexOnly || !current.body.length) current.body.push(indexOnly ? line.text.slice(0, 256) : line.text);
@@ -150,7 +153,7 @@ function decodeRecord(record) {
   return item;
 }
 
-async function archiveIndex(store, selectedMonths, errors = new Map()) {
+async function archiveIndex(store, selectedMonths, errors = new Map(), previews = false) {
   let cache = indexes.get(store);
   if (!cache) { cache = new Map(); indexes.set(store, cache); }
   const dir = await archiveDir(store);
@@ -165,7 +168,7 @@ async function archiveIndex(store, selectedMonths, errors = new Map()) {
       const stat = await fs.promises.lstat(path.join(dir, name + '.md'));
       key = archiveFingerprint(stat);
       let page = cache.get(name);
-      if (page?.key === key) {
+      if (page?.key === key && (!previews || page.users || page.error)) {
         if (page.error) errors.set(name, page.error);
         else result.push(page);
         continue;
@@ -173,8 +176,8 @@ async function archiveIndex(store, selectedMonths, errors = new Map()) {
       file = await openMonth(store, name, dir);
       if (file) {
         key = archiveFingerprint(file.stat);
-        const rows = [], byMonth = new Map(), artworks = [], users = [];
-        for await (const r of records(file.handle, 0, file.stat.size, false, true)) {
+        const rows = [], byMonth = new Map(), artworks = [], users = previews ? [] : null;
+        for await (const r of records(file.handle, 0, file.stat.size, false, true, previews)) {
           const header = HEADER.exec(r.body[0] || '');
           const time = r.meta ? r.meta.time : header?.[1] || '';
           if (rows.length) rows[rows.length-1].end = r.pos;
@@ -349,16 +352,16 @@ async function archiveActivityDays(store, days) {
   }
   return found;
 }
-// 只按点名的关键词查找用户旧话的首行，不取附件正文或整月原文。
+// 首次回忆才建立跨行预览，之后复用大小写归一化结果。
 async function recallArchive(store, query, included = store._chatWindow?.('')?.included || new Set()) {
   const {tokenize}=require('./prompt');
   const words=tokenize(String(query).slice(0,120)).filter(w=>!['你还','还记','记得','之前','上次','以前','那次','我们','那个','什么','时候','说的'].includes(w)).slice(0,24);
   if (!words.length) return [];
   const best=[];
   const seen = new Set();
-  function consider(text,time) {
+  function consider(text,time,entry) {
     if (!text || !Number.isFinite(time) || seen.has(text)) return;
-    const lower=text.toLowerCase();
+    const lower=entry ? (entry.lower ??= text.toLowerCase()) : text.toLowerCase();
     const score=words.reduce((n,w)=>n+Number(lower.includes(w)),0);
     if (!score || best.length===4 && score<=best[3].score) return;
     seen.add(text);
@@ -370,13 +373,17 @@ async function recallArchive(store, query, included = store._chatWindow?.('')?.i
   const full = () => best.length === 4 && best[3].score === words.length;
   for (let i=store.history.messages.length-1; i>=0 && !full(); i--) {
     const item = store.history.messages[i];
-    if (item.role==='user' && !included.has(item))
-      consider(String(item.content||'').slice(0,PREVIEW_CHARS).split('附件《',1)[0].trim(),Date.parse(item.time));
+    if (item.role==='user' && !included.has(item)) {
+      const text = String(item.content || '').slice(0,PREVIEW_CHARS);
+      const preview = Number.isSafeInteger(item.textLength) && item.textLength >= 0
+        ? text.slice(0,item.textLength) : text.split('附件《',1)[0];
+      consider(preview.trim(),Date.parse(item.time));
+    }
   }
-  if (!full()) for (const {users} of (await archiveIndex(store)).reverse()) {
+  if (!full()) for (const {users} of (await archiveIndex(store,null,undefined,true)).reverse()) {
     for (let i=users.length-1; i>=0 && !full(); i--) {
       const item = users[i];
-      if (!includedIds.has(item.id)) consider(item.text,item.timestamp);
+      if (!includedIds.has(item.id)) consider(item.text,item.timestamp,item);
     }
     if (full()) break;
   }

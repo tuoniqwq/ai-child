@@ -61,9 +61,13 @@ function proactiveGate(store, now, cues) {
   return { ask: true, why: hasCue ? '有新的话题' : '隔够了，可以试一次' };
 }
 
+function silentReply(value) {
+  return /^(?:SILENT|false|null)[。.!！…\s]*$/i.test(String(value || '').trim());
+}
+
 function proactiveText(reply) {
   const text = String(reply || '').trim();
-  if (!text || /^(?:SILENT|false|null)$/i.test(text)) return '';
+  if (!text || silentReply(text)) return '';
   if (/^[{`\[]/.test(text) || /"wantToSpeak"\s*:/.test(text)) {
     const result = Brain.extractJSON(text);
     return result?.wantToSpeak === true && typeof result.message === 'string' ? result.message.trim() : '';
@@ -72,6 +76,7 @@ function proactiveText(reply) {
 }
 
 function similarMessage(a, b) {
+  if (String(a).trim() === String(b).trim()) return true;
   const clean = value => String(value || '').normalize('NFKC').toLowerCase().replace(/[\p{P}\p{S}\s]/gu, '');
   const x = clean(a), y = clean(b);
   if (!x || !y) return false;
@@ -130,7 +135,7 @@ function pendingDrawing(store, now, includePaused = false) {
     const key = subjectKey(subject), time = Date.parse(p.saidAt) || 0;
     if (due.has(p) && !drawingStopped(store, subject, p.saidAt, now, !includePaused) &&
         !(completed.get(key)?.time >= time) && !legacy.some(pic => pic.time >= time && pic.text.includes(subject))) {
-      return {subject, promise:p};
+      return {subject, time:p.saidAt, promise:p};
     }
     commitments.set(key, Math.max(commitments.get(key) || 0, time || Infinity));
   }
@@ -142,7 +147,7 @@ function pendingDrawing(store, now, includePaused = false) {
     const key = subjectKey(subject);
     if (completed.get(key)?.index > i || legacy.some(pic => pic.index > i && pic.text.includes(subject))) continue;
     if (commitments.get(key) >= (Date.parse(m.time) || 0)) continue;
-    return { subject };
+    return { subject, time:m.time };
   }
   return null;
 }
@@ -274,10 +279,33 @@ function blockedCueReason(store,hooks,cue) {
   return '';
 }
 
+// 投递已经完成。只补写本地状态，写盘失败不能重发同一条消息。
+function rememberDelivery(store, cue, wish, recent, keyOf, message, reason, save) {
+  store.emotion.recentProactive = [...recent, {
+    time:new Date().toISOString(), message:message.slice(0,240), cue:cue ? keyOf(cue) : ''
+  }].slice(-8);
+  if (cue?.type === 'file') save('saveEmotion', () => markSharedFile(store, cue.key));
+  if (cue?.type === 'draw' && wish?.promise && subjectKey(cue.drawn?.subject) === subjectKey(wish.subject)) {
+    wish.promise.done = true;
+    save('savePromises');
+  }
+  save('saveEmotion', () => store.addEvent('proactive', reason || '主动说了一句'));
+}
+
 // 返回 { stop, tickNow }：tickNow 给托盘里的"现在试着说一句"和排查用
 function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
   let running = false; // 互斥：托盘手动触发撞上定时那一次时，别同时问两遍模型
   let stopped = false;
+  const pendingSaves = new Set();
+  function saveDeliveryState(method, action = () => store[method]()) {
+    try {
+      action();
+      pendingSaves.delete(method);
+    } catch (err) {
+      pendingSaves.add(method);
+      log('[冒泡] 消息已发送，状态暂未保存：' + err.message);
+    }
+  }
   const tick = async () => {
     if (stopped) return '主动消息循环已停止';
     if (store.locked) return '正在切换记忆';
@@ -285,6 +313,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
     running = true;
     try {
       const now = new Date();
+      for (const method of [...pendingSaves]) saveDeliveryState(method);
       repairClock(store, now);
       if (typeof store.expirePromises === 'function') store.expirePromises(now);
       if (!store.settings.proactive) return '设置里的主动联系已关闭';
@@ -316,7 +345,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
         const {index, selected} = choice;
         wish = choice.wish;
         if (selected) {
-          try { source = await selected(now, wish?.subject || ''); }
+          try { source = await selected(now, wish?.subject || '',wish?.time); }
           catch { log('[冒泡] 本轮工具不可用，继续尝试文字聊天'); }
         }
         const blockedAfterTool = unavailable();
@@ -356,26 +385,22 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
         const canContinue = () => !unavailable() && !cueBlocked();
         const plan=await hooks.planContact?.(store,brain,cue,canContinue);
         if(!canContinue()) return unavailable() || cueBlocked();
-        if(/^SILENT[。.!！]?$/i.test(plan || '')) return '这次没有合适的新话题';
+        if(silentReply(plan)) return '这次没有合适的新话题';
         if(plan) list.push({type:'plan',text:plan});
-        const { reply } = await brain.chat([{ role: 'user', content: buildProactivePrompt(store, now, list) }], null, { canContinue });
+        const options = {canContinue};
+        if (cue?.type === 'file') Object.assign(options,{providerId:store.settings.active,onlyPreferred:true});
+        const { reply } = await brain.chat([{ role: 'user', content: buildProactivePrompt(store, now, list) }], null, options);
         const blockedAfterReply = unavailable() || cueBlocked();
         if (blockedAfterReply) return blockedAfterReply;
         message = proactiveText(reply);
-        if (!message || recent.some(e => similarMessage(message, e.message))) {
+        if (!message || silentReply(message) || recent.some(e => similarMessage(message, e.message))) {
           log('[冒泡] 跳过空白或重复消息');
           return '这次没有新的合适内容';
         }
       }
       if (await deliver(message, cue) === false) return '本轮还没有投递成功';
-      if (cue?.type === 'file') markSharedFile(store, cue.key);
+      rememberDelivery(store,cue,wish,recent,keyOf,message,reason,saveDeliveryState);
       log('[冒泡] 已发送' + (cue?.type === 'draw' ? '图片' : '文字'));
-      if (cue?.type === 'draw' && wish?.promise && subjectKey(cue.drawn?.subject) === subjectKey(wish.subject)) {
-        wish.promise.done = true;
-        store.savePromises();
-      }
-      store.emotion.recentProactive = [...recent, { time: new Date().toISOString(), message: message.slice(0, 240), cue: cue ? keyOf(cue) : '' }].slice(-8);
-      store.addEvent('proactive', reason || '主动说了一句');
     } catch (e) {
       log('[冒泡] 评估失败（静默，下轮再试）：' + e.message);
       return '这次评估失败，稍后会再试';

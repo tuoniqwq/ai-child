@@ -2,8 +2,7 @@
 // 从 main.js 拆出来的第一片：通道名与参数一个不改，只把"主进程才知道的东西"从 ctx 注入
 const fs = require('fs');
 const path = require('path');
-const { readPackEntry } = require('../core/pack');
-const { MAX_PACK_BYTES } = require('../core/pack');
+const { readPackEntry, MAX_PACK_BYTES } = require('../core/pack');
 const { archiveName } = require('../core/archive-text');
 
 function register(ctx) {
@@ -81,7 +80,7 @@ function register(ctx) {
         cancelId: 1,
         title: '这个包里有些话像"指令"',
         message: '里面有 ' + sus.length + ' 处像是在让它忽略设定或按别人说的做',
-        detail: '前几条：\n' + sus.slice(0, 3).map(x => '· ' + x).join('\n') + '\n\n它没有对外发消息的能力，最多是话术被带偏。你确认是自己导出的包可以继续。'
+        detail: '前几条：\n' + sus.slice(0, 3).map(x => '· ' + x).join('\n') + '\n\n这些文字可能影响回复和主动选题。开启联网时还可能影响搜索内容。请只导入来源可信的记忆包。'
       };
       const ans2 = await askBox(ask2);
       if (ans2.response !== 0) return { ok: false, canceled: true };

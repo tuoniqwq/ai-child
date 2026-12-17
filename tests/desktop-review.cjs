@@ -7,7 +7,7 @@ const pkg = process.env.CHILD_TEST_PACKAGE;
 const auditMode = process.env.CHILD_TEST_AUDIT_MODE || '';
 const ActualDate = Date;
 let fixtureNow = new ActualDate(2026,11,15,9).getTime();
-if (auditMode === 'quota' || auditMode === 'pet-note' || auditMode === 'paused-art') {
+if (auditMode === 'quota' || auditMode === 'pet-note' || auditMode === 'paused-art' || auditMode === 'same-art') {
   global.Date = class extends ActualDate {
     constructor(...args) { super(...(args.length ? args : [fixtureNow])); }
     static now() { return fixtureNow; }
@@ -56,7 +56,7 @@ const server=http.createServer((req,res)=>{
     const image=body.messages?.some(m=>Array.isArray(m.content)&&m.content.some(part=>part.type==='image_url'));
     const pixel=body.messages?.some(m=>typeof m.content==='string'&&/(?:128×128|256×256|512×512)像素画/.test(m.content))||false;
     const requestText = lastUserText;
-    calls.push({draw,image,pixel,max:body.max_tokens,...(auditMode==='review-047'?{route:req.url}:{})});
+    calls.push({draw,image,pixel,max:body.max_tokens,...(['review-047','review-051'].includes(auditMode)?{route:req.url}:{})});
     if (pixel) pixelPrompts.push(body.messages[0].content);
     const send=()=>{
       if(auditMode==='review-049'){
@@ -69,7 +69,7 @@ const server=http.createServer((req,res)=>{
         res.writeHead(200,{'Content-Type':'application/json'});
         res.end(JSON.stringify({choices:[{message:{content}}],usage:{prompt_tokens:100,completion_tokens:50}}));return;
       }
-      if (['review-046','review-047'].includes(auditMode) && typeof requestText === 'string') {
+      if (['review-046','review-047','review-051'].includes(auditMode) && typeof requestText === 'string') {
         if (requestText.includes('isReminder')) {
           reminderCalls++;
           const content=JSON.stringify({isReminder:true,text:'喝水',dueAt:new Date(Date.now()+3600000).toISOString()});
@@ -179,9 +179,28 @@ server.listen(0,'127.0.0.1',async()=>{try {
     save('emotion.json',{...read('emotion.json'),undeliveredDrawing:{rel,subject:'小猫',started:pixelAgo,caption:'暂停的小猫'},
       drawingStops:[{key:image.subjectKey('小猫'),before:+now,until:+now+4*3600000}]});
   }
+  if (auditMode === 'same-art') {
+    settings.onboarded=true;
+    const rel='图片/像素画-等待.png';
+    fs.copyFileSync(path.join(data,oldPixel),path.join(data,rel));
+    const old=new Date(+now-120*60000).toISOString();
+    save('emotion.json',{...read('emotion.json'),lastDrawTry:old,lastDrawSubject:'小鸟',
+      undeliveredDrawing:{rel,subject:'小鸟',started:old,caption:'原来的小鸟'},
+      drawingStops:[{key:'小鸟',before:+now-3600000,until:+now+3*3600000}]});
+    save('chat-history.json',{messages:[{role:'assistant',content:'我想画一只小鸟给你看。',time:new Date(+now-1800000).toISOString()}]});
+  }
   if (auditMode === 'quota') settings.image.maxPerDay = 1;
   if (['review-046','review-047'].includes(auditMode)) {settings.onboarded=true;settings.proactive=false;}
-  if (auditMode === 'review-047') settings.providers.push({...settings.providers[0],id:'other',name:'备用',baseUrl:'http://127.0.0.1:'+server.address().port+'/other/v1'});
+  if (auditMode === 'review-051') {
+    settings.onboarded=true;
+    settings.proactive=false;
+    settings.web.enabled=true;
+    save('emotion.json',{...read('emotion.json'),mood:'有点别扭',sulkSince:pixelAgo});
+    save('reminders.json',{items:Array.from({length:200},(_,i)=>({
+      id:'old-'+i,done:i===0,text:'已有'+i,dueAt:new Date(+now+86400000).toISOString()
+    }))});
+  }
+  if (['review-047','review-051'].includes(auditMode)) settings.providers.push({...settings.providers[0],id:'other',name:'备用',baseUrl:'http://127.0.0.1:'+server.address().port+'/other/v1'});
   if (auditMode === 'pet-note') {
     settings.image.autonomous = false;
     settings.pet = { enabled:true, size:160 };
@@ -208,6 +227,47 @@ server.listen(0,'127.0.0.1',async()=>{try {
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if(auditMode==='review-051') {
+    const send=payload=>js("window.child.sendMessage("+JSON.stringify(payload)+").catch(e=>({error:String(e)}))");
+    const file={name:'样本.txt',content:'本机测试正文'};
+    fail=true;
+    assert.ok((await send('明天提醒我拿包裹')).error);
+    assert.equal(reminderCalls,1);
+    assert.equal(read('reminders.json').items.length,200);
+    assert.equal(read('reminders.json').items[0].id,'old-0');
+    assert.equal(read('emotion.json').sulkSince,pixelAgo);
+    assert.equal(read('emotion.json').mood,'有点别扭');
+    assert.ok(calls.some(c=>c.route.includes('other')));
+    report.rollbackAndTextFallback=true;
+    const before=calls.length;
+    assert.ok((await send({file,text:'不要把附件发给模型'})).ok);
+    assert.equal(calls.length,before);
+    assert.ok(!JSON.stringify(read('chat-history.json')).includes(file.content));
+    assert.ok((await send({file,text:'阅读'})).error);
+    assert.equal(calls.length,before+1);
+    assert.ok(!calls.at(-1).route.includes('other'));
+    report.fileIsolation=true;
+    fail=false;
+    await send('不需要联网，解释 https://example.invalid');
+    assert.equal(calls.length,before+2);
+    await send('润色原文\n附件《说明》\n桂花树在窗外');
+    assert.ok(JSON.stringify(lastRequest).includes('桂花树在窗外'));
+    report.literalAndWeb=true;
+    await js("pendingFile={route:fileRoute(),name:'样本.txt',content:'独立测试正文'};true");
+    await js("window.child.setActiveProvider('other').then(()=>{settings.active='other';window.confirm=()=>false})");
+    const n=calls.length;
+    await js("send()");
+    assert.equal(calls.length,n);
+    assert.ok(await js('!!pendingFile'));
+    await js("window.confirm=()=>true;send()");
+    assert.equal(calls.length,n+1);
+    assert.match(calls.at(-1).route,/other/);
+    assert.ok(JSON.stringify(lastRequest).includes('独立测试正文'));
+    await send('继续');
+    assert.ok(!JSON.stringify(lastRequest).includes('独立测试正文'));
+    report.confirmChangedRecipient=true;
+    server.close();return finish();
+  }
   if(auditMode==='review-050') {
     assert.ok(read('emotion.json').life.room.text);
     assert.equal(calls.length,0);
@@ -458,6 +518,25 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.equal(calls.length,1);
     report.topicThroughExistingLoop=true;report.petNoteSnoozeAndRead=true;
     report.petNoteHighlightsOriginal=true;
+    server.close();return finish();
+  }
+  if(auditMode==='same-art'){
+    const rel='图片/像素画-等待.png', original=fs.lstatSync;
+    fs.lstatSync=function(file,...args){
+      if (file===path.join(data,rel)) throw Object.assign(Error('模拟暂时占用'),{code:'EBUSY'});
+      return original.call(fs,file,...args);
+    };
+    try { await js("window.child.proactiveNow()"); } finally { fs.lstatSync=original; }
+    assert.equal(read('chat-history.json').messages.at(-1).drawingSubject,'小鸟');
+    assert.notEqual(read('chat-history.json').messages.at(-1).image,rel);
+    assert.equal(read('emotion.json').undeliveredDrawing.rel,rel);
+    fixtureNow+=5*3600000;
+    await js("window.child.proactiveNow()");
+    fixtureNow+=5*3600000;
+    await js("window.child.proactiveNow()");
+    assert.equal(read('chat-history.json').messages.at(-1).image,rel);
+    assert.equal(calls.filter(c=>c.pixel).length,1);
+    report.sameSubjectAndBusyRetry=true;
     server.close();return finish();
   }
   if(auditMode==='paused-art'){

@@ -232,7 +232,7 @@
       <p class="welcome-step">1）在 <b>⚙ 设置</b> 里添加一家能用的服务商，填上钥匙——没有它，孩子说不了话。</p>
       <p class="welcome-step">2）点右上角 <b>取名</b>，给它一个名字，它会回应你。</p>
       <p class="welcome-step">3）随便说一句话。它是从一张白纸开始的，性格会慢慢长出来。</p>
-      <p class="hint">上网、读本机文件、朗读都在 ⚙ 里，默认全部关闭；你不同意，它碰不到外面。</p>
+      <p class="hint">上网和朗读默认关闭。你可以自己选文件发送。默认没有授权目录，主动阅读需要在 ⚙ 里单独设置。</p>
       <div class="modal-actions">
         <button id="welcome-settings" class="primary">去设置</button>
         <button id="welcome-ok">知道了</button>
@@ -355,7 +355,7 @@
         <label>单个文件最大（KB）</label>
         <input type="number" id="set-file-maxkb" min="1" max="1024">
       </div>
-      <p class="hint">点 📎 或拖入文件，只授权这一个附件。支持文本、代码、PDF、Word、Excel、PowerPoint 等常见文档，也可以选图片。手动文档上限 16 MB，每次最多发送 8000 字，可先预览并附上问题。</p>
+      <p class="hint">点 📎 或拖入文件，只授权这一个附件。支持文本、代码、PDF、Word、Excel、PowerPoint 等常见文档，也可以选图片。文件正文只交给当前选定的对话服务商，失败时不会自动换一家。手动文档上限 16 MB，每次最多发送 8000 字，可先预览并附上问题。</p>
 
       <div id="auto-dir-list"></div>
       <button id="btn-add-auto-dir" class="mini">添加主动阅读文件夹</button>

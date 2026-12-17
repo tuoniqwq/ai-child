@@ -89,6 +89,11 @@ function ownsBackup(dir) {
     return Array.isArray(settings.providers) && typeof settings.active === 'string' && !!settings.backup;
   } catch { return false; }
 }
+function ownsTemporaryBackup(dir) {
+  const marker = path.join(dir, '.ai-child-work.tmp');
+  const stat = statOrNull(marker);
+  return stat?.isFile() && stat.size === 1 && fs.readFileSync(marker,'utf8') === '1';
+}
 function recoverBackups(root, shared, log) {
   const safeRoot = fs.realpathSync(root);
   for (const entry of fs.readdirSync(safeRoot, { withFileTypes:true })) {
@@ -101,7 +106,7 @@ function recoverBackups(root, shared, log) {
         const dest = path.join(safeRoot, name);
         if (!statOrNull(dest)) fs.renameSync(dir, dest);
         else if (ownsBackup(dest)) fs.rmSync(dir, { recursive:true });
-      } else if (!shared && TEMP_NAME.test(entry.name) && Date.now() - fs.lstatSync(dir).mtimeMs >= STALE_TEMP_MS) {
+      } else if (!shared && TEMP_NAME.test(entry.name) && Date.now() - fs.lstatSync(dir).mtimeMs >= STALE_TEMP_MS && ownsTemporaryBackup(dir)) {
         fs.rmSync(dir, { recursive:true });
       }
     } catch (err) { log('[备份] 暂时无法清理 ' + entry.name + '：' + err.message); }
@@ -117,7 +122,10 @@ function publish(root, date, keep, fill, log, shared = false) {
   }
   const stage = fs.mkdtempSync(path.join(root, '.writing-'));
   try {
+    const marker = path.join(stage, '.ai-child-work.tmp');
+    fs.writeFileSync(marker,'1',{flag:'wx'});
     fill(stage, dest);
+    fs.unlinkSync(marker);
     fs.writeFileSync(path.join(stage, '.ai-child-backup'), '1');
     if (statOrNull(dest)) fs.renameSync(dest, prior);
     let published = false;
