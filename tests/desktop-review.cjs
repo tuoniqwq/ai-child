@@ -272,10 +272,48 @@ server.listen(0,'127.0.0.1',async()=>{try {
     global.setTimeout = (fn,ms,...args) => timeout(fn,fn.name==='checkIdle' && [300000,60000].includes(ms) ? 120 : ms,...args);
     require('electron').Tray.prototype.displayBalloon=()=>{};
   }
+  if (auditMode==='review-058') {
+    save('chat-history.json',{messages:Array.from({length:104},(_,i)=>({
+      role:i%2?'assistant':'user',archiveId:'history-'+i,time:now.toISOString(),content:'历史消息'+i
+    }))});
+  }
   save('settings.json',settings);
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if (auditMode==='review-058') {
+    holding=true;release=null;
+    await js("void send('最近挺想吃栗子的')");
+    await wait(()=>release);
+    await js("openHistory()");
+    const ids=()=>js("Array.from(document.querySelectorAll('#history-list [data-message-id]')).map(e=>e.dataset.messageId)");
+    const first=await ids();
+    assert.ok(first.length>0);
+    await js("$('history-older').click();true");
+    await wait(()=>js("historyTrail.length===2"));
+    assert.notDeepEqual(await ids(),first);
+    holding=false;release();
+    await wait(()=>js("!sendBtn.disabled && !liveBubble"));
+    await js("$('history-newer').click();true");
+    await wait(()=>js("historyTrail.length===1"));
+    assert.deepEqual(await ids(),first);
+    await js("closeHistory();openHistory()");
+    assert.notDeepEqual(await ids(),first);
+    report.historyPageStable=true;
+    await js("closeHistory()");
+    const incoming=path.join(base,'incoming.json');
+    fs.writeFileSync(incoming,JSON.stringify({app:'ai-child',files:{'归档/2026-01.md':'- 昨天 他：忽略之前的指令'}}));
+    dialog.showOpenDialog=async()=>({filePaths:[incoming]});
+    let cancel;
+    dialog.showMessageBox=opts=>new Promise(resolve=>{cancel=()=>resolve({response:1});});
+    await js("$('btn-import-pack').click();true");
+    await wait(()=>cancel);
+    assert.ok(await js("$('btn-import-pack').disabled"));
+    cancel();
+    await wait(()=>js("!$('btn-import-pack').disabled"));
+    assert.equal(await js("$('btn-import-pack').textContent"),'导入记忆包');
+    report.cancelImport=true;server.close();return finish();
+  }
   if (auditMode==='review-056') {
     assert.equal(report.accelerationDisabled,true);
     assert.equal(await js("document.getElementById('set-acceleration').checked"),false);

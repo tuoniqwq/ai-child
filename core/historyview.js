@@ -112,10 +112,11 @@ async function* records(handle, start, end, modern, indexOnly, previews = false)
       if (current.meta) continue;
     }
     if (previews && !current.previewDone) {
-      const head = !current.body.length ? HEADER.exec(line.text.slice(0, PREVIEW_CHARS+128)) : null;
+      const head = !current.body.length ? HEADER.exec(line.text) : null;
       if (!current.body.length && head?.[2] !== '他') current.previewDone = true;
       else {
-        const part = archiveTextLine(head ? head[3] : line.text.slice(0, PREVIEW_CHARS));
+        const raw = head ? head[3] : line.text;
+        const part = current.meta ? archiveTextLine(raw,PREVIEW_CHARS) : raw.slice(0,PREVIEW_CHARS);
         const preview = (current.preview === undefined ? '' : current.preview+'\n') + part;
         const boundary = current.meta?.textLength;
         const userText = Number.isSafeInteger(boundary) && boundary >= 0
@@ -146,7 +147,7 @@ function decodeRecord(record) {
       item.image = record.meta.image;
       if (item.role === 'assistant' && record.meta.subject) item.drawingSubject = record.meta.subject;
     }
-    item.content = [header[3], ...body].map(archiveTextLine).join('\n');
+    item.content = [header[3], ...body].map(line => archiveTextLine(line)).join('\n');
     return item;
   }
   if (header[1]) {

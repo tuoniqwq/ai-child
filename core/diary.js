@@ -45,11 +45,14 @@ function writeMarkdown(store, entry) {
   if (store.locked) return;
   const dir = path.join(store.dir, '日记');
   fs.mkdirSync(dir, { recursive: true });
-  const sameDay = (store.diary.entries || [])
-    .filter(e => e && e.date === entry.date)
-    .sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
-  const list = sameDay.length ? sameDay : [entry];
+  const sameDay = (store.diary.entries || []).filter(e => e && e.date === entry.date);
   const legacyVoices = (store.monologue?.items || []).filter(note => note?.date === entry.date);
+  const text = diaryMarkdown(sameDay.length ? sameDay : [entry], legacyVoices);
+  fs.writeFileSync(path.join(dir, `${entry.date}.md`), text, 'utf8');
+}
+
+function diaryMarkdown(entries, legacyVoices = []) {
+  const list = entries.slice().sort((a,b) => String(a.time || '').localeCompare(String(b.time || '')));
   const blocks = list.map((e, index) => {
     // 老数据/手改过的文件可能没有 time：直接 new Date(undefined).toLocaleString() 会写 "Invalid Date"
     const t = new Date(e.time);
@@ -76,7 +79,7 @@ function writeMarkdown(store, entry) {
       ''
     ].filter(l => l !== '').join('\n');
   });
-  fs.writeFileSync(path.join(dir, `${entry.date}.md`), blocks.join('\n---\n\n') + '\n', 'utf8');
+  return blocks.join('\n---\n\n') + '\n';
 }
 
 // 只有缺少日记且没有已知聊天或活动的一天，才补无正文占位。
@@ -233,4 +236,4 @@ function startDiaryLoop(store, brain, log = console.log) {
   return () => { clearInterval(timer); clearTimeout(kick); };
 }
 
-module.exports = { DEFAULT_DIARY_CFG, localDateKey, todayUserMessages, diaryPlan, writeDiary, startDiaryLoop, fillMissingDays, fillArchivedDiaryGaps };
+module.exports = { DEFAULT_DIARY_CFG, localDateKey, todayUserMessages, diaryPlan, writeDiary, diaryMarkdown, startDiaryLoop, fillMissingDays, fillArchivedDiaryGaps };

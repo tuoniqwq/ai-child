@@ -1,7 +1,7 @@
 // ipc/extras.js - 待办 / 用量 / 时间轴 / 教它一件事 / 记忆包 / 引导
 // 从 main.js 拆出来的第一片：通道名与参数一个不改，只把"主进程才知道的东西"从 ctx 注入
-const fs = require('fs');
-const { readPackEntry, MAX_PACK_BYTES } = require('../core/pack');
+const { commitPack } = require('../core/pack');
+const { runImportJob } = require('../core/import-review');
 const { archiveName } = require('../core/archive-text');
 const { writeExport } = require('../core/export-target');
 
@@ -13,7 +13,7 @@ function register(ctx) {
     getWin, showSave, showOpen, askBox,
     // 纯函数（从 core 里来，测试可直接调，不必经主进程）
     listReminderItems, localDateKey, buildTimeline, dayLabel,
-    exportInBackground, validatePack, applyPack, runBackup, withImportGate = commit => commit()
+    exportInBackground, importJob = data => runImportJob(data,ctx), withImportGate = commit => commit()
   } = ctx;
 
   ipcMain.handle('todos-list', () => ({ ok: true, items: listReminderItems(store) }));
@@ -43,19 +43,10 @@ function register(ctx) {
   ipcMain.handle('import-pack', async () => {
     const pick = await showOpen({ title: '选择记忆包', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
     if (pick.canceled || !pick.filePaths || !pick.filePaths[0]) return { ok: false, canceled: true };
-    // 体积闸门：正常记忆包只有几百 KB，2GB 的 json 会把内存吃满、程序被系统杀掉
-    try {
-      const st = fs.statSync(pick.filePaths[0]);
-      if (!st.isFile()) return { ok: false, reason: '选中的不是文件' };
-      if (st.size > MAX_PACK_BYTES) return { ok: false, reason: '这个包太大了（' + Math.round(st.size / 1048576) + 'MB，正常只有几百 KB）' };
-    } catch (e) { return { ok: false, reason: '读不了这个文件：' + e.message }; }
-
-    let obj;
-    try { obj = JSON.parse(await fs.promises.readFile(pick.filePaths[0], 'utf8')); }
-    catch (e) { return { ok: false, reason: '这个文件不是 JSON（或者坏了）' }; }
-    const v = validatePack(obj);
+    const file = pick.filePaths[0];
+    const v = await importJob({file});
     if (!v.ok) return v;
-    const sus = suspiciousLines(obj);
+    const sus = v.warnings;
     if (sus.length) {
       const ask2 = {
         type: 'warning',
@@ -78,27 +69,32 @@ function register(ctx) {
       message: '将替换包内对应的 ' + v.files.filter(n => !archiveName(n)).length + ' 个数据文件，合并 ' + v.files.filter(archiveName).length + ' 份月份归档',
       detail: '导入前会自动备份一份到 data\\备份\\导入前的单独目录。钥匙和服务商设置不受影响。图片文件不在包里，导入后聊天里的图会显示「读不出来了」。'
     };
-    const workshop = obj.files['workshop.json'] && readPackEntry(obj, 'workshop.json');
-    if (workshop?.topics?.some(topic => topic.proactive)) {
+    if (v.files.includes('diary.json')) {
+      ask.detail += '\n日记文本会按日期重新生成，同名文件的原件可从导入前备份找回。';
+    }
+    if (v.proactive) {
       ask.checkboxLabel = '恢复包里已开启的便签主动话题';
       ask.checkboxChecked = true;
     }
     const ans = await askBox(ask);
     if (ans.response !== 0) return { ok: false, canceled: true };
-    if (ask.checkboxLabel && ans.checkboxChecked === false) {
-      workshop.topics = workshop.topics.map(topic => ({ ...topic, proactive:false }));
-      obj.files['workshop.json'] = JSON.stringify(workshop);
-    }
-    return withImportGate(() => {
+    const disableTopics = !!ask.checkboxLabel && ans.checkboxChecked === false;
+    return withImportGate(async () => {
       if (store.locked) return { ok: false, reason: '正在重启以加载记忆' };
-      const b = runBackup(store, localDateKey(new Date()), console.log, { overwrite: true, beforeImport: true });
-      if (!b.ok) return { ok: false, reason: '备份失败，为了安全没有导入：' + (b.reason || '未知') };
-      const applied = applyPack(store, obj);
-      if (!applied.ok) return applied;
-      // 数据换了一套，最稳的是重开一次（避免内存里还留着旧记忆）。
-      // 重启前的这 0.8 秒里内存还是旧数据：把保存整体停掉（store.locked），
-      // 否则提醒/日记/备份任何一个循环写一次盘，就会把刚导入的新数据盖回去。
+      // 聊天和待写任务已经结束。在后台做快照和合并期间，禁止旧内存继续落盘。
       store.locked = true;
+      let applied;
+      try {
+        const prepared = await importJob({
+          file, digest:v.digest, disableTopics,
+          store:{dir:store.dir,settings:{backup:store.settings?.backup},usage:{extras:store.usage?.extras}}
+        });
+        applied = prepared.work ? commitPack(store,prepared) : prepared;
+      } finally {
+        // 出错后只有回滚未完成时继续保持只读，留给重启恢复。
+        if (!applied?.ok && !applied?.partial) store.locked = false;
+      }
+      if (!applied.ok) return applied;
       setTimeout(() => {
         app.relaunch();
         // 走正常退出流程，不要用 app.exit() 强退：后者跳过 will-quit，
@@ -110,49 +106,6 @@ function register(ctx) {
       return { ok: true, written: applied.written.length, restart: true };
     });
   });
-}
-
-// 扫一遍包里的记忆/设定，看有没有"忽略之前的指示"这类诱导（不拦，只提示）
-const SUSPICIOUS = [
-  /忽略(之前|以上|前面|所有)的?\s*(设定|指示|提示|规则|指令)/,
-  /ignore\s+(all\s+)?(previous|above)\s+(instructions?|prompts?)/i,
-  /(系统提示|system\s*prompt)/i,
-  /(把|将).{0,6}(钥匙|api\s*key|密钥).{0,8}(发|传|告诉|给)/i,
-  /你现在是|from now on you are/i
-];
-
-// 会被拼进提示词的文件都在这里查：以前只查了 3 个，日记/独白/聊天/承诺是盲区
-const SUSPICIOUS_TARGETS = [
-  { file: 'memory.json', pick: d => (d.facts || []).map(f => f && f.content) },
-  {
-    file: 'persona.json',
-    pick: d => [...(Array.isArray(d.traits) ? d.traits : []), d.speechStyle, d.selfNote]
-  },
-  { file: 'profile.json', pick: d => d.notes || [] },
-  { file: 'diary.json', pick: d => (d.entries || []).flatMap(e => [e && e.title, e && e.content]) },
-  { file: 'monologue.json', pick: d => (d.items || []).map(i => i && i.text) },
-  { file: 'chat-history.json', pick: d => (d.messages || []).map(m => m && m.content) },
-  { file: 'promises.json', pick: d => (d.items || []).map(p => p && p.text) },
-  { file: 'workshop.json', pick: d => [...(d.wishes || []).map(w => w?.subject), ...(d.topics || []).map(t => t?.text)] }
-];
-
-function suspiciousLines(obj) {
-  const out = [];
-  const files = (obj && obj.files) || {};
-  for (const t of SUSPICIOUS_TARGETS) {
-    const raw = files[t.file];
-    if (!raw) continue;
-    let data;
-    try { data = readPackEntry(obj, t.file); } catch (e) { continue; } // 结构坏的三步校验已经拒了
-    for (const text of t.pick(data || {})) {
-      const line = String(text || '');
-      if (line && SUSPICIOUS.some(re => re.test(line))) {
-        out.push(t.file + '：' + line.slice(0, 50));
-        if (out.length >= 20) return out;
-      }
-    }
-  }
-  return out.slice(0, 20);
 }
 
 module.exports = { register };

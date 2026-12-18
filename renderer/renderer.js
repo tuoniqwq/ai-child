@@ -1855,12 +1855,21 @@ async function exportPack() {
 }
 
 async function importPack() {
+  const button = $('btn-import-pack');
+  if (button.disabled) return;
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = '正在处理记忆包…';
   try {
     const r = await window.child.importPack();
     if (!r || r.canceled) return;
     if (!r.ok) { addBubble('note', '导入失败——' + (r.reason || '未知原因')); return; }
     addBubble('note', `已导入 ${r.written} 个文件，程序马上重启一次。`);
   } catch (e) { addBubble('note', '导入出错——' + friendlyError(e)); }
+  finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
 }
 
 // ============ 第一次打开的引导 ============
@@ -1976,6 +1985,7 @@ $('welcome-settings').addEventListener('click', () => closeWelcome(true));
 let historyRequest = 0;
 let historyTrail = [null];
 let historyNext = null;
+let historyFirst = null;
 
 function clearHistoryPage() {
   const list = $('history-list');
@@ -1989,8 +1999,10 @@ async function showHistoryPage(trail) {
   $('history-status').textContent = '正在读取…';
   $('history-older').disabled = $('history-newer').disabled = true;
   try {
-    const page = await window.child.historyPage(month, trail.at(-1));
+    // 首次请求用空游标建立快照。返回首页时复用同一页，避免新消息挤走页边界的一条。
+    const page = trail.length === 1 && historyFirst ? historyFirst : await window.child.historyPage(month, trail.at(-1));
     if (request !== historyRequest) return;
+    if (trail.length === 1) historyFirst = page;
     clearHistoryPage();
     const frag = document.createDocumentFragment();
     for (const item of page.messages) frag.appendChild(bubbleForMessage(item));
@@ -2019,6 +2031,7 @@ async function openHistory(month) {
   $('history-status').textContent = '正在查找月份…';
   $('history-older').disabled = $('history-newer').disabled = true;
   clearHistoryPage();
+  historyFirst = null;
   historyNext = null;
   historyTrail = [null];
   try {
@@ -2066,6 +2079,7 @@ window.child.onPaperFocus(note => {
 });
 $('btn-history').addEventListener('click', () => openHistory());
 $('history-month').addEventListener('change', () => {
+  historyFirst = null;
   historyNext = null;
   historyTrail = [null];
   clearHistoryPage();
@@ -2075,6 +2089,7 @@ $('history-older').addEventListener('click', () => { if (historyNext !== null) s
 $('history-newer').addEventListener('click', () => { if (historyTrail.length > 1) showHistoryPage(historyTrail.slice(0, -1)); });
 function closeHistory() {
   historyRequest++;
+  historyFirst = null;
   clearHistoryPage();
   closeModal('history-modal');
   $('btn-history').focus();

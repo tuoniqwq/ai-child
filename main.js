@@ -18,7 +18,7 @@ const { PRESETS, isAllowedExternal, sanitizeProviders, isLocalUrl } = require('.
 const { startDiaryLoop, localDateKey, writeDiary, fillArchivedDiaryGaps } = require('./core/diary');
 const { localOnlyRequest, LOCAL_ONLY_NOTICE, inspectFile, readAttachment, readMentionedAttachment, resetFileWalk, nextFileCue, normalizeFileCfg, setProtectedDir } = require('./core/fileaccess');
 const { clampInt, localClockAnswer } = require('./core/util');
-const { runBackup, captureRootFiles, mirrorRoot, cfgOf: backupCfgOf } = require('./core/backup');
+const { captureRootFiles, mirrorRoot, cfgOf: backupCfgOf } = require('./core/backup');
 const { checkHealth } = require('./core/health');
 const secure = require('./core/secure');
 const { imageAbs, storedImagePath, readImageAsDataUrl, MIME_BY_EXT } = require('./core/imagefs');
@@ -31,7 +31,6 @@ const {
   extractImage, decodeDataUrl, extForMime, toDataUrl, saveImage, attachImage
 } = require('./core/image');
 const { buildTimeline, dayLabel } = require('./core/timeline');
-const { validatePack, applyPack } = require('./core/pack');
 const { chatHeader, chatImage, archiveName, archiveExportBlocks } = require('./core/archive-text');
 const { Workshop } = require('./core/workshop');
 const comfort = require('./core/comfort');
@@ -1625,7 +1624,7 @@ async function withImportGate(commit) {
       } finally { clearTimeout(timer); }
     }
     while (store.chatWrites || backupTask || exportTask) await Promise.all([store.chatWrites,backupTask,exportTask]);
-    return commit();
+    return await commit();
   } finally { importing = false; }
 }
 function chatDelivery(sender) {
@@ -2329,9 +2328,7 @@ function registerExtrasIPC() {
     buildTimeline,
     dayLabel,
     exportInBackground,
-    validatePack,
-    applyPack,
-    runBackup,
+    importJob: data => backgroundFileJob('import-job.js','导入',data),
     withImportGate
   });
 }

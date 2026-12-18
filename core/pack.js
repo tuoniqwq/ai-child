@@ -17,18 +17,21 @@ const PACK_APP = 'ai-child';
 const PACK_VERSION = 2;
 const MAX_PACK_BYTES = 50 * 1024 * 1024;
 const supported = n => PACK_FILES.includes(n) || archiveName(n);
+// 日记文本只由已校验的条目生成，不接受记忆包直接指定写入路径。
+const diaryName = n => typeof n === 'string' && /^日记\/\d{4}-\d{2}-\d{2}\.md$/.test(n) && validCalendarDay(n.slice(3,-3));
 
-function archiveFolder(dir, create) {
-  const folder = path.join(dir, '归档');
+function dataFolder(dir, subdir, create) {
+  const folder = path.join(dir, subdir);
   const st = fs.lstatSync(folder, { throwIfNoEntry:false });
   if (!st && !create) return null;
   if (!st) fs.mkdirSync(folder);
-  if (!fs.lstatSync(folder).isDirectory() || fs.realpathSync(folder) !== path.join(fs.realpathSync(dir), '归档')) throw new Error('聊天归档路径无效');
+  if (!fs.lstatSync(folder).isDirectory() || fs.realpathSync(folder) !== path.join(fs.realpathSync(dir),subdir)) throw new Error(subdir + '路径无效');
   return folder;
 }
 
 function targetPath(dir, name) {
-  const target = archiveName(name) ? path.join(archiveFolder(dir, true), path.basename(name)) : path.join(dir, name);
+  const subdir = archiveName(name) ? '归档' : diaryName(name) ? '日记' : null;
+  const target = subdir ? path.join(dataFolder(dir,subdir,true),path.basename(name)) : path.join(dir,name);
   const stat = fs.lstatSync(target, { throwIfNoEntry:false });
   if (stat && !stat.isFile()) throw new Error(name + ' 不是普通文件');
   return target;
@@ -65,7 +68,7 @@ function readPackEntry(pack, name) {
 }
 
 function exportNames(dir) {
-  const folder = archiveFolder(dir, false);
+  const folder = dataFolder(dir, '归档', false);
   const archives = folder ? fs.readdirSync(folder).map(n => '归档/' + n).filter(archiveName).sort() : [];
   return [...PACK_FILES, ...archives];
 }
@@ -180,7 +183,7 @@ function recoverImport(dir) {
   catch (err) { if (err.code === 'ENOENT') return; throw err; }
   const { folder, files } = JSON.parse(raw);
   if (!/^\.import-work-[a-zA-Z0-9]{6}$/.test(folder) || !Array.isArray(files)
-      || !files.every(f => record(f) && supported(f.name) && typeof f.existed === 'boolean')) {
+      || !files.every(f => record(f) && (supported(f.name) || diaryName(f.name)) && typeof f.existed === 'boolean')) {
     throw new Error('导入恢复记录无效，已保留原件');
   }
   const work = path.join(dir, folder);
@@ -229,17 +232,46 @@ function matchedMessages(local, incoming) {
   return matched;
 }
 
-function applyPack(store, obj) {
+function diaryFiles(diary, monologue) {
+  const {diaryMarkdown} = require('./diary');
+  function byDay(items) {
+    const groups = new Map();
+    for (const item of items || []) {
+      if (!validCalendarDay(item?.date)) continue;
+      if (!groups.has(item.date)) groups.set(item.date,[]);
+      groups.get(item.date).push(item);
+    }
+    return groups;
+  }
+  const voices = byDay(monologue?.items);
+  const files = new Map();
+  for (const [day,entries] of byDay(diary?.entries)) {
+    files.set('日记/'+day+'.md',diaryMarkdown(entries,voices.get(day)));
+  }
+  return files;
+}
+
+function preparePack(store, obj) {
   const checked = validatePack(obj);
   if (!checked.ok) return checked;
   const journal = path.join(store.dir, JOURNAL);
   let work;
-  let started = false;
   try {
     if (fs.existsSync(journal)) throw new Error('已有一次导入等待重启恢复');
     work = fs.mkdtempSync(path.join(store.dir, '.import-work-'));
     const files = [];
     const writes = new Map(checked.files.map(n => [n, obj.files[n]]));
+    if (writes.has('diary.json')) {
+      const voices = writes.has('monologue.json') ? readPackEntry(obj,'monologue.json') : store.monologue;
+      for (const [name,text] of diaryFiles(readPackEntry(obj,'diary.json'),voices)) writes.set(name,text);
+      // 只清理已备份且与旧日记完全一致的自动生成文件，保留用户手改或另建的文件。
+      if (store.importBackup) for (const [name,text] of diaryFiles(store.diary,store.monologue)) {
+        if (writes.has(name)) continue;
+        const old = path.join(store.importBackup,name);
+        if (fs.existsSync(old) && fs.readFileSync(old,'utf8') === text &&
+            fs.readFileSync(targetPath(store.dir,name),'utf8') === text) writes.set(name,null);
+      }
+    }
     if (writes.has('emotion.json')) {
       const emotion = readPackEntry(obj,'emotion.json');
       if (emotion.life?.room && typeof emotion.life.room.text !== 'string') {
@@ -296,14 +328,31 @@ function applyPack(store, obj) {
       try { fs.copyFileSync(target, base + '.old'); }
       catch (err) { if (err.code !== 'ENOENT') throw err; existed = false; }
       const value = archiveName(name) && existed ? mergeArchives(fs.readFileSync(base + '.old','utf8'), raw) : raw;
-      fs.writeFileSync(base + '.new', value, 'utf8');
-      files.push({ name, existed });
+      if (value !== null) fs.writeFileSync(base + '.new', value, 'utf8');
+      files.push({ name, existed, remove:value === null });
     }
     const recordPath = path.join(work, 'journal.tmp');
     fs.writeFileSync(recordPath, JSON.stringify({ folder: path.basename(work), files }), 'utf8');
-    fs.renameSync(recordPath, journal);
+    return {ok:true, work, files, written:checked.files};
+  } catch (err) {
+    if (work) cleanWorkDir(work);
+    return {ok:false,reason:'导入未完成，原数据已保留：' + err.message};
+  }
+}
+
+function commitPack(store, prepared) {
+  if (!prepared.ok) return prepared;
+  const {work,files,written} = prepared;
+  const journal = path.join(store.dir,JOURNAL);
+  let started = false;
+  try {
+    fs.renameSync(path.join(work,'journal.tmp'), journal);
     started = true;
-    for (const { name } of files) fs.renameSync(path.join(work, path.basename(name) + '.new'), targetPath(store.dir, name));
+    for (const {name,remove} of files) {
+      const target = targetPath(store.dir,name);
+      if (remove) fs.unlinkSync(target);
+      else fs.renameSync(path.join(work,path.basename(name)+'.new'),target);
+    }
     fs.unlinkSync(journal); // 所有文件均已替换，从这一刻起使用新数据。
   } catch (err) {
     try {
@@ -316,7 +365,11 @@ function applyPack(store, obj) {
     return { ok: false, reason: '导入未完成，原数据已保留：' + err.message };
   }
   cleanWorkDir(work);
-  return { ok: true, written: checked.files };
+  return { ok: true, written };
 }
 
-module.exports = { PACK_FILES, MAX_PACK_BYTES, packForExport, stagePack, validatePack, applyPack, recoverImport, readPackEntry };
+function applyPack(store, obj) {
+  return commitPack(store,preparePack(store,obj));
+}
+
+module.exports = { PACK_FILES, MAX_PACK_BYTES, packForExport, stagePack, validatePack, applyPack, preparePack, commitPack, recoverImport, readPackEntry };

@@ -25,9 +25,11 @@ function escapeTextLine(line) {
     ? '<!-- ai-child-text:' + encode(line) + ' -->' : line;
 }
 
-function archiveTextLine(line) {
+function archiveTextLine(line, limit) {
   const mark = ESCAPED.exec(line);
-  return mark ? decode(mark[1]) : line;
+  if (limit === undefined) return mark ? decode(mark[1]) : line;
+  // 每个 UTF-16 单元至多对应 3 个 UTF-8 字节。先识别完整标记，再只解码预览需要的部分。
+  return (mark ? decode(mark[1].slice(0,limit*4)) : line).slice(0,limit);
 }
 
 function archiveFingerprint(st) { return [st.dev, st.ino, st.size, st.mtimeMs, st.ctimeMs].join(':'); }

@@ -287,8 +287,7 @@ class MemoryStore {
   }
 
   _save(file, obj, compact) {
-    // 导入记忆包后、重启前的空窗：内存还是旧数据，任何一次写盘都会把刚导入的新数据盖回去。
-    // 这段时间把保存整体停掉（applyPack 成功后置 locked），重启后新的 store 自然是 false。
+    // 导入从备份开始暂停写盘，失败并回滚后解锁，成功则等重启，防止旧内存覆盖新数据。
     if (this.locked) return;
     this._preserveOriginal(file);
     // compact：聊天记录这种“条数多、没人手看”的文件用紧凑格式（实测 1000 条约省 17% 体积）
