@@ -96,6 +96,7 @@ test('旧聊天的画鸟愿望接续一次，下一轮独立聊文字，重启�
   loop.stop();
   const reloaded = new MemoryStore(store.dir);
   reloaded.emotion.lastProactiveTry = null;
+  reloaded.emotion.recentProactive.at(-1).time = new Date(Date.now() - 16 * 60000).toISOString();
   await start(t, reloaded, draw).tickNow();
   assert.deepEqual(subjects, ['小鸟', '']);
 });
@@ -118,6 +119,8 @@ test('用户的愿望与尚未到期的约定不会被抢画；到期只在图�
   async function drawNow() {
     store.emotion.proactiveSource = 0;
     store.emotion.lastProactiveTry = null;
+    const last=store.emotion.recentProactive?.at(-1);
+    if (last) last.time=new Date(Date.now() - 16 * 60000).toISOString();
     await loop.tickNow();
   }
   await drawNow();

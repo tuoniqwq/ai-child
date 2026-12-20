@@ -464,9 +464,14 @@ class MemoryStore {
   }
 
   // ===== 提醒 =====
-  addReminder({ text, dueAt }) {
+  addReminder(item) {
+    return this._addReminders([item])[0];
+  }
+
+  // 同一句话里的多个时间一起校验容量、一次写盘，避免只存下一部分。
+  _addReminders(entries) {
     const previous = this.reminders.items;
-    const remove = Math.max(0, previous.length + 1 - 200);
+    const remove = Math.max(0, previous.length + entries.length - 200);
     let discarded = 0;
     const items = previous.filter(r => {
       if (!r?.done || discarded >= remove) return true;
@@ -478,11 +483,14 @@ class MemoryStore {
       error.code = 'REMINDER_LIMIT';
       throw error;
     }
-    const item = { id: 'r' + randomUUID(), text: String(text).slice(0, 100), dueAt, createdAt: new Date().toISOString(), done: false };
-    this.reminders.items = [...items, item];
+    const createdAt = new Date().toISOString();
+    const added = entries.map(({text,dueAt}) => ({
+      id:'r' + randomUUID(), text:String(text).slice(0,100), dueAt, createdAt, done:false
+    }));
+    this.reminders.items = [...items, ...added];
     try { this.saveReminders(); }
     catch (err) { this.reminders.items = previous; throw err; }
-    return item;
+    return added;
   }
 
   markReminderDelivered(id, now = new Date()) {

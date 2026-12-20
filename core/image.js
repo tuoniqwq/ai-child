@@ -59,7 +59,7 @@ function artworkQuestion(text) {
   if (/重(?:新)?画|再画|另画|再给我画|(?:照着|仿照|参照).{0,40}画/.test(s)) return '';
   if (/^(?:请你?|你能不能|你能|你可以|能不能|可以|麻烦你|我想让你|你)?\s*(?:(?:给我|帮我)画(?![的过了])|(?:画|绘制)(?:一[张幅个只]|个|张|幅|只))/.test(s)) return '';
   if (!/什么|啥|哪|怎|多少|几[个只种朵]|吗|么|[？?]|是不是|有没|记得|识别|认[得出]|看[懂清看]|看一下|介绍|描述|解释|说说|讲讲|画的内容/.test(s)) return '';
-  if (/(?:你|自己)(?:自己|刚刚|刚才|刚|之前|上次|以前|给我|帮我|亲手|最近|都|到底|是|在){0,5}(?:画(?:的|了|过|完|出|什么|啥)|绘制的)/.test(s) ||
+  if (/(?:你|自己)(?:自己|今天|昨天|前天|刚刚|刚才|刚|之前|上次|以前|给我|帮我|亲手|最近|都|到底|是|在){0,5}(?:画(?:的|了|过|完|出|什么|啥)|绘制的)/.test(s) ||
       /(?:你(?:自己)?的|刚才的|上(?:一)?[张幅]的?)作品|刚(?:刚|才)?(?:给我|帮我)?画的/.test(s)) return 'own';
   if (/(?:这|那|上(?:一)?)(?:一)?[张幅个](?:像素)?(?:图|画)|(?:图|画)(?:上|中|里面|里)(?:面)?(?:是|有|画|的)|^画的(?:是)?(?:什么|啥)/.test(s)) return 'shown';
   return '';
@@ -94,7 +94,8 @@ function recentArtwork(text, messages, now = new Date()) {
   if (!kind) return null;
   const lastImage = messages.findLast(m => m?.image);
   const pointsAtPicture = /(?:这|那)(?:一)?(?:张|幅)(?:图|画|图片)?(?:是你|是不是你)/.test(text);
-  if (kind === 'shown' || pointsAtPicture) {
+  const datedWork=/(?:今天|昨天|前天).{0,8}画(?:的|过的|了)/.test(text);
+  if (!datedWork && (kind === 'shown' || pointsAtPicture)) {
     if (generatedImagePath(lastImage?.image)) return messages.findLast(m => m?.role === 'assistant' && m.image === lastImage.image) || {image:lastImage.image};
     return pointsAtPicture ? { reason:'这张图没有和我的作画记录对上，暂时不能确定作者。' } : null;
   }
@@ -134,6 +135,8 @@ function looksLikeDrawAsk(text) {
   if (cancelsDrawing(s)) return false;
   if (/^(?:请)?画[\p{Script=Han}][！!。]?$/u.test(s.trim()) && !/画[家质展册板布廊室法风笔作面图了过完好画吧呢的得师]/u.test(s)) return true;
   if (DRAW_COMMAND.test(s.trim()) || GENERATE_SUBJECT.test(s.trim())) return true;
+  // 咨询画法和回忆以前的请求都不应启动生成。
+  if (/(?:教教?我|教一下我|教我一下|我想学|如何|怎样|怎么|步骤|教程)[^，。！？!?]{0,32}画|(?:记得|还记不记得|记不记得).*让你画/u.test(s)) return false;
   if (/^(?:谢谢|多谢|感谢).{0,40}(?:画的|画了|画过)|^(?:(?:昨天|前天|今天|刚才|刚刚|上次|之前)你|你(?:昨天|前天|今天|刚才|刚刚|上次|之前)?)(?:(?:给|帮|为)我)?(?:画了|画过|已经画|画的)/u.test(s.trim())) return false;
   if (artworkQuestion(s)) return false;
   if (!DRAW_WORDS.test(s)) return false;

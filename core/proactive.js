@@ -57,6 +57,8 @@ function proactiveGate(store, now, cues) {
   if (minutes(store.emotion.lastProactiveTry) < wait) return { ask: false, why: '距上次主动评估还不到 ' + wait + ' 分钟' };
   const recent = store.emotion.recentProactive;
   const lastSent = Array.isArray(recent) && recent.at(-1)?.time;
+  // 生成图片、查资料可能很慢，用户设置的间隔从真正发出消息起算。
+  if (minutes(lastSent) < interval) return { ask:false, why:'距上次主动发消息还不到 ' + interval + ' 分钟' };
   const unanswered = lastSent && (!store.emotion.lastInteraction || Date.parse(lastSent) >= Date.parse(store.emotion.lastInteraction));
   if (!hasCue && unanswered && minutes(lastSent) < Math.max(45, wait * 2)) return { ask:false, why:'上一条主动消息还在等回复' };
   return { ask: true, why: hasCue ? '有新的话题' : '隔够了，可以试一次' };

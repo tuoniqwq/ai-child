@@ -93,6 +93,7 @@ test('有本地话题也能主动上网和阅读，拒绝近似重复，冷却�
   await loop.tickNow();await loop.tickNow();
   assert.equal(calls.length,1);assert.match(calls[0],/公开的月球资料/);
   store.emotion.lastProactiveTry=new Date(now-16*60000).toISOString();
+  store.emotion.recentProactive.at(-1).time=store.emotion.lastProactiveTry;
   await loop.tickNow();assert.equal(calls.length,2);assert.match(calls[1],/获准分享的文件资料/);
   assert.equal(delivered.length,1);assert.deepEqual(store.emotion.readFileKeys || [],[]);
   assert.equal(store.emotion.fileTries[0].key,'file1');

@@ -9,7 +9,7 @@ const ActualDate = Date;
 let fixtureNow = new ActualDate(2026,11,15,9).getTime();
 if (auditMode === 'review-060') fixtureNow=new ActualDate(2026,11,14,16,49,54).getTime();
 if (auditMode === 'review-061') fixtureNow=new ActualDate(2026,11,14,11,59).getTime();
-if (['quota','pet-note','paused-art','same-art','review-060','review-061'].includes(auditMode)) {
+if (['quota','pet-note','paused-art','same-art','review-060','review-061','review-062'].includes(auditMode)) {
   global.Date = class extends ActualDate {
     constructor(...args) { super(...(args.length ? args : [fixtureNow])); }
     static now() { return fixtureNow; }
@@ -289,10 +289,64 @@ server.listen(0,'127.0.0.1',async()=>{try {
     settings.image.vision=true;
     settings.comfort={enabled:true,budget:50000,flags:{recall:true}};
   }
+  if (auditMode==='review-062') {
+    settings.image.vision=true;
+    settings.image.drawMode='pixel';
+    settings.comfort={enabled:true,budget:50000,flags:{detail:true,review:true}};
+  }
   save('settings.json',settings);
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if (auditMode==='review-062') {
+    const ask=async (text,file)=>{
+      const r=await js('window.child.sendMessage('+JSON.stringify({text,file,allowVision:true})+')');
+      assert.ok(r.ok,r.reason);
+      return read('chat-history.json').messages.at(-1);
+    };
+    const reminders=()=>read('reminders.json').items;
+    await ask('明天中午十一点半提醒我吃饭');
+    await ask('提醒我明天早上八点半和九点都喝水');
+    assert.deepEqual(reminders().map(i=>new Date(i.dueAt).toTimeString().slice(0,5)),['11:30','08:30','09:00']);
+    assert.equal(calls.length,0);
+    for(const q of ['帮我测试麦克风，现在几点了？','我在东京测试，现在几点了？','你能教我画一只猫吗？']) {
+      await ask(q);
+      assert.equal(lastUserText,q);
+      assert.equal(calls.at(-1).pixel,false);
+    }
+    report.noAccidentalActions=true;
+    const file={name:'模拟故事.txt',content:'主角是一只戴青绿色围巾的浣熊。'};
+    const n=pixelPrompts.length;
+    pixelReplies.push('没有可用画稿');
+    const picture=await ask('画图：根据附件里的故事画一张插图',file);
+    assert.ok(picture.fileOrigin && picture.image);
+    assert.equal(pixelPrompts.length,n+2);
+    for (const prompt of pixelPrompts.slice(n)) assert.ok(prompt.includes(file.content));
+    assert.ok(!JSON.stringify(picture).includes(file.content));
+    report.filePixelRetry=true;
+    for(const text of ['你昨天画的那张图是什么颜色？','昨天你画的那张图是什么颜色？','你今天画了什么？','今天你画了什么？']) {
+      await ask(text);
+      const image=lastUserText.find(part=>part.type==='image_url');
+      const expected=text.includes('昨天')?oldPixel:picture.image;
+      assert.ok(Buffer.from(image.image_url.url.split(',')[1],'base64').equals(fs.readFileSync(path.join(data,expected))),text);
+    }
+    report.artworkDateAndOrder=true;
+    const result=await ask('帮我画一只猫，十分钟后提醒我喝水');
+    assert.ok(result.image && result.content.includes('09:10:00'));
+    assert.ok(!pixelPrompts.at(-1).includes('喝水'));
+    assert.equal(reminders().length,4);
+    fail=true;
+    const error=await ask('十五分钟后提醒我读书，帮我画一只狗');
+    assert.match(error.content,/09:15:00.*读书.*\n画图未完成/);
+    assert.equal(reminders().length,5);
+    fail=false;
+    await ask('明早八点提醒我出门，明晚六点提醒我关窗');
+    assert.deepEqual(reminders().slice(5).map(i=>i.text),['出门','关窗']);
+    assert.match((await ask('十分钟后提醒我喝水，现在几点了？')).content,/09:00.*\n.*09:10:00/);
+    assert.equal(reminders().length,8);
+    report.independentReminders=true;
+    server.close();return finish();
+  }
   if (auditMode==='review-061') {
     const check=async (payload,clock)=>{
       const response=await js('window.child.sendMessage('+JSON.stringify(payload)+')');
@@ -793,10 +847,13 @@ server.listen(0,'127.0.0.1',async()=>{try {
       if(role==='assistant'){proto.addChatMessage=add;return Promise.reject(new Error('模拟像素画写入失败'));}
       return add.call(this,role,...args);
     };
-    await say('画图：一只小鸟');
+    await say('画图：一只小鸟，十分钟后提醒我整理书桌');
     assert.ok(await js("!!lastFailedTurn?.saveOnly"));
+    const deskReminders=()=>read('reminders.json').items.filter(r=>r.text==='整理书桌').length;
+    assert.equal(deskReminders(),1);
     const pixelCount=calls.length;
     await retry();assert.equal(calls.length,pixelCount);
+    assert.equal(deskReminders(),1);
     assert.match(read('chat-history.json').messages.at(-1).image,/像素画/);
     report.pixelSaveRetry=true;
     await settingsChange("$('set-draw-mode').value='image'");
