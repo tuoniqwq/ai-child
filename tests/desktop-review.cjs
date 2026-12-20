@@ -7,7 +7,8 @@ const pkg = process.env.CHILD_TEST_PACKAGE;
 const auditMode = process.env.CHILD_TEST_AUDIT_MODE || '';
 const ActualDate = Date;
 let fixtureNow = new ActualDate(2026,11,15,9).getTime();
-if (auditMode === 'quota' || auditMode === 'pet-note' || auditMode === 'paused-art' || auditMode === 'same-art') {
+if (auditMode === 'review-060') fixtureNow=new ActualDate(2026,11,14,16,49,54).getTime();
+if (['quota','pet-note','paused-art','same-art','review-060'].includes(auditMode)) {
   global.Date = class extends ActualDate {
     constructor(...args) { super(...(args.length ? args : [fixtureNow])); }
     static now() { return fixtureNow; }
@@ -272,6 +273,12 @@ server.listen(0,'127.0.0.1',async()=>{try {
     global.setTimeout = (fn,ms,...args) => timeout(fn,fn.name==='checkIdle' && [300000,60000].includes(ms) ? 120 : ms,...args);
     require('electron').Tray.prototype.displayBalloon=()=>{};
   }
+  if (auditMode==='review-060') {
+    save('chat-history.json',{messages:[
+      {role:'user',time:yesterday.toISOString(),content:'上一次对时'},
+      {role:'assistant',time:yesterday.toISOString(),content:'现在是早上七点。'}
+    ]});
+  }
   if (auditMode==='review-058') {
     save('chat-history.json',{messages:Array.from({length:104},(_,i)=>({
       role:i%2?'assistant':'user',archiveId:'history-'+i,time:now.toISOString(),content:'历史消息'+i
@@ -281,6 +288,29 @@ server.listen(0,'127.0.0.1',async()=>{try {
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if (auditMode==='review-060') {
+    const ask=async (q,clock)=>{
+      await js('void send('+JSON.stringify(q)+')');
+      await wait(()=>js("!sendBtn.disabled && !liveBubble"));
+      const rows=read('chat-history.json').messages;
+      assert.equal(rows.at(-2).content,q);
+      assert.ok(rows.at(-1).content.includes(clock),rows.at(-1).content);
+      assert.ok(await js('messagesEl.textContent.includes('+JSON.stringify(clock)+')'));
+      assert.equal(calls.length,0);
+    };
+    await ask('小朋友,电脑时间已经校准了,你看看现在是几点','16:49（下午4点49分）');
+    fixtureNow+=60000;
+    await ask('时间对了吗？再看看现在是上午还是晚上','16:50（下午4点50分）');
+    fixtureNow=new ActualDate(2026,11,15,0,8).getTime();
+    await ask('我刚回来，你看现在几点了？','00:08（凌晨0点零8分）');
+    report.localClockWithPreamble=true;
+    const other='我在东京，现在几点？';
+    assert.ok((await js('window.child.sendMessage('+JSON.stringify(other)+')')).ok);
+    assert.equal(lastUserText,other);
+    assert.ok(lastRequest.messages[0].content.includes('00:08（凌晨0点零8分）'));
+    report.foreignClockNotIntercepted=true;
+    server.close();return finish();
+  }
   if (auditMode==='review-059') {
     w.showInactive();
     const sent=async text=>{

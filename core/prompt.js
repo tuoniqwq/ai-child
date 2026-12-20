@@ -126,7 +126,7 @@ function clockLines(now, last, hasHistory) {
   const offset = -now.getTimezoneOffset(), abs = Math.abs(offset);
   const zone = 'UTC' + (offset >= 0 ? '+' : '-') + String(Math.floor(abs / 60)).padStart(2, '0') + ':' + String(abs % 60).padStart(2, '0');
   const lines = ['【现在的本地时间】' + localClockReading(now) + ' ' + stamp + ' ' + zone,
-    '问候和作息按此刻的时段判断。旧消息的报时只代表当时，没问时间时不用刻意报时。'];
+    '电脑本地时间已换算好，直接使用。按这个时段问候，旧消息里的报时不能当作现在。没问时间不用报时。'];
   const previous = recordedDate(last, now);
   if (!previous) return [...lines, !last && !hasHistory ? '- 这是第一次有记录的交谈' : '- 上次发言时间无法确定'];
   const mins = Math.floor((now - previous) / 60000);
@@ -247,7 +247,8 @@ function importantFacts(facts) {
 
 function buildSystemPrompt(store, userText, opts = {}) {
   const cfg = promptConfig(store);
-  const fixed = buildIdentityLines(store, { ...opts, userText });
+  const now=opts.now || new Date();
+  const fixed = buildIdentityLines(store, { ...opts, userText, now });
 
   // 记忆先算出来：召回的旧事要排除已入选的这些，否则同一句会在提示词里出现两遍
   // 普通和增强窗口共用本轮的记忆排序，裁剪只操作各自的副本。
@@ -264,6 +265,8 @@ function buildSystemPrompt(store, userText, opts = {}) {
     '',
     '【怎么说话】',
     ...conversationVoice(store),
+    ...(/几点|几时|报时|时间对|什么时间|什么时段|上午还是|白天还是|早上还是/.test(userText || '') ?
+      ['本机现在是 '+localClockReading(now)+'，不要再加减时差。对方问其他地区的时间时，按目标时区换算。'] : []),
     '接住对方刚说的具体事。闲聊时回应一处就够；明确来问办法、步骤或长解释时，按本轮要求说完整。',
     '以本轮请求和对方设置的口吻偏好为准。相关的回忆顺手提一句；不了解的事直说，做过的事按实际结果说。后台设定只供你参考。'
   ];

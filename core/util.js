@@ -104,18 +104,49 @@ function localClockReading(now) {
     (m ? (m < 10 ? '零' : '') + m + '分' : '整') + '）';
 }
 
-function localClockAnswer(text, now, previous, name = '') {
-  let q = String(text).trim();
-  if (q.length > 120) return '';
+function clockQuestion(text, name) {
+  let q = text.trim();
   if (typeof name==='string' && name && q.startsWith(name)) q = q.slice(name.length).replace(/^[，,、\s]+/u, '');
-  q = q.replace(/^(?:(?:你好|请问(?:一下)?|我想问(?:一下)?|麻烦(?:你)?(?:告诉我|说一下)|(?:你)?能(?:不能|否)告诉我|告诉我|你(?:知不知道|知道|看看?|觉得|说说?|猜猜?))[，,、\s]*)+/u, '')
+  return q.replace(/^(?:孩子|小朋友|小伙伴|宝贝|宝宝|小家伙)[啊呀]?[，,、\s]*/u,'')
+    .replace(/^(?:(?:你好|请问(?:一下)?|我想问(?:一下)?|我(?:说|问)的是|麻烦(?:你)?(?:告诉我|说一下)|(?:你)?能(?:不能|否)告诉我|告诉我|你(?:知不知道|知道|觉得|猜猜?)|(?:请|帮我|麻烦)?你?再?(?:看一?看|看一下|看|瞧瞧|说说?|查一下|确认一下))[，,、\s]*)+/u, '')
+    .replace(/^你?(现在|此刻|这会儿|当前)(?:再?(?:看一?看|看一下|告诉我|说说))?/u,'$1')
     .replace(/[？?。！!\s]+$/u, '').replace(/(?:了|吗|呢|呀|啊|啦|来着|嘛|(?<!什)么|吧){1,3}$/u, '');
+}
+
+function asksClock(q) {
+  q=q.replace(/\s+/gu,'');
   const time = q.replace(/^(?:你那边|你那里|你这边)?(?:现在|这会儿|当前|此刻)?(?:你那边|你那里|你这边)?(?:已经|都)?/u, '');
-  const clock = /^(?:是?几(?:点(?:钟|几分)?|时)|是?什么时间|的?时间(?:是多少|是什么|是几点)?)$/u;
+  const clock = /^(?:是?几(?:点(?:钟|几分)?|时)|是?什么时间|的?时间(?:是多少|是什么|是几点)?|报个时|报一下时间)$/u;
   const periods=time.replace(/^(?:是|算是?)/u,'').split(/[，,、]?还是/u);
   const asksPeriod=periods.every(part=>/^(?:凌晨|清晨|早晨|早上|上午|中午|下午|傍晚|晚上|夜里|深夜|白天|黑夜|白昼|夜晚|半夜|什么时段|哪个时段)$/u.test(part));
-  if ((clock.test(time) && (time !== q || !/^(?:时间|几时|什么时间)$/.test(time))) ||
-      (asksPeriod && (time !== q || periods.length>1))) {
+  return (clock.test(time) && (time !== q || !/^(?:时间|几时|什么时间)$/.test(time))) ||
+    (asksPeriod && (time !== q || periods.length>1));
+}
+
+// 只取独立的末尾问句。前面还有别的任务、引文或指定地点时，保留整轮给正常对话处理。
+function endsWithClockQuestion(text, name) {
+  const parts=text.split(/[，,。！？?!；;…\n]+|(?=你再?(?:看一?看|看一下|说说|告诉我)(?:现在|此刻|这会儿))/u)
+    .map(s=>s.trim()).filter(Boolean);
+  if (parts.length<2) return false;
+  if (/^(?:别(?:再)?(?:算|说|报|看|弄)错了?|说准一点|认真点|仔细看看|你知道吗|你说呢|谢谢)$/u.test(parts.at(-1))) parts.pop();
+  const question=clockQuestion(parts.pop(),name);
+  if (!/^(?:现在|此刻|这会儿|当前|你那边|你那里|你这边)/u.test(question) || !asksClock(question)) return false;
+  // 限定为寒暄和对时的铺垫，避免把“我在东京，现在几点”或另一项请求吞掉。
+  return parts.every(part=>{
+    if (!clockQuestion(part,name)) return true;
+    if (/[「」“”"'《》]|翻译|改写|复述|引用|造句|解释|举例|怎么说|不要|提醒|闹钟|当地|时区|换算|出发|开会|写个|帮我写|画个|帮我画/u.test(part)) return false;
+    return /^(?:好(?:的|了)?|嗯+|嘿|嗨|来|那|那么|再试(?:试|一下)|我(?:刚刚?|又|才)?(?:回来|到家|睡醒|下班|醒|起床)了?)$/u.test(part)
+      || /(?:时间|时钟|报时|钟表|钟点).*(?:对|准|修|改|调|校|错|好|正常|测试|更新|恢复|问题|乱|清楚)/u.test(part)
+      || /(?:修好|调好|校准|改好|更新|测一测|测试|试试|再试|刚才说错|看错|报错)/u.test(part);
+  });
+}
+
+function localClockAnswer(text, now, previous, name = '') {
+  const raw=String(text).trim();
+  if (raw.length>500) return '';
+  const q=clockQuestion(raw,name);
+  if (asksClock(q) || endsWithClockQuestion(raw,name) ||
+      (q==='时间' && /(?:看看|看一下|告诉我|报一下)时间/u.test(raw))) {
     return '现在是本地时间 ' + localClockReading(now) + '。';
   }
   if (/^今天(?:是)?(?:几月几[号日]|几号|星期几|周几)$/.test(q)) {
