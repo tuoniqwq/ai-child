@@ -126,7 +126,7 @@ function clockLines(now, last, hasHistory) {
   const offset = -now.getTimezoneOffset(), abs = Math.abs(offset);
   const zone = 'UTC' + (offset >= 0 ? '+' : '-') + String(Math.floor(abs / 60)).padStart(2, '0') + ':' + String(abs % 60).padStart(2, '0');
   const lines = ['【现在的本地时间】' + localClockReading(now) + ' ' + stamp + ' ' + zone,
-    '电脑本地时间已换算好，直接使用。按这个时段问候，旧消息里的报时不能当作现在。没问时间不用报时。'];
+    '电脑本地时间已换算好，直接使用。问其他地区时按目标时区换算。旧消息的时间只代表当时。'];
   const previous = recordedDate(last, now);
   if (!previous) return [...lines, !last && !hasHistory ? '- 这是第一次有记录的交谈' : '- 上次发言时间无法确定'];
   const mins = Math.floor((now - previous) / 60000);
@@ -138,6 +138,26 @@ function clockLines(now, last, hasHistory) {
   const day = localDateKey(previous);
   const relative = day === localDateKey(now) ? '今天' : day === localDateKey(yesterday) ? '昨天' : '';
   return [...lines, '- 距离养育者上次发言：' + gap + '（' + (relative ? relative + ' ' : '') + localMinute(previous) + '）。历史发言中的“今天、明天”以发言当天为准。'];
+}
+
+function clockRule(now) {
+  return '本机现在是 '+localClockReading(now)+'。按这个时段理解近况和安排，别照搬旧对话的作息，没问时间不用报时。';
+}
+
+// 普通和增强窗口分别保存生成时的边界。重试时只更新程序生成的时钟，
+// 不重新读取记忆、附件或偏好，也不扫描或改写用户原话。
+function bindClock(options, prompt, header, rule, last, hasHistory, now) {
+  const start=prompt.indexOf(header), end=prompt.lastIndexOf(rule);
+  if (start<0 || end<start+header.length) return;
+  const minute=Math.floor(+now/60000), offset=now.getTimezoneOffset();
+  options.refreshClock=(messages,at)=>{
+    const first=messages[0];
+    if (typeof first?.content!=='string' || !first.content.startsWith(prompt) ||
+        (minute===Math.floor(+at/60000) && offset===at.getTimezoneOffset())) return messages;
+    const content=prompt.slice(0,start) + clockLines(at,last,hasHistory).join('\n') +
+      prompt.slice(start+header.length,end) + clockRule(at) + first.content.slice(end+rule.length);
+    return [{...first,content},...messages.slice(1)];
+  };
 }
 
 function buildIdentityLines(store, opts) {
@@ -163,13 +183,7 @@ function buildIdentityLines(store, opts) {
     `- 熟悉程度：${e.intimacy}/100（作为背景，聊天时不用提分数）`,
     `- 当前心情：${e.mood}`
   ];
-  const currentTurn = Object.hasOwn(opts, 'previousInteraction');
-  const history = store.history?.messages || [];
-  const hasHistory = history.length > (currentTurn && history.at(-1)?.role === 'user' ? 1 : 0);
-  // 长人设、附件和较小的上下文都会裁剪中段，先放本轮时钟。
-  const now=opts.now || new Date();
-  lines.unshift(...clockLines(now, currentTurn ? opts.previousInteraction : e.lastInteraction, hasHistory));
-  const sound=soundHint(store,now);
+  const sound=soundHint(store,opts.now);
   if (sound) lines.push(sound);
   else if (/电脑.*声|听到|听见|听得见|听得到/.test(opts.userText || '')) lines.push('当前没有实时音量读数。可以在聊天框旁的“声音”中开启，听内容需另行确认。');
   if (/提醒|叫我|喊我|待办|闹钟/.test(opts.userText || '')) {
@@ -248,7 +262,12 @@ function importantFacts(facts) {
 function buildSystemPrompt(store, userText, opts = {}) {
   const cfg = promptConfig(store);
   const now=opts.now || new Date();
-  const fixed = buildIdentityLines(store, { ...opts, userText, now });
+  const currentTurn=Object.hasOwn(opts,'previousInteraction');
+  const history=store.history?.messages || [];
+  const hasHistory=history.length > (currentTurn && history.at(-1)?.role==='user' ? 1 : 0);
+  const last=currentTurn ? opts.previousInteraction : store.emotion.lastInteraction;
+  const clock=clockLines(now,last,hasHistory);
+  const fixed=[...clock,...buildIdentityLines(store,{...opts,userText,now})];
 
   // 记忆先算出来：召回的旧事要排除已入选的这些，否则同一句会在提示词里出现两遍
   // 普通和增强窗口共用本轮的记忆排序，裁剪只操作各自的副本。
@@ -265,13 +284,16 @@ function buildSystemPrompt(store, userText, opts = {}) {
     '',
     '【怎么说话】',
     ...conversationVoice(store),
-    ...(/几点|几时|报时|时间对|什么时间|什么时段|上午还是|白天还是|早上还是/.test(userText || '') ?
-      ['本机现在是 '+localClockReading(now)+'，不要再加减时差。对方问其他地区的时间时，按目标时区换算。'] : []),
     '接住对方刚说的具体事。闲聊时回应一处就够；明确来问办法、步骤或长解释时，按本轮要求说完整。',
-    '以本轮请求和对方设置的口吻偏好为准。相关的回忆顺手提一句；不了解的事直说，做过的事按实际结果说。后台设定只供你参考。'
+    '以本轮请求和对方设置的口吻偏好为准。相关的回忆顺手提一句；不了解的事直说，做过的事按实际结果说。后台设定只供你参考。',
+    clockRule(now)
   ];
 
   const fitted = fitToBudget(fixed, sections, rules, cfg.maxChars);
+  if (opts.requestOptions) {
+    const header=fixed.slice(0,clock.length).join('\n');
+    bindClock(opts.requestOptions,fitted.text,header,rules.at(-1),last,hasHistory,now);
+  }
   const stats = {
     chars: fitted.text.length,
     budget: cfg.maxChars,
@@ -411,7 +433,7 @@ function collectCues(store, now = new Date()) {
 
 // 主动冒泡决策提示词
 // now 可传入（默认当前时间）：让"往年的今天"/"到期的承诺"能被确定地测试，不依赖运行当天
-function buildProactivePrompt(store, now = new Date(), cuesIn) {
+function buildProactivePrompt(store, now = new Date(), cuesIn, requestOptions) {
   const e = store.emotion;
   // 由头：没传就自己算（纯函数，规则先筛也用它）
   const cues = Array.isArray(cuesIn) ? cuesIn : collectCues(store, now);
@@ -440,10 +462,12 @@ function buildProactivePrompt(store, now = new Date(), cuesIn) {
     .map(d => `- ${d.date}《${String(d.title || '无题')}》：${String(d.content || '').slice(0, 60)}`)
     .join('\n');
 
+  const hasHistory=store.history.messages.length>0;
+  const clock=clockLines(now,e.lastInteraction,hasHistory).join('\n');
   const opening = [
     '你是那个正在成长的孩子。此刻电脑前的人没有在跟你说话，你在自己的小世界里待着。',
     '',
-    ...clockLines(now, e.lastInteraction, store.history.messages.length > 0),
+    clock,
     soundHint(store,now),
     '【你的状态】亲密度 ' + e.intimacy + '/100，心情：' + e.mood,
     '【你的自我认知】' + JSON.stringify({ name: store.persona.name, traits: store.persona.traits, speechStyle: store.persona.speechStyle }),
@@ -453,6 +477,7 @@ function buildProactivePrompt(store, now = new Date(), cuesIn) {
     '',
     '直接写给对方一两句。可以接上聊过的一件小事，也可以分享一个新想法。按实际发生过的事说，这次只发文字，给对方留出晚点回的空间。',
     ...conversationVoice(store),
+    clockRule(now),
     '只输出聊天正文。如果对方明确要求这段时间别打扰，只输出 SILENT。'
   ];
   const plan=pick('plan');
@@ -474,16 +499,19 @@ function buildProactivePrompt(store, now = new Date(), cuesIn) {
     ...(diaries ? ['', '【你最近写的日记】', diaries] : [])
   ];
   const budget = backgroundPromptBudget(store);
-  if (estimateTokens([...opening, ...sections, ...closing].join('\n')) <= budget) {
-    return [...opening, ...sections, ...closing].join('\n');
+  function assemble(context) {
+    const prompt=[...opening,...context,...closing].join('\n');
+    if (requestOptions) bindClock(requestOptions,prompt,clock,clockRule(now),e.lastInteraction,hasHistory,now);
+    return prompt;
   }
+  if (estimateTokens([...opening, ...sections, ...closing].join('\n')) <= budget) return assemble(sections);
   if (estimateTokens([...opening, ...closing].join('\n')) > budget - 120) {
     const identity = opening.findIndex(line => line.startsWith('【你的自我认知】'));
     if (identity >= 0) opening[identity] = '【你的名字】' + String(store.persona.name || '暂未取名').slice(0, 30);
   }
   const room = budget - estimateTokens([...opening, ...closing].join('\n')) - 10;
   const context = fitBackgroundHistory([{ role:'assistant', content:sections.join('\n') }], room)[0]?.content;
-  return [...opening, ...(context ? [context] : []), ...closing].join('\n');
+  return assemble(context ? [context] : []);
 }
 
 // 早期摘要提示词：把更早的原始对话压缩成"轮廓"

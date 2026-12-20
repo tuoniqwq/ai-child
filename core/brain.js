@@ -109,7 +109,7 @@ function trimAttachment(message, room, attachmentStart) {
   return { ...message, content:next };
 }
 
-function trimSystem(message, room) {
+function trimSystem(message, room, minPrefix = 0) {
   if (!message || room <= MESSAGE_OVERHEAD + 8) return null;
   const text = String(message.content || '');
   const budget = room - MESSAGE_OVERHEAD;
@@ -117,7 +117,7 @@ function trimSystem(message, room) {
   if (rules >= 0) {
     const tail = text.slice(rules);
     const rest = budget - estimateTokens(tail) - 1;
-    if (rest > 0) return { ...message, content:prefixWithinTokens(text.slice(0,rules),rest) + '\n' + tail };
+    if (rest > 0 && rest >= minPrefix) return { ...message, content:prefixWithinTokens(text.slice(0,rules),rest) + '\n' + tail };
   }
   return { ...message, content:prefixWithinTokens(text,budget) };
 }
@@ -348,7 +348,16 @@ class Brain {
       }
       if (latestCost > limit) throw new Error('本次消息超过这家模型的上下文。请缩短问题、改用更短的附件，或选上下文更大的模型。');
       if (sys && latestCost + sysCost > limit) {
-        sys = trimSystem(sys,limit - latestCost);
+        // 输入接近 90% 上限时，允许完整的一行本地时间占用少量回复预留空间。
+        // 不截短用户原话，也不扩大历史窗口。
+        const clock = typeof sys.content==='string' && sys.content.startsWith('【现在的本地时间】')
+          ? sys.content.split('\n',1)[0] : '';
+        const minimum = clock ? messageTokens({content:clock}) : 0;
+        if (minimum && minimum > limit-latestCost && minimum <= ctx-MESSAGE_OVERHEAD-suffixCost-latestCost-1) {
+          sys = {...sys,content:clock};
+        } else {
+          sys = trimSystem(sys,limit - latestCost,Math.max(0,minimum-MESSAGE_OVERHEAD));
+        }
         sysCost = sys ? messageTokens(sys) : 0;
       }
     }
@@ -387,13 +396,17 @@ class Brain {
   }
 
   _prepareRequest(cfg, id, messages, systemSuffix, stream, opts) {
-    const fit = (input,options) => this._fitRequest(cfg,id,input,systemSuffix,stream,options);
-    const {body,fitted} = fit(messages,opts);
+    // 每次实际发送（包括切换服务商与重试）重新读钟。增强窗口和计费用的普通窗口用同一时刻。
+    const now=new Date();
+    const timed=opts.refreshClock ? opts.refreshClock(messages,now) : messages;
+    const {body,fitted} = this._fitRequest(cfg,id,timed,systemSuffix,stream,opts);
+    const basicOptions=opts.basic?.options || opts;
     const baseline = opts.basic && (opts.extra?.measureWindow || opts.extra?.key==='detail')
-      ? fit(opts.basic.messages,opts.basic.options || opts).body : null;
+      ? this._fitRequest(cfg,id,basicOptions.refreshClock?.(opts.basic.messages,now) || opts.basic.messages,
+          systemSuffix,stream,basicOptions).body : null;
     if (opts.canContinue && !opts.canContinue()) throw new Error('本轮模型请求已取消');
     if (opts.deadline && Date.now() >= opts.deadline) throw new Error('本次后台任务已超时');
-    return {body,fitted,settle:comfort.prepare(this.store,opts,body,baseline)};
+    return {body,fitted,timed,settle:comfort.prepare(this.store,opts,body,baseline)};
   }
 
   async _request(id, messages, systemSuffix, stream, onDelta, opts = {}, retried = false, emptyRetry = 0) {
@@ -412,7 +425,7 @@ class Brain {
       const {messages:base,options} = opts.basic;
       return this._request(id,base,systemSuffix,stream,onDelta,{...opts,...options,extra:null,basic:null},retried,emptyRetry);
     }
-    const {body,fitted,settle} = prepared;
+    const {body,fitted,timed,settle} = prepared;
     const ctrl = new AbortController();
     const timeout = stream ? 120000 : opts.extra && !opts.basic ? 30000 : 60000;
     let timer = setTimeout(() => ctrl.abort(), opts.deadline ? Math.min(timeout,Math.max(1,opts.deadline-Date.now())) : timeout);
@@ -464,13 +477,13 @@ class Brain {
       recordUsage(usage, reply.length);
       if (!reply) {
         if (flushing) throw new Error('流式响应为空');
-        const {keep,shortened,nextTry} = this._shorterWindow(cfg,messages,systemSuffix,fitted,emptyRetry,opts.attachmentStart,id);
+        const {keep,nextTry} = this._shorterWindow(cfg,timed,systemSuffix,fitted,emptyRetry,opts.attachmentStart,id);
         console.log('[空回复] ' + this._label(id) + ' 没出声，改用最近 ' + keep + ' 条上下文再试');
         clearTimeout(timer);
         await new Promise(resolve => setTimeout(resolve, 400));
         const retryOpts = opts.extra?.measureWindow && opts.basic
           ? {...opts,basic:{...opts.basic,messages:Brain._tailFor(opts.basic.messages,keep)}} : opts;
-        return this._request(id, shortened, systemSuffix, stream, onDelta, retryOpts, retried, nextTry + 1);
+        return this._request(id, Brain._tailFor(messages,keep), systemSuffix, stream, onDelta, retryOpts, retried, nextTry + 1);
       }
 
       // 断了、又很短、而且还没往界面推任何东西 → 直接重试同一次请求（不切换服务商）
@@ -563,8 +576,9 @@ class Brain {
 
   // 便捷方法：带完整系统提示词的一轮
   async talk(systemSuffix) {
-    const {messages} = this.store._chatWindow(buildSystemPrompt(this.store),new Date(),null);
-    return this.chat(messages, systemSuffix);
+    const now=new Date(), requestOptions={};
+    const {messages} = this.store._chatWindow(buildSystemPrompt(this.store,'',{now,requestOptions}),now,null);
+    return this.chat(messages, systemSuffix, requestOptions);
   }
 
   // 连通测试：用这家发一句最短的话，看能不能通（不计入对话）

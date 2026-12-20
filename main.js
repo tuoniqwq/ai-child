@@ -1736,9 +1736,10 @@ function turnMessages(turn, vision, webSections, drawn) {
   const { target, artworkData } = vision;
   const stats = {};
   turn.promptCache = {};
-  const system = buildSystemPrompt(store, textForHistory, { turnCache:turn.promptCache, previousInteraction, stats, web:webSections, draw:drawn?.caption || '' });
-  let {messages} = store._chatWindow(system,new Date(),hasAttachment ? turn.userItem : null);
   const options = { canContinue:() => !store.locked, reportRequest:sent => fillPromptStats(stats, sent) };
+  const now=new Date();
+  const system = buildSystemPrompt(store, textForHistory, { now, requestOptions:options, turnCache:turn.promptCache, previousInteraction, stats, web:webSections, draw:drawn?.caption || '' });
+  let {messages} = store._chatWindow(system,now,hasAttachment ? turn.userItem : null);
   if (hasAttachment) {
     const offset = messages.at(-1).content.length - textForHistory.length;
     Object.assign(options,{providerId:store.settings.active,onlyPreferred:true,
@@ -1777,9 +1778,15 @@ async function enhanceChat(request,turn,webSections) {
   const prompt=original.prompt;
   view.settings={...original,prompt:recall?{...prompt,maxChars:Math.max(prompt.maxChars,cfg.prompt),
     windowChars:Math.max(prompt.windowChars,cfg.history)}:prompt};
-  const build = () => view._chatWindow(buildSystemPrompt(view,turn.textForHistory,{
-    turnCache:turn.promptCache, previousInteraction:turn.previousInteraction, stats:request.stats, web:webSections, life:notes
-  }),new Date(),null);
+  const enhanced={};
+  const build = () => {
+    const now=new Date();
+    const system=buildSystemPrompt(view,turn.textForHistory,{
+      now, requestOptions:enhanced, turnCache:turn.promptCache, previousInteraction:turn.previousInteraction,
+      stats:request.stats, web:webSections, life:notes
+    });
+    return view._chatWindow(system,now,null);
+  };
   let window = build();
   if(recall && turn.clean.length>1) {
     const matches=await recallArchive(store,turn.clean,window.included).catch(()=>[]);
@@ -1789,7 +1796,8 @@ async function enhanceChat(request,turn,webSections) {
     }
   }
   if (store.locked || store.settings!==original || !comfort.canUse(store,key)) return;
-  request.options.basic={messages:request.messages};
+  request.options.basic={messages:request.messages,options:{refreshClock:request.options.refreshClock}};
+  request.options.refreshClock=enhanced.refreshClock;
   request.options.extra={key,measureWindow:true,usedKeys:[...usedKeys]};
   request.messages=window.messages;
 }

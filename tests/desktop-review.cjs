@@ -8,7 +8,8 @@ const auditMode = process.env.CHILD_TEST_AUDIT_MODE || '';
 const ActualDate = Date;
 let fixtureNow = new ActualDate(2026,11,15,9).getTime();
 if (auditMode === 'review-060') fixtureNow=new ActualDate(2026,11,14,16,49,54).getTime();
-if (['quota','pet-note','paused-art','same-art','review-060'].includes(auditMode)) {
+if (auditMode === 'review-061') fixtureNow=new ActualDate(2026,11,14,11,59).getTime();
+if (['quota','pet-note','paused-art','same-art','review-060','review-061'].includes(auditMode)) {
   global.Date = class extends ActualDate {
     constructor(...args) { super(...(args.length ? args : [fixtureNow])); }
     static now() { return fixtureNow; }
@@ -284,10 +285,35 @@ server.listen(0,'127.0.0.1',async()=>{try {
       role:i%2?'assistant':'user',archiveId:'history-'+i,time:now.toISOString(),content:'历史消息'+i
     }))});
   }
+  if (auditMode==='review-061') {
+    settings.image.vision=true;
+    settings.comfort={enabled:true,budget:50000,flags:{recall:true}};
+  }
   save('settings.json',settings);
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if (auditMode==='review-061') {
+    const check=async (payload,clock)=>{
+      const response=await js('window.child.sendMessage('+JSON.stringify(payload)+')');
+      assert.ok(response.ok,response.reason);
+      const system=lastRequest.messages[0].content;
+      assert.ok(system.startsWith('【现在的本地时间】'+clock),system.slice(0,80));
+      assert.ok(system.includes('本机现在是 '+clock));
+      assert.ok(!JSON.stringify(read('chat-history.json')).includes('【现在的本地时间】'));
+    };
+    await check('我回来了','11:59（上午11点59分）');
+    assert.equal(lastUserText,'我回来了');
+    fixtureNow+=60000;
+    await check({text:'帮我读读这份材料',file:{name:'样本.txt',content:'模拟文字'}},'12:00（中午12点整）');
+    assert.ok(JSON.stringify(lastUserText).includes('模拟文字'));
+    fixtureNow=new ActualDate(2026,11,15,0,8).getTime();
+    const image='data:image/png;base64,'+fs.readFileSync(path.join(pkg,'assets/tray.png')).toString('base64');
+    await check({text:'看看这张照片',image,allowVision:true},'00:08（凌晨0点零8分）');
+    assert.ok(lastUserText.some(part=>part.type==='image_url'));
+    report.clockEveryChat=true;
+    server.close();return finish();
+  }
   if (auditMode==='review-060') {
     const ask=async (q,clock)=>{
       await js('void send('+JSON.stringify(q)+')');

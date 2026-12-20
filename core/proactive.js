@@ -420,7 +420,8 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
         const options = {canContinue};
         if (cue?.type === 'file') Object.assign(options,{providerId:store.settings.active,onlyPreferred:true});
         // 选题、查资料期间可能已经跨过整点或午夜，发请求时重新读取本机时间。
-        const { reply } = await brain.chat([{ role: 'user', content: buildProactivePrompt(store, new Date(), list) }], null, options);
+        const prompt=buildProactivePrompt(store,new Date(),list,options);
+        const { reply } = await brain.chat([{ role:'user',content:prompt }],null,options);
         const blockedAfterReply = unavailable() || cueBlocked();
         if (blockedAfterReply) return blockedAfterReply;
         message = proactiveText(reply);
