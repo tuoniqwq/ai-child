@@ -1030,7 +1030,7 @@ let liveBubble = null;
 let lastFailedTurn = null; // 只保留最近一次失败的原始消息和附件授权
 function canSleepChatWindow() {
   return !!(historyReady && settings?.sleepWhenHidden && !inputEl.value && !sendBtn.disabled &&
-    !pendingFile && !pendingImage && !pendingArtworkRef && !readingAttachment && !readingImage &&
+    !window.soundActive?.() && !pendingFile && !pendingImage && !pendingArtworkRef && !readingAttachment && !readingImage &&
     !liveBubble && !lastFailedTurn && !window.speechSynthesis?.speaking && !window.speechSynthesis?.pending &&
     !document.querySelector('.modal:not(.hidden), .reminder-card:not(.done), #rename-bar:not(.hidden), #teach-bar:not(.hidden)') &&
     window.workshopIdle?.());

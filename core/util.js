@@ -96,11 +96,28 @@ function sumTokens(messages) {
   return (Array.isArray(messages) ? messages : []).reduce((n, m) => n + estimateContentTokens(m && m.content), 0);
 }
 
-function localClockAnswer(text, now, previous) {
-  const q = String(text).trim().replace(/^(?:(?:你好|请问(?:一下)?|我想问(?:一下)?|麻烦(?:你)?(?:告诉我|说一下)|能(?:不能|否)告诉我|你知道)[，,、\s]*)+/u, '')
-    .replace(/[？?。！!\s]+$/u, '').replace(/(?:了吗|了呢|了|吗|呢|呀|啊)$/u, '');
-  const stamp = now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-  if (/^(?:(?:现在|这会儿)?(?:是?几点(?:钟)?|是什么时间)|(?:现在|当前|这会儿)的?时间(?:是多少|是什么|是几点)?)[了]?$/u.test(q)) return '现在是本地时间 ' + stamp + '。';
+function localClockReading(now) {
+  const h = now.getHours(), m = now.getMinutes();
+  const period = h < 5 ? '凌晨' : h < 9 ? '早上' : h < 12 ? '上午' : h < 13 ? '中午'
+    : h < 17 ? '下午' : h < 18 ? '傍晚' : '晚上';
+  return localMinute(now).slice(-5) + '（' + period + (h > 12 ? h-12 : h) + '点' +
+    (m ? (m < 10 ? '零' : '') + m + '分' : '整') + '）';
+}
+
+function localClockAnswer(text, now, previous, name = '') {
+  let q = String(text).trim();
+  if (q.length > 120) return '';
+  if (typeof name==='string' && name && q.startsWith(name)) q = q.slice(name.length).replace(/^[，,、\s]+/u, '');
+  q = q.replace(/^(?:(?:你好|请问(?:一下)?|我想问(?:一下)?|麻烦(?:你)?(?:告诉我|说一下)|(?:你)?能(?:不能|否)告诉我|告诉我|你(?:知不知道|知道|看看?|觉得|说说?|猜猜?))[，,、\s]*)+/u, '')
+    .replace(/[？?。！!\s]+$/u, '').replace(/(?:了|吗|呢|呀|啊|啦|来着|嘛|(?<!什)么|吧){1,3}$/u, '');
+  const time = q.replace(/^(?:你那边|你那里|你这边)?(?:现在|这会儿|当前|此刻)?(?:你那边|你那里|你这边)?(?:已经|都)?/u, '');
+  const clock = /^(?:是?几(?:点(?:钟|几分)?|时)|是?什么时间|的?时间(?:是多少|是什么|是几点)?)$/u;
+  const periods=time.replace(/^(?:是|算是?)/u,'').split(/[，,、]?还是/u);
+  const asksPeriod=periods.every(part=>/^(?:凌晨|清晨|早晨|早上|上午|中午|下午|傍晚|晚上|夜里|深夜|白天|黑夜|白昼|夜晚|半夜|什么时段|哪个时段)$/u.test(part));
+  if ((clock.test(time) && (time !== q || !/^(?:时间|几时|什么时间)$/.test(time))) ||
+      (asksPeriod && (time !== q || periods.length>1))) {
+    return '现在是本地时间 ' + localClockReading(now) + '。';
+  }
   if (/^今天(?:是)?(?:几月几[号日]|几号|星期几|周几)$/.test(q)) {
     return '今天是' + now.toLocaleDateString('zh-CN', {year:'numeric', month:'long', day:'numeric', weekday:'long'}) + '。';
   }
@@ -141,4 +158,4 @@ function withoutAttachment(content, message) {
   return String(content ?? '').replace(/(^|\n)附件《[^\n]*》(?:（节选）)?(?:\r?\n|$)[\s\S]*$/, '$1（过去的附件正文已省略）');
 }
 
-module.exports = { withoutAttachment, normalizeUsageDay, usageCount, localDateKey, validCalendarDay, parseDueDate, recordedDate, localMinute, localClockAnswer, clampInt:clampNumber, validCount, estimateTokens, estimateContentTokens, IMAGE_TOKEN_COST, sumTokens };
+module.exports = { withoutAttachment, normalizeUsageDay, usageCount, localDateKey, validCalendarDay, parseDueDate, recordedDate, localMinute, localClockReading, localClockAnswer, clampInt:clampNumber, validCount, estimateTokens, estimateContentTokens, IMAGE_TOKEN_COST, sumTokens };

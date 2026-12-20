@@ -24,6 +24,7 @@
 /tests/*
 !/tests/*.test.cjs
 !/tests/desktop-review.cjs
+!/tests/desktop-volume.cjs
 /assets/*
 !/assets/icon.png
 !/assets/tray.png

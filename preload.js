@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('child', {
   historyMonths: () => ipcRenderer.invoke('history-months'),
   historyPage: (month, cursor) => ipcRenderer.invoke('history-page', month, cursor),
   sendMessage: (text) => ipcRenderer.invoke('send-message', text),
+  soundLevel: level => ipcRenderer.invoke('sound-level',level),
+  soundClip: samples => ipcRenderer.invoke('sound-clip',samples),
   setName: (name) => ipcRenderer.invoke('set-name', name),
   saveSettings: (settings) => ipcRenderer.invoke('save-settings', settings),
   setActiveProvider: (id) => ipcRenderer.invoke('set-active-provider', id), // 点"默认"立刻生效

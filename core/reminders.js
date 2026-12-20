@@ -1,9 +1,9 @@
 // reminders.js - 提醒：只有你说的话里出现"提醒/记得/叫我"这类词，才额外问模型解析时间
-const { parseDueDate } = require('./util');
+const { parseDueDate, localClockReading } = require('./util');
 const { Brain } = require('./brain');
 const { inQuietHours } = require('./proactive');
 
-const REMINDER_WORDS = /提醒|记得|叫我|别忘|到时候|后天|明天|一会儿|小时后/;
+const REMINDER_WORDS = /提醒|记得|叫我|喊我|别忘|到时候|后天|明天|一会儿|小时后/;
 
 function looksLikeReminder(text) {
   return REMINDER_WORDS.test(String(text || ''));
@@ -17,7 +17,7 @@ function buildParsePrompt(text, now) {
   return [
     '从下面这句话里，判断是不是在让"我"到时候提醒他某件事，并把时间算出来。',
     '',
-    '【现在的时间】' + localNowText(now),
+    '【现在的时间】' + localNowText(now) + '，' + localClockReading(now) + '，本机相对 UTC 偏移 ' + (-now.getTimezoneOffset()) + ' 分钟。',
     '【他说的话】' + text,
     '',
     '输出严格 JSON（不要多余文字）：',
@@ -45,10 +45,24 @@ function dueReminders(store, now = new Date()) {
   return (store.reminders.items || []).filter(r => r && !r.done && !r.deliveredAt && new Date(r.dueAt).getTime() <= now.getTime());
 }
 
-// 每分钟看一眼有没有到点的
+// 按下一条到期时间唤醒。最长一分钟重新核对一次，应对改钟、勿扰和等待显示回执。
 function startReminderLoop(store, deliver, log = console.log) {
+  let timer, stopped = false;
+  function schedule(maxDelay=60000) {
+    clearTimeout(timer);
+    if (stopped) return;
+    const now=Date.now();
+    let delay=maxDelay;
+    for (const item of store.reminders.items || []) {
+      if (!item || item.done || item.deliveredAt) continue;
+      const left=Date.parse(item.dueAt)-now;
+      if (left>0) delay=Math.min(delay,left);
+    }
+    timer=setTimeout(tick,Math.max(1,delay));
+  }
   let quietLogged = false; // 勿扰时段只记一次日志，别每分钟刷
   const tick = () => {
+    if (stopped) return;
     try {
       if (store.locked) return;
       const now = new Date();
@@ -63,19 +77,19 @@ function startReminderLoop(store, deliver, log = console.log) {
       if (list.length) log('[提醒] 有 ' + list.length + ' 条到点，开始提醒');
       for (const r of list) {
         if (deliver(r) === false) continue; // 桌面端在提醒卡渲染完成后回执，期间仍可补发。
-        r.deliveredAt = now.toISOString();
-        store.saveReminders();
+        if (store.markReminderDelivered) store.markReminderDelivered(r.id,now);
+        else {
+          r.deliveredAt = now.toISOString();
+          try { store.saveReminders(); } catch (err) { delete r.deliveredAt; throw err; }
+        }
       }
     } catch (e) {
       log('[提醒] 检查失败：' + e.message);
-    }
+    } finally { schedule(); }
   };
-  // 不 unref：主进程本来就常驻，unref 只会让定时器在"没有别的句柄"时不触发——
-  // 0.9.8 排查"它不主动说话"时就是这个原因（三次启动一次评估记录都没有）
-  const timer = setInterval(tick, 60000);
-  const kick = setTimeout(tick, 5000);
-  log('[提醒] 循环已启动：每分钟检查一次');
-  const stop = () => { clearInterval(timer); clearTimeout(kick); };
+  schedule(5000);
+  log('[提醒] 循环已启动：按到期时间检查');
+  const stop = () => { stopped=true; clearTimeout(timer); };
   stop.checkNow = tick;
   return stop;
 }

@@ -156,6 +156,7 @@ footer {
   flex-shrink: 0;
 }
 #input {
+  min-width: 0;
   flex: 1;
   background: #23252f;
   border: 1px solid #3a3d52;
@@ -177,6 +178,16 @@ footer {
   cursor: pointer;
 }
 #btn-send:disabled { opacity: 0.4; cursor: default; }
+#btn-sound[aria-pressed="true"] { color:#f2c98a; border-color:#f2c98a; }
+.sound-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:12px 0; }
+#sound-meter { flex:1; min-width:60px; }
+#sound-status { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.6; }
+#sound-modal button:disabled { opacity:.5; cursor:default; }
+footer button { white-space:nowrap; }
+@media (max-width:490px) {
+  footer { gap:4px; padding:10px 6px; }
+  footer .mini, #btn-send { padding-inline:6px; }
+}
 
 /* 设置弹窗 */
 .modal {

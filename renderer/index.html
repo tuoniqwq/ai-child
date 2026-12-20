@@ -184,10 +184,32 @@
     <button id="btn-draw" class="mini" title="把输入框里的描述画成图片">画图</button>
     <button id="btn-pick-image" class="mini" title="给它看一张图（也可以直接粘贴截图，或把图片拖进窗口）">🖼</button>
     <button id="btn-read-file" class="mini" title="添加文件或图片，也可以直接拖进窗口">📎</button>
+    <button id="btn-sound" class="mini" aria-pressed="false" title="电脑声音 · 已关闭">声音</button>
     <button id="btn-teach" class="mini" title="教它一件事（直接写进长期记忆）">✎</button>
     <input id="input" type="text" placeholder="说点什么…" autocomplete="off">
     <button id="btn-send">送出</button>
   </footer>
+
+  <div id="sound-modal" class="modal hidden" role="dialog" aria-labelledby="sound-title">
+    <div class="modal-box">
+      <h2 id="sound-title">电脑声音</h2>
+      <p class="hint">开启后持续在本机测量播放音量，聊天和主动消息只会带上音量等级。不用麦克风，不保存录音。隐藏到托盘仍会测量，退出程序即关闭。</p>
+      <div class="sound-row">
+        <button class="mini" id="sound-toggle">开启音量感知</button>
+        <meter id="sound-meter" min="0" max="100" value="0"></meter>
+        <span id="sound-value">已关闭</span>
+      </div>
+      <p class="hint">想让它听内容时，单独录制 8 秒。可先试听，确认后才发给当前对话模型。需要模型支持音频输入，录音可能包含通话，请确保你有权分享。</p>
+      <div class="sound-row">
+        <button class="mini" id="sound-record" disabled>录制 8 秒</button>
+        <button class="mini" id="sound-play" disabled>试听</button>
+        <button class="mini" id="sound-share" disabled>确认发送…</button>
+        <button class="mini" id="sound-clear" disabled>丢弃</button>
+      </div>
+      <p id="sound-status" role="status"></p>
+      <div class="modal-actions"><button id="sound-close">收起并清空片段</button></div>
+    </div>
+  </div>
 
   <!-- 待办 / 提醒 -->
   <div id="todos-modal" class="modal hidden">
@@ -584,6 +606,7 @@
 
   <script src="../core/image-size.js"></script>
   <script src="renderer.js"></script>
+  <script src="sound.js"></script>
   <script src="room.js"></script>
   <script src="workshop.js"></script>
 </body>

@@ -95,7 +95,7 @@ const server=http.createServer((req,res)=>{
           res.writeHead(200,{'Content-Type':'application/json'});
           res.end(JSON.stringify({choices:[{message:{content}}]}));return;
         }
-        if (requestText==='一小时后提醒我喝水') {
+        if (requestText==='等一会儿提醒我喝水') {
           retryCalls++;
           res.writeHead(200,{'Content-Type':'text/event-stream'});
           res.write('data: '+JSON.stringify({choices:[{delta:{content:retryCalls===1?'这是一段已经发到窗口的模拟断流文字':'这次重发已经成功，等会儿记得喝水。'}}]})+'\n\n');
@@ -281,6 +281,59 @@ server.listen(0,'127.0.0.1',async()=>{try {
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if (auditMode==='review-059') {
+    w.showInactive();
+    const sent=async text=>{
+      const r=await js('window.child.sendMessage('+JSON.stringify(text)+')');
+      assert.ok(r.ok,r.reason);
+      return read('chat-history.json').messages.at(-1).content;
+    };
+    assert.match(await sent('你知道现在是上午还是晚上吗？'),/本地时间 \d\d:\d\d（/);
+    assert.match(await sent('提醒功能是不是坏了？'),/一次性提醒/);
+    assert.match(await sent('两秒后提醒我喝水'),/记下了/);
+    const item=read('reminders.json').items[0];
+    assert.equal(item.text,'喝水');
+    assert.equal(calls.length,0);
+    await wait(()=>read('reminders.json').items[0].deliveredAt);
+    assert.equal(await js("document.querySelectorAll('[data-reminder-id]').length"),1);
+    const late=Date.now()-Date.parse(item.dueAt);
+    assert.ok(late>=0 && late<2000);
+    report.reminderDelayMs=late;
+    const proto=mod('memory').MemoryStore.prototype;
+    const saveOriginal=proto.saveReminders;
+    try {
+      proto.saveReminders=()=>{throw Error('模拟保存失败');};
+      assert.match(await sent('一分钟后提醒我喝水'),/没有保存/);
+      assert.equal(read('reminders.json').items.length,1);
+    } finally { proto.saveReminders=saveOriginal; }
+    report.offlineClockAndReminder=true;
+    // 仅在测试页生成正弦波，不读取真实播放设备。
+    await js("(async()=>{const ctx=new AudioContext(),osc=ctx.createOscillator(),out=ctx.createMediaStreamDestination();osc.connect(out);osc.start();await ctx.resume();window.fakeTrack=out.stream.getAudioTracks()[0];navigator.mediaDevices.getDisplayMedia=async()=>out.stream;$('btn-sound').click();$('sound-toggle').click();return true;})()");
+    await wait(()=>js("$('sound-meter').value>0"));
+    assert.equal(calls.length,0);
+    await sent('你能感受到电脑声音吗');
+    assert.match(lastRequest.messages[0].content,/电脑播放音量：/);
+    assert.match(lastRequest.messages[0].content,/【现在的本地时间】\d\d:\d\d（/);
+    const count=calls.length;
+    await js("$('sound-record').click();true");
+    await wait(()=>js("!$('sound-share').disabled"));
+    dialog.showMessageBox=async()=>({response:1});
+    await js("$('sound-share').click();true");
+    await wait(()=>js("$('sound-status').textContent.includes('已取消')"));
+    assert.equal(calls.length,count);
+    dialog.showMessageBox=async()=>({response:0});
+    await js("$('sound-share').click();true");
+    await wait(()=>js("$('sound-status').textContent.includes('本机配文')"));
+    assert.equal(calls.length,count+1);
+    assert.equal(lastRequest.messages.length,1);
+    assert.equal(lastRequest.messages[0].content[1].type,'input_audio');
+    assert.equal(Buffer.from(lastRequest.messages[0].content[1].input_audio.data,'base64').length,256044);
+    assert.ok(await js("$('sound-share').disabled"));
+    assert.ok(await js("$('sound-toggle').click();fakeTrack.readyState==='ended'"));
+    assert.ok(!JSON.stringify(read('chat-history.json')).includes('input_audio'));
+    report.audioConsent=true;
+    server.close();return finish();
+  }
   if (auditMode==='review-058') {
     holding=true;release=null;
     await js("void send('最近挺想吃栗子的')");
@@ -658,7 +711,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.equal(calls.at(-1).image,true);
     assert.match(calls.at(-1).route,/^\/other\//);
     report.changedRecipientNeedsPermission=true;
-    await say('一小时后提醒我喝水');
+    await say('等一会儿提醒我喝水');
     assert.ok(await js("!!lastFailedTurn?.retryText"));
     await settingsChange("$('comfort-budget').value=34567;document.querySelector('[data-extra=room]').checked=true");
     await retry();
@@ -732,13 +785,13 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await say('这张图里有什么');assert.equal(calls.at(-1).image,true);report.visionLabel=true;
     assert.equal(await js("visionRecipient([{id:'a',name:'甲',baseUrl:'http://localhost'},{id:'b',name:'乙',baseUrl:'http://localhost'}],{providerId:'b'})"),'乙');
     report.providerLabel=true;
-    await say('一小时后提醒我喝水');
+    await say('等一会儿提醒我喝水');
     await wait(()=>js("!!lastFailedTurn?.retryText"));
     await js("$('retry-send').click();true");await idle();
     await wait(()=>fs.existsSync(path.join(data,'reminders.json')));
     assert.equal(read('reminders.json').items.filter(r=>r.text==='喝水').length,1);
     const history=read('chat-history.json').messages;
-    assert.equal(history.filter(m=>m.content==='一小时后提醒我喝水').length,1);
+    assert.equal(history.filter(m=>m.content==='等一会儿提醒我喝水').length,1);
     assert.equal(history.filter(m=>m.content.includes('模拟断流文字')).length,0);
     assert.match(history.at(-1).content,/重发已经成功/);
     assert.equal(retryCalls,2);assert.equal(reminderCalls,1);report.retryOnce=true;

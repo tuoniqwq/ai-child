@@ -1,7 +1,8 @@
 // prompt.js - 系统提示词组装：把孩子的自我认知、情感、记忆织进一条系统提示词
 const comfort = require('./comfort');
+const { soundHint } = require('./system-sound');
 const {backgroundRows} = require('./file-context');
-const { withoutAttachment, localDateKey, recordedDate, localMinute, estimateTokens } = require('./util');
+const { withoutAttachment, localDateKey, recordedDate, localMinute, localClockReading, estimateTokens } = require('./util');
 const { capWebItems, WEB_CAPS } = require('./web');  // 联网内容进提示词前的总长上限（和"自己上网"那条路共用）
 const { describeRoom, furniturePrices, asksFurniturePrice, isRoomTopic, roomViewFacts } = require('./room');
 
@@ -121,10 +122,11 @@ function fitToBudget(fixed, sections, rules, maxChars) {
 
 // 身份与当下状态先于回忆进入预算，服务商上下文太小时仍可能缩短。
 function clockLines(now, last, hasHistory) {
-  const stamp = now.toLocaleString('zh-CN', {year:'numeric', month:'long', day:'numeric', weekday:'long', hour:'2-digit', minute:'2-digit', hour12:false});
+  const stamp = now.toLocaleDateString('zh-CN', {year:'numeric', month:'long', day:'numeric', weekday:'long'});
   const offset = -now.getTimezoneOffset(), abs = Math.abs(offset);
   const zone = 'UTC' + (offset >= 0 ? '+' : '-') + String(Math.floor(abs / 60)).padStart(2, '0') + ':' + String(abs % 60).padStart(2, '0');
-  const lines = ['- 现在的本地时间：' + stamp + '（' + zone + '）'];
+  const lines = ['【现在的本地时间】' + localClockReading(now) + ' ' + stamp + ' ' + zone,
+    '问候和作息按此刻的时段判断。旧消息的报时只代表当时，没问时间时不用刻意报时。'];
   const previous = recordedDate(last, now);
   if (!previous) return [...lines, !last && !hasHistory ? '- 这是第一次有记录的交谈' : '- 上次发言时间无法确定'];
   const mins = Math.floor((now - previous) / 60000);
@@ -164,7 +166,15 @@ function buildIdentityLines(store, opts) {
   const currentTurn = Object.hasOwn(opts, 'previousInteraction');
   const history = store.history?.messages || [];
   const hasHistory = history.length > (currentTurn && history.at(-1)?.role === 'user' ? 1 : 0);
-  lines.push(...clockLines(opts.now || new Date(), currentTurn ? opts.previousInteraction : e.lastInteraction, hasHistory));
+  // 长人设、附件和较小的上下文都会裁剪中段，先放本轮时钟。
+  const now=opts.now || new Date();
+  lines.unshift(...clockLines(now, currentTurn ? opts.previousInteraction : e.lastInteraction, hasHistory));
+  const sound=soundHint(store,now);
+  if (sound) lines.push(sound);
+  else if (/电脑.*声|听到|听见|听得见|听得到/.test(opts.userText || '')) lines.push('当前没有实时音量读数。可以在聊天框旁的“声音”中开启，听内容需另行确认。');
+  if (/提醒|叫我|喊我|待办|闹钟/.test(opts.userText || '')) {
+    lines.push('程序支持一次性提醒。保存结果以待办和系统通知为准。不要声称功能损坏或已保存；时间或事项不清楚时请追问。');
+  }
   if (Object.hasOwn(store, 'workshopRoom')) {
     lines.push('【小屋】' + describeRoom(store.workshopRoom, !roomTopic));
     if (asksFurniturePrice(opts.userText)) {
@@ -290,6 +300,7 @@ function buildDrawTopicPrompt(store, now = new Date()) {
   const e = store.emotion;
   return [
     '你是那个正在成长的孩子，住在电脑里。现在没人跟你说话，你可以自己画一张画解闷。',
+    '本地时间 ' + localClockReading(now) + '，配文中的问候要符合此刻的时段。',
     `【你的状态】亲密度 ${e.intimacy}/100，心情：${e.mood}。`,
     '【你现在能画的东西】只能用一句话描述画面，画里不要出现文字。',
     '只回 JSON：{"draw": true 或 false, "prompt": "要画什么，一句话，具体到画面与气氛", "caption": "画好之后你想对他说的一句话，不超过20字"}',
@@ -430,6 +441,7 @@ function buildProactivePrompt(store, now = new Date(), cuesIn) {
     '你是那个正在成长的孩子。此刻电脑前的人没有在跟你说话，你在自己的小世界里待着。',
     '',
     ...clockLines(now, e.lastInteraction, store.history.messages.length > 0),
+    soundHint(store,now),
     '【你的状态】亲密度 ' + e.intimacy + '/100，心情：' + e.mood,
     '【你的自我认知】' + JSON.stringify({ name: store.persona.name, traits: store.persona.traits, speechStyle: store.persona.speechStyle }),
     ...(Object.hasOwn(store, 'workshopRoom') ? ['【小屋】' + describeRoom(store.workshopRoom)] : []),
@@ -545,14 +557,13 @@ function buildWebTopicPrompt(store, now = new Date(), budget = backgroundPromptB
     .map(m => `${m.role === 'user' ? '养育者' : '我'}：${withoutAttachment(m.content,m).slice(0, 80)}`)
     .join('\n');
   const facts = (store.memory.facts || []).slice(-8).map(f => '- ' + f.content).join('\n');
-  const last = store.emotion.lastInteraction;
-  const gapH = last ? Math.round((now.getTime() - new Date(last).getTime()) / 3600000) : 999;
   const opening = [
     '你是那个正在成长的孩子。现在没人跟你说话，你有点闲。',
     ...(comfort.canUse(store,'interest') && comfort.fresh(store.emotion.life?.interest,now,720) ?
       ['优先考虑你最近的兴趣，查询词只含公开话题，不含个人信息：'+JSON.stringify(comfort.clean(store.emotion.life.interest.text,80))] : []),
     '',
-    `距离上次聊天：约 ${gapH} 小时；心情：${store.emotion.mood}；亲密度：${store.emotion.intimacy}/100。`
+    ...clockLines(now, store.emotion.lastInteraction, store.history.messages.length > 0),
+    `心情：${store.emotion.mood}；亲密度：${store.emotion.intimacy}/100。`
   ].join('\n');
   const context = [recent && '【你们最近聊过的】\n' + recent, facts && '【你记得的事】\n' + facts].filter(Boolean).join('\n');
   const closing = [

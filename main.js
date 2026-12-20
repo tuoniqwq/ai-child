@@ -38,6 +38,7 @@ const life = require('./core/life');
 const { localRoomAnswer } = require('./core/room');
 const log = require('./core/log');
 const { looksLikeReminder, parseReminder, listItems: listReminderItems, startReminderLoop } = require('./core/reminders');
+const { localReminder, reminderReply } = require('./core/reminder-time');
 const { EXPRESSIONS, PET_SIZES, AVATAR_SIZES, ANIMATED_EXTS, normalizePetSize, petHeight, petSizeLabel, findUserImage, patPlan, patLine, expressionForMood, expressionForText, expressionFromToken } = require('./core/avatar');
 const { cfgOf: webCfgOf, WEB_CAPS, normalizeUrl, isDomainAllowed, hostOf, searchWeb, readPage, buildWebSection, capWebItems, looksLikeWebAsk, deniesWeb, fetchLimited } = require('./core/web');
 
@@ -258,7 +259,8 @@ function createWindow() {
   win.on('restore', checkReminders);
   win.webContents.on('did-finish-load', checkReminders);
   const window = win;
-  window.on('closed', () => { if (win === window) win = null; });
+  window.webContents.on('render-process-gone',()=>{ if (win===window) store.soundLevel=null; });
+  window.on('closed', () => { if (win === window) { store.soundLevel=null; win = null; } });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
   win.on('close', (e) => {
@@ -306,7 +308,8 @@ function windowOpen() {
 function deliverReminder(r) {
   if (windowOpen() && !win.isMinimized()) {
     if (!win.webContents.isLoadingMainFrame()) win.webContents.send('child-reminder', { id:r.id, text:r.text, dueAt:r.dueAt });
-  } else if (tray && !shownReminderBalloons.has(r)) {
+  }
+  if (tray && (!windowOpen() || win.isMinimized() || !win.isFocused()) && !shownReminderBalloons.has(r)) {
     try {
       tray.displayBalloon({ title:'AI 孩子', content:('该提醒你了：' + r.text).slice(0,120) });
       shownReminderBalloons.add(r);
@@ -1420,8 +1423,16 @@ function maybeParseReminder(clean) {
     if (committed) return;
     committed = true;
     const task = parsed.then(r => {
-      if (!r || store.locked) return;
+      if (store.locked) return;
+      if (!r) {
+        if ((/提醒我/.test(clean) || (/叫我|喊我/.test(clean) && /分钟|[点时秒]|明天|一会儿/.test(clean))) &&
+            !/取消|不用|不要|别再|功能|坏了/.test(clean)) {
+          notifyNote('这次没有新增提醒。请写清时间和事情，例如“十分钟后提醒我喝水”。');
+        }
+        return;
+      }
       store.addReminder(r);
+      reminderLoop?.checkNow();
       notifyNote(`记下了：${r.text}（${new Date(r.dueAt).toLocaleString('zh-CN')}）`);
     }).catch(err => notifyNote('提醒未保存：' + err.message)).finally(() => pendingReminders.delete(task));
     pendingReminders.add(task);
@@ -1463,8 +1474,15 @@ async function resolveArtwork(payload, clean, attachment, withImage, decoded) {
 function localAnswer(clean, fileReply, hasMedia) {
   if (fileReply) return { localReply:fileReply, localProvider:'本机文件' };
   if (hasMedia) return {};
-  const clock = localClockAnswer(clean, new Date(), store.emotion.lastInteraction);
+  const clock = localClockAnswer(clean, new Date(), store.emotion.lastInteraction, store.persona.name);
   if (clock) return { localReply:clock, localProvider:'本机时钟' };
+  if (/^(?:你(?:的)?|现在)?(?:还能提醒我吗|能(?:不能)?(?:设置)?提醒(?:我)?吗|提醒功能(?:是不是|是|还)?(?:坏了|失效了|能用|正常)(?:吗|么)?)[？?。！!]*$/.test(clean)) {
+    return {localProvider:'本机提醒',localReply:'我可以设一次性提醒，比如“十分钟后提醒我喝水”。保存成功会出现在待办里。程序需要保持运行，勿扰期间会延后。'};
+  }
+  const name=store.persona.name;
+  const timed = localReminder(name && clean.startsWith(name) && /^[，,、\s]/.test(clean.slice(name.length))
+    ? clean.slice(name.length).replace(/^[，,、\s]+/,'') : clean);
+  if (timed) return {localProvider:'本机提醒',localReply:timed.error || reminderReply(timed), timed:timed.error ? null : timed};
   const activity=comfort.enabled(store,'room') && store.emotion.life?.room;
   if(comfort.fresh(activity,new Date(),8) && /^(?:(?:你|你自己|现在|刚才|这会儿|此刻|正在|又|都|正|呀|呢|[，,\s]){0,10})在(?:你的小屋|你的房间|小屋|房间)(?:里|中|现在|正|在|又|都|\s){0,5}(?:干嘛|做什么|干什么)/.test(clean))
     return {localReply:'我'+comfort.clean(activity.text)+'。',localProvider:'本机小屋'};
@@ -1532,7 +1550,7 @@ async function openUserTurn(payload) {
   if (localOnly && artwork) fileReply = artworkMemoryReply(artwork, '按你的要求只看本地记录');
   const attachmentText = attachmentExcerpt(attachment);
   if (!clean && !decoded && !attachmentText) throw new Error('空消息');
-  const { localReply, localProvider } = localAnswer(clean, fileReply, attachment || withImage || artwork);
+  const { localReply, localProvider, timed } = localAnswer(clean, fileReply, attachment || withImage || artwork);
   if (!localReply && !artwork && (clean || attachmentText || visionOn) && !hasUsable()) throw new Error('还没有可用的服务商：请先打开设置，添加一家并填写钥匙');
 
   // 它要看的图先落盘（聊天记录只留路径，绝不留 base64）
@@ -1560,9 +1578,9 @@ async function openUserTurn(payload) {
     } catch (err) { artwork.reason = '这次不画了，但没能完整保存取消状态：' + err.message; }
   }
   const drawRequested = !artwork && !localReply && looksLikeDrawAsk(clean);
-  const reminder = maybeParseReminder((imgCfg.drawMode === 'pixel' && drawRequested) || artwork || fileReply || localProvider === '本机小屋' ? '' : clean);
+  const reminder = localReply || artwork || (imgCfg.drawMode === 'pixel' && drawRequested) ? null : maybeParseReminder(clean);
   return { before, previousInteraction, clean, withImage, decoded: visionOn ? decoded : null, imgCfg, textForHistory, userItem,
-    reminder, artwork, localReply, localProvider, drawRequested, initialVision,
+    reminder, artwork, localReply, localProvider, timed, drawRequested, initialVision,
     initialFileRoute, hasAttachment:!!attachment };
 }
 
@@ -1915,7 +1933,14 @@ async function sendMessageFlow(payload, delivery) {
   let job;
   if (!localReply && !clean && withImage && !decoded && !payload?.file) return { ok: true, provider: null };
   try {
-    if (localReply) return answerLocally(userItem, localReply, artwork ? '本地画作记录' : localProvider, delivery);
+    if (localReply) {
+      if (turn.timed) {
+        try { store.addReminder(turn.timed); }
+        catch (err) { return answerLocally(userItem,'提醒没有保存：'+err.message,localProvider,delivery); }
+        reminderLoop?.checkNow();
+      }
+      return answerLocally(userItem, localReply, artwork ? '本地画作记录' : localProvider, delivery);
+    }
     const context = {decoded:!!decoded, artwork:artwork?.image ? { image:true } : null, hasAttachment:turn.hasAttachment};
     if (turn.hasAttachment && turn.initialFileRoute !== fileRoute()) throw new Error('文件接收方已变更，请重新确认后发送');
     if (turn.hasAttachment) context.fileOrigin = fileContext.origin(turn.initialFileRoute);
@@ -2589,11 +2614,13 @@ app.whenReady().then(() => {
     console.log('[备份] 保留份数从旧默认 7 抬到 14 天');
   }
   setupIPC();
+  require('./ipc/sound').registerSound({session:require('electron').session.defaultSession,handleIPC,getWin:()=>win,store,brain,dialog});
   createWindow();
   if (store.settings.resident) createTray();
   fillArchivedDiaryGaps(store).catch(e => console.log('[日记] 暂未补空缺：' + e.message));
   startDiaryLoop(store, brain, console.log);
   reminderLoop = startReminderLoop(store, deliverReminder, console.log);
+  require('electron').powerMonitor.on('resume',reminderLoop.checkNow);
 
   // 启动时备份一份（overwrite：今天已备份过也重做一次——顺带把"另存那份"补上）
   // 首屏显示后再准备 JSON 快照，图片和归档由后台备份进程复制。
