@@ -47,15 +47,24 @@ function readImageAsDataUrl(abs, opts = {}) {
     const mime = MIME_BY_EXT[path.extname(abs).toLowerCase()] || '';
     if (!mime) return { ok: false, reason: '只支持 png / jpg / webp / gif' };
     const buf = fs.readFileSync(abs);
-    checkPixels(imageDimensions(buf));
-    if (opts.thumb && opts.nativeImage) {
+    const size = imageDimensions(buf);
+    const invalid = {ok:false, reason:'原图为空或已损坏，无法解码'};
+    if (!size || size.some(n=>n<=0)) return invalid;
+    checkPixels(size);
+    // Electron 的 nativeImage 只能可靠地解码 PNG/JPEG。GIF/WebP 交给 Chromium。
+    if (mime === 'image/gif') {
+      if (!/^GIF8[79]a$/.test(buf.toString('ascii',0,6)) || !buf.includes(0x3b,13)) return invalid;
+    } else if (mime === 'image/webp') {
+      if (buf.toString('ascii',0,4)!=='RIFF' || buf.toString('ascii',8,12)!=='WEBP' ||
+          buf.readUInt32LE(4)+8 > buf.length) return invalid;
+    } else if (opts.nativeImage) {
+      let img;
+      try { img=opts.nativeImage.createFromBuffer(buf); }
+      catch { return invalid; }
+      if (img.isEmpty()) return invalid;
       try {
-        const img = opts.nativeImage.createFromBuffer(buf);
-        if (img.isEmpty() && (mime === 'image/png' || mime === 'image/jpeg')) {
-          return { ok:false, reason:'这张图无法解码' };
-        }
         const size = img.getSize();
-        if (size.width > 320 || size.height > 320) {
+        if (opts.thumb && (size.width > 320 || size.height > 320)) {
           const small = img.resize(size.width >= size.height ? { width: 320 } : { height: 320 });
           return { ok: true, dataUrl: small.toDataURL(), name: path.basename(abs), thumb: true };
         }

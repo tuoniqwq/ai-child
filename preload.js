@@ -1,6 +1,16 @@
 // preload.js - 安全桥：渲染进程与主进程之间的窄接口
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+ipcRenderer.on('check-artwork', (event, dataUrl) => {
+  const [port] = event.ports;
+  if (!port) return;
+  const img = new Image();
+  const finish = valid => { port.postMessage(valid); port.close(); };
+  img.onload = () => finish(img.naturalWidth > 0 && img.naturalHeight > 0);
+  img.onerror = () => finish(false);
+  img.src = dataUrl;
+});
+
 contextBridge.exposeInMainWorld('child', {
   getState: (consumePending) => ipcRenderer.invoke('get-state', consumePending),
   historyMonths: () => ipcRenderer.invoke('history-months'),

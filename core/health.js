@@ -3,6 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { storedImageRoot } = require('./image');
 
 function checkHealth(store, deps = {}) {
   const problems = [];
@@ -28,9 +29,13 @@ function checkHealth(store, deps = {}) {
   if (imgCfg.enabled || imgCfg.vision) {
     try {
       const dir = path.join(store.dir, '图片');
-      if (fs.existsSync(dir)) fs.accessSync(dir, fs.constants.W_OK);
+      // 目录尚未创建时，画图会自动创建。已有路径必须与实际保存时的要求一致。
+      if (fs.lstatSync(dir, {throwIfNoEntry:false})) {
+        storedImageRoot(dir);
+        fs.accessSync(dir, fs.constants.W_OK);
+      }
     } catch (e) {
-      problems.push('图片文件夹写不进去，画图会失败（换台机器或清点空间）');
+      problems.push('图片文件夹不可用，画图可能无法保存。请检查是否有同名文件、目录链接或写入权限问题。');
     }
   }
 

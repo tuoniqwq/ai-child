@@ -66,10 +66,54 @@ function Get-OfficeParts([string]$source, [string]$nodeName) {
         }
     }
     foreach ($node in $doc.SelectNodes("//*[local-name()='$nodeName']")) {
+        if ($nodeName -eq 'sheet' -and $node.GetAttribute('state') -in 'hidden','veryHidden') { continue }
         $id = $node.SelectSingleNode("@*[local-name()='id' and namespace-uri()!='']")
         if ($id -and $map.ContainsKey($id.Value)) {
             [pscustomobject]@{ Name = $node.GetAttribute('name'); Part = (Resolve-Part $source $map[$id.Value]) }
         }
+    }
+}
+
+function Remove-HiddenWordText($doc) {
+    # 在提取段落和计算节选长度之前去掉隐藏的字，包括从字符样式、段落样式继承的隐藏属性。
+    $hidden = "*[local-name()='vanish' or local-name()='webHidden'][not(@*[local-name()='val']='0' or @*[local-name()='val']='false' or @*[local-name()='val']='off')]"
+    $hiddenRun = "*[local-name()='rPr']/$hidden"
+    foreach ($run in $doc.SelectNodes("//*[local-name()='r'][$hiddenRun]")) {
+        [void]$run.ParentNode.RemoveChild($run)
+    }
+    if (!$zip.GetEntry('word/styles.xml')) { return }
+    $styles = Read-Part 'word/styles.xml'
+    if ($styles.SelectSingleNode("//*[local-name()='docDefaults']//*[local-name()='rPr']/$hidden")) {
+        throw '文档默认隐藏文字，请另存只含可见内容的副本'
+    }
+    $hiddenStyles = [Collections.Generic.HashSet[string]]::new()
+    $derived = @{}
+    $queue = [Collections.Generic.Queue[string]]::new()
+    foreach ($style in $styles.SelectNodes("//*[local-name()='style']")) {
+        $id = $style.SelectSingleNode("@*[local-name()='styleId']").Value
+        if (!$id) { continue }
+        if ($style.SelectSingleNode($hiddenRun)) { $queue.Enqueue($id) }
+        $parent = $style.SelectSingleNode("*[local-name()='basedOn']/@*[local-name()='val']").Value
+        if ($parent) {
+            if (!$derived.ContainsKey($parent)) { $derived[$parent] = [Collections.Generic.List[string]]::new() }
+            $derived[$parent].Add($id)
+        }
+    }
+    while ($queue.Count) {
+        $id = $queue.Dequeue()
+        if (!$hiddenStyles.Add($id)) { continue }
+        foreach ($child in $derived[$id]) { $queue.Enqueue($child) }
+    }
+    if (!$hiddenStyles.Count) { return }
+    foreach ($style in $styles.SelectNodes("//*[local-name()='style'][@*[local-name()='default']='1' or @*[local-name()='default']='true']")) {
+        if ($hiddenStyles.Contains($style.SelectSingleNode("@*[local-name()='styleId']").Value)) {
+            throw '文档默认样式隐藏文字，请另存只含可见内容的副本'
+        }
+    }
+    foreach ($ref in $doc.SelectNodes("//*[local-name()='rStyle' or local-name()='pStyle']")) {
+        if (!$hiddenStyles.Contains($ref.SelectSingleNode("@*[local-name()='val']").Value)) { continue }
+        $owner = $ref.ParentNode.ParentNode
+        if ($owner.LocalName -in 'r','p' -and $owner.ParentNode) { [void]$owner.ParentNode.RemoveChild($owner) }
     }
 }
 
@@ -100,9 +144,37 @@ function Read-Sheets {
         if ($state.Truncated) { break }
         $doc = Read-Part $sheet.Part
         $headerPending = $true
+        # 列号使用工作表的实际坐标，不能用“这一行的第几个单元格”代替，空列可能没有节点。
+        $columns = $doc.SelectNodes("//*[local-name()='cols']/*[local-name()='col' and (@hidden='1' or @hidden='true' or @width=0)]")
+        $hiddenColumns = [int[]]::new(16386)
+        foreach ($range in $columns) {
+            $first = [int]$range.GetAttribute('min')
+            $last = [int]$range.GetAttribute('max')
+            if ($first -lt 1 -or $last -gt 16384 -or $first -gt $last) { throw '表格的隐藏列范围无效' }
+            $hiddenColumns[$first]++
+            $hiddenColumns[$last+1]--
+        }
+        if ($columns.Count) {
+            for ($i=1; $i -le 16384; $i++) { $hiddenColumns[$i] += $hiddenColumns[$i-1] }
+        }
+        $zeroHeight = $doc.SelectSingleNode("//*[local-name()='sheetFormatPr' and (@zeroHeight='1' or @zeroHeight='true')]")
         foreach ($row in $doc.SelectNodes("//*[local-name()='sheetData']/*[local-name()='row']")) {
+            if ($row.GetAttribute('hidden') -in '1','true' -or $row.GetAttribute('ht') -match '^0+(\.0+)?$') { continue }
+            if ($zeroHeight -and !$row.HasAttribute('ht') -and $row.GetAttribute('hidden') -notin '0','false') { continue }
             $cells = [Collections.Generic.List[string]]::new()
+            $indexInRow = 0
             foreach ($cell in $row.SelectNodes("*[local-name()='c']")) {
+                if ($columns.Count) {
+                    $address = $cell.GetAttribute('r')
+                    if (!$address) { $indexInRow++ }
+                    elseif ($address -match '^([A-Z]{1,3})[0-9]+$') {
+                        $indexInRow = 0
+                        foreach ($letter in $Matches[1].ToUpperInvariant().ToCharArray()) {
+                            $indexInRow = 26*$indexInRow + [int]$letter - 64
+                        }
+                    } else { throw '表格的单元格坐标无效' }
+                    if ($indexInRow -gt 16384 -or $hiddenColumns[$indexInRow]) { continue }
+                }
                 $value = $cell.SelectSingleNode("*[local-name()='v']").InnerText
                 $type = $cell.GetAttribute('t')
                 if ($type -eq 's') {
@@ -159,7 +231,11 @@ function Read-Package {
     try {
         if ($zip.Entries.Count -gt 6000) { throw '文档内部文件过多' }
         switch -Regex ($ext) {
-            '^\.do[ct][xm]$' { Read-Paragraphs (Read-Part 'word/document.xml') }
+            '^\.do[ct][xm]$' {
+                $doc = Read-Part 'word/document.xml'
+                Remove-HiddenWordText $doc
+                Read-Paragraphs $doc
+            }
             '^\.xl[st][xm]$' { Read-Sheets }
             '^\.p(pt|ps|ot)[xm]$' {
                 foreach ($slide in (Get-OfficeParts 'ppt/presentation.xml' 'sldId')) {
@@ -239,6 +315,8 @@ function Read-Rtf {
     $token = [regex]'\\(?:([a-zA-Z]+)(-?\d{1,10})? ?|''([0-9a-fA-F]{2})|([\s\S]))|([{}])|([^\\{}\r\n]+)|[\r\n]'
     $stack = [Collections.Generic.Stack[object]]::new()
     $hidden = $false
+    # 字符的隐藏格式与整个目的组分开处理，\v0 不能让元数据重新可见。
+    $invisible = $false
     $uc = 1
     $fallback = 0
     $encoding = [Text.Encoding]::GetEncoding(1252)
@@ -247,16 +325,16 @@ function Read-Rtf {
     $m = $token.Match($rtf)
     while ($m.Success -and !$state.Truncated) {
         $g = $m.Groups
-        if ($g[3].Success -and !$hidden -and !$fallback) {
+        if ($g[3].Success -and !$hidden -and !$invisible -and !$fallback) {
             $bytes.Add([Convert]::ToByte($g[3].Value,16))
             if ($bytes.Count -le 4 * $limit + 16) { $m = $m.NextMatch(); continue }
         }
         if ($bytes.Count) { Add-Text $encoding.GetString($bytes.ToArray()); $bytes.Clear() }
         if ($g[5].Value -eq '{') {
             if ($stack.Count -ge 256) { throw 'RTF 嵌套过深' }
-            $stack.Push(@($hidden, $uc, $encoding))
+            $stack.Push(@($hidden, $uc, $encoding, $invisible))
         } elseif ($g[5].Value -eq '}') {
-            if ($stack.Count) { $hidden, $uc, $encoding = $stack.Pop() }
+            if ($stack.Count) { $hidden, $uc, $encoding, $invisible = $stack.Pop() }
             $fallback = 0
         } elseif ($g[4].Value -eq '*') { $hidden = $true }
         elseif ($g[1].Success) {
@@ -266,7 +344,9 @@ function Read-Rtf {
                 $end = [long]$m.Index + $m.Length + [long]$g[2].Value
                 if ($end -lt ($m.Index + $m.Length) -or $end -gt $rtf.Length) { throw 'RTF 二进制数据长度无效' }
                 $m = $token.Match($rtf,[int]$end); continue
-            } elseif (!$hidden) {
+            } elseif ($key -eq 'v') { $invisible = $g[2].Value -ne '0'; $fallback = 0 }
+            elseif ($key -eq 'plain') { $invisible = $false }
+            elseif (!$hidden -and !$invisible) {
                 switch ($key) {
                     'ansicpg' { $encoding = [Text.Encoding]::GetEncoding([int]$g[2].Value) }
                     'uc' { $uc = [Math]::Max(0,[Math]::Min(255,[int]$g[2].Value)) }
@@ -280,7 +360,7 @@ function Read-Rtf {
                     'endash' { Add-Text '–' }
                 }
             }
-        } elseif (!$hidden) {
+        } elseif (!$hidden -and !$invisible) {
             $s = $g[6].Value
             if ($g[3].Success) { $s = ' ' } # Unicode fallback byte; normal hex runs were decoded above.
             if ($g[4].Value -in '\','{','}') { $s = $g[4].Value }

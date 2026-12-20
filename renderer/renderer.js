@@ -1748,12 +1748,16 @@ window.child.onReminder(r => {
 
 // ============ 成长时间轴 ============
 
+let timelineRevision = 0;
 async function openTimeline() {
+  const revision = ++timelineRevision;
+  const stale = () => revision !== timelineRevision || $('timeline-modal').classList.contains('hidden');
   const box = $('timeline-list');
   box.textContent = '';
   openModal('timeline-modal');
   try {
     const items = await window.child.timelineData();
+    if (stale()) return;
     if (!items.length) {
       const p = document.createElement('p');
       p.className = 'hint';
@@ -1778,6 +1782,7 @@ async function openTimeline() {
     }
     box.appendChild(list);
   } catch (e) {
+    if (stale()) return;
     const p = document.createElement('p');
     p.className = 'hint';
     p.textContent = '时间轴读不出来：' + friendlyError(e);

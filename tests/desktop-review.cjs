@@ -294,10 +294,69 @@ server.listen(0,'127.0.0.1',async()=>{try {
     settings.image.drawMode='pixel';
     settings.comfort={enabled:true,budget:50000,flags:{detail:true,review:true}};
   }
+  if (auditMode==='review-063') {
+    settings.pet={enabled:true,size:160,x:100,y:100};
+    settings.proactive=false;
+    settings.image.vision=true;
+  }
   save('settings.json',settings);
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if (auditMode==='review-063') {
+    const pet=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('pet.html')&&!i.webContents.isLoading()));
+    const petJs=code=>pet.webContents.executeJavaScript(code);
+    const proto=mod('memory').MemoryStore.prototype;
+    const {saveEmotion,saveSettings}=proto;
+    const intimacy=()=>js('window.child.avatarState().then(s=>s.intimacy)');
+    const before=await intimacy();
+    proto.saveEmotion=()=>{throw Error('模拟情绪写入失败')};
+    try {await assert.rejects(petJs('window.child.pat()'),/模拟情绪写入失败/);}
+    finally {proto.saveEmotion=saveEmotion;}
+    assert.equal(await intimacy(),before);
+    await petJs('window.child.pat()');
+    const emotion=read('emotion.json');
+    assert.equal(emotion.intimacy,before+1);
+    assert.equal(emotion.pat.count,1);
+    assert.equal(emotion.timeline.filter(item=>item.type==='pat').length,1);
+    report.patRollback=true;
+    await js("document.getElementById('btn-timeline').click();document.getElementById('timeline-close').click();document.getElementById('btn-timeline').click();true");
+    await wait(()=>js("document.querySelector('#timeline-list .tl-text')!==null"));
+    await js('Promise.all([openTimeline(),openTimeline()]).then(()=>true)');
+    assert.equal(await js("document.querySelectorAll('#timeline-list .timeline-list').length"),1);
+    report.oneTimeline=true;
+    const start=pet.getPosition();
+    let attempted=false;
+    proto.saveSettings=()=>{attempted=true;throw Error('模拟位置写入失败')};
+    try {
+      await petJs("window.child.petDrag('start',50,50).then(()=>window.child.petDrag('move',80,80)).then(()=>window.child.petDrag('end',80,80))");
+      assert.notDeepEqual(pet.getPosition(),start);
+      await wait(()=>attempted);
+      assert.deepEqual(pet.getPosition(),start);
+    } finally {proto.saveSettings=saveSettings;}
+    assert.equal(read('settings.json').pet.x,100);
+    report.dragRollback=true;
+    const ask=rel=>js('window.child.sendMessage('+JSON.stringify({text:'这张画是什么？',artworkRef:rel,allowVision:true})+')');
+    const webp=await js("document.createElement('canvas').toDataURL('image/webp').split(',')[1]");
+    const png=fs.readFileSync(path.join(data,oldPixel));
+    const gif=Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==','base64');
+    for (const [ext,buf] of [['gif',gif],['webp',Buffer.from(webp,'base64')],['png',png]]) {
+      const rel='图片/画-测试.'+ext, abs=path.join(data,rel);
+      fs.writeFileSync(abs,buf);
+      const ok=await ask(rel);
+      assert.ok(ok.ok,ok.reason);
+      assert.ok(calls.at(-1)?.image && JSON.stringify(lastRequest).includes(buf.toString('base64')),
+        ext+' '+ok.provider+' '+read('chat-history.json').messages.at(-1).content);
+      const count=calls.length;
+      for (const bad of [Buffer.alloc(0),buf.subarray(0,30)]) {
+        fs.writeFileSync(abs,bad);
+        assert.equal((await ask(rel)).provider,'本地画作记录');
+        assert.equal(calls.length,count);
+      }
+    }
+    report.badImageLocalOnly=true;
+    server.close();return finish();
+  }
   if (auditMode==='review-062') {
     const ask=async (text,file)=>{
       const r=await js('window.child.sendMessage('+JSON.stringify({text,file,allowVision:true})+')');

@@ -1,5 +1,5 @@
 // main.js - Electron 主进程：托盘常驻、窗口管理、流式消息路由
-const { app, BrowserWindow, Tray, Menu, utilityProcess, ipcMain, nativeImage, shell, dialog, globalShortcut, screen } = require('electron');
+const { app, BrowserWindow, Tray, Menu, utilityProcess, ipcMain, nativeImage, shell, dialog, globalShortcut, screen, MessageChannelMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -1760,7 +1760,25 @@ function retryScope(turn) {
   ]);
 }
 
-function turnVision({ artwork, decoded, imgCfg }, payload) {
+// nativeImage 不支持 GIF/WebP。借用聊天窗口的本地解码器，只接收本轮端口的结果。
+function canDecodeArtwork(dataUrl) {
+  if (!win || win.isDestroyed()) return Promise.resolve(false);
+  const {port1,port2}=new MessageChannelMain();
+  return new Promise(resolve=>{
+    const timer=setTimeout(()=>finish(false),5000);
+    function finish(valid) {
+      clearTimeout(timer);
+      port1.close();
+      resolve(valid);
+    }
+    port1.once('message',event=>finish(event.data===true));
+    port1.start();
+    try { win.webContents.postMessage('check-artwork',dataUrl,[port2]); }
+    catch { port2.close(); finish(false); }
+  });
+}
+
+async function turnVision({ artwork, decoded, imgCfg }, payload) {
   const seeArtwork = artwork?.image && payload?.allowVision !== false && (imgCfg.vision || payload?.visionOnce === true);
   const target = decoded || seeArtwork ? visionTarget(imgCfg) : null;
   if (!artwork) return { target };
@@ -1768,8 +1786,12 @@ function turnVision({ artwork, decoded, imgCfg }, payload) {
   if (!target) return { target, reason:'看图服务未配置好' };
   try {
     const file = storedImagePath(path.join(store.dir, '图片'), artwork.image);
-    const loaded = readImageAsDataUrl(file);
-    if (loaded.ok) return { target, artworkData:loaded.dataUrl };
+    const loaded = readImageAsDataUrl(file,{nativeImage});
+    if (!loaded.ok) return {target,reason:loaded.reason};
+    if (/^data:image\/(?:gif|webp);/.test(loaded.dataUrl) && !await canDecodeArtwork(loaded.dataUrl)) {
+      return {target,reason:'这次没能在本机解码原图'};
+    }
+    return { target, artworkData:loaded.dataUrl };
   } catch { /* 旧画移动后，仍可用本地画题或配文回答。 */ }
   return { target, reason:'原图没读到' };
 }
@@ -1998,12 +2020,12 @@ async function sendMessageFlow(payload, delivery) {
     if (turn.hasAttachment && turn.initialFileRoute !== fileRoute()) throw new Error('文件接收方已变更，请重新确认后发送');
     if (turn.hasAttachment) context.fileOrigin = fileContext.origin(turn.initialFileRoute);
     const scope = retryScope(context);
+    const vision = await turnVision(turn, payload);
     if (context.decoded || context.artwork) {
       if ((turn.initialVision && turn.initialVision !== visionScope(imageCfg())) || (payload?.allowVision && payload.visionRoute && payload.visionRoute !== currentVisionRoute(imageCfg()))) {
         throw new Error('看图接收方已变更，请重新确认图片接收方');
       }
     }
-    const vision = turnVision(turn, payload);
     if (artwork && !vision.artworkData) {
       const reply = (withImage && artwork.image && !artwork.shared ? '这张图片和我保存的原画一致。' : '') + artworkMemoryReply(artwork, vision.reason);
       return answerLocally(userItem, reply, '本地画作记录', delivery);
@@ -2212,9 +2234,11 @@ function registerAvatarIPC() {
   handleIPC('pat', () => {
     const plan = patPlan(store, new Date());
     if (plan.allowed) {
-      store.emotion.intimacy = Math.min(100, Number(store.emotion.intimacy) + plan.add);
-      store.emotion.pat = { date: plan.date, count: plan.count };
-      store.addEvent('pat', '摸了摸头');
+      store._withRollback(['emotion'], () => {
+        store.emotion.intimacy = Math.min(100, Number(store.emotion.intimacy) + plan.add);
+        store.emotion.pat = { date: plan.date, count: plan.count };
+        store.addEvent('pat', '摸了摸头');
+      });
     }
     return { ok: true, allowed: plan.allowed, add: plan.add, intimacy: store.emotion.intimacy, line: patLine(), expression: expressionForMood(store.emotion.mood) };
   });
@@ -2281,7 +2305,7 @@ function registerPetIPC() {
       // 固定用同一个标称尺寸，每次设出来的结果一致，才不会累积。
       const size = Math.round(Number((store.settings.pet || {}).size) || 160);
       const b = petWin.getBounds();
-      petDrag = { dx: b.x - Number(r.screenX || 0), dy: b.y - Number(r.screenY || 0), w: size, h: petHeight(size) };
+      petDrag = { start:b, dx: b.x - Number(r.screenX || 0), dy: b.y - Number(r.screenY || 0), w: size, h: petHeight(size) };
     } else if (r.phase === 'move' && petDrag) {
       // 必须用 setBounds 连尺寸一起设。只调 setPosition 时，Windows 的非整数 DPI 缩放
       // 会在每次移动后把窗口尺寸向上取整：实测拖动中 121x159 → 122x161 → 123x162 一路变大，
@@ -2290,17 +2314,34 @@ function registerPetIPC() {
       const y = Math.round(Number(r.screenY || 0) + petDrag.dy);
       petWin.setBounds({ x, y, width: petDrag.w, height: petDrag.h });
     } else if (r.phase === 'end') {
-      if (petDrag) {
-        // 收尾再把尺寸设回标称值（用同一个数，不读当前值），确保不漂移
-        const b = petWin.getBounds();
-        petWin.setBounds({ x: b.x, y: b.y, width: petDrag.w, height: petDrag.h });
-      }
+      if (!petDrag) return {ok:true};
+      const drag = petDrag;
       petDrag = null;
+      // 收尾再把尺寸设回标称值（用同一个数，不读当前值），确保不漂移
+      const b = petWin.getBounds();
+      petWin.setBounds({ x: b.x, y: b.y, width: drag.w, height: drag.h });
       const [x, y] = petWin.getPosition();
+      if (x === drag.start.x && y === drag.start.y) return {ok:true};
+      const owner = petWin;
       clearTimeout(petSaveTimer);
       petSaveTimer = setTimeout(() => {
-        store.settings.pet = Object.assign({}, store.settings.pet, { x, y });
-        store.saveSettings();
+        if (store.locked || owner !== petWin || owner.isDestroyed() || Number(store.settings.pet?.size || 160) !== drag.w) return;
+        const previous = store.settings.pet;
+        store.settings.pet = { ...previous, x, y };
+        try { store.saveSettings(); }
+        catch (err) {
+          store.settings.pet = previous;
+          // 只恢复本轮拖动的位置，不能打断下一次拖动或覆盖刚调整的大小。
+          try {
+            const pos = owner.getBounds();
+            if (!petDrag && pos.x === x && pos.y === y) {
+              const origin = Number.isFinite(previous.x) && Number.isFinite(previous.y) ? previous : drag.start;
+              const point = clampToWorkArea(origin.x, origin.y, drag.w, drag.h);
+              owner.setBounds({...point,width:drag.w,height:drag.h});
+            }
+          } catch { /* 窗口已关闭时仍需保留原配置 */ }
+          console.log('[桌面小人] 位置未能保存：' + err.message);
+        }
       }, 800);
     }
     return { ok: true };
