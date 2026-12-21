@@ -144,7 +144,10 @@
     <img id="avatar-img" alt="她的样子" draggable="false">
   </div>
 
-  <main id="messages"></main>
+  <div class="chat-viewport">
+    <main id="messages" tabindex="0" aria-label="最近的聊天"></main>
+    <button type="button" id="jump-latest" class="mini hidden" aria-controls="messages">↓ 回到最新</button>
+  </div>
   <div id="history-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="history-title">
     <section class="modal-box history-box">
       <h2 id="history-title">聊天记录</h2>
@@ -624,6 +627,7 @@
   <script src="history.js"></script>
   <script src="renderer.js"></script>
   <script src="sound.js"></script>
+  <script src="room-light.js"></script>
   <script src="room.js"></script>
   <script src="workshop.js"></script>
 </body>

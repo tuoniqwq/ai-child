@@ -321,6 +321,13 @@ server.listen(0,'127.0.0.1',async()=>{try {
     settings.onboarded=true;
     save('reminders.json',{items:[{id:'old',text:'旧待办',dueAt:new Date(now-86400000).toISOString(),done:true}]});
   }
+  if (auditMode==='review-068') {
+    settings.proactive=false;
+    settings.onboarded=true;
+    save('chat-history.json',{messages:Array.from({length:100},(_,i)=>({
+      role:'assistant',archiveId:'chat-'+i,time:now.toISOString(),content:'一段很长的聊天记录 '+i
+    }))});
+  }
   if (auditMode==='review-067') {
     settings.proactive=false;
     settings.onboarded=true;
@@ -335,6 +342,101 @@ server.listen(0,'127.0.0.1',async()=>{try {
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if (auditMode==='review-068') {
+    w.showInactive();
+    const bottom=()=>js("messagesEl.scrollHeight-messagesEl.clientHeight-messagesEl.scrollTop<=1");
+    const frames=()=>js("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))");
+    await wait(bottom);
+    await js("messagesEl.scrollTop=450;true");
+    await wait(()=>js("!$('jump-latest').classList.contains('hidden')"));
+    const position=await js("messagesEl.scrollTop");
+    await js("inputEl.value='还没说完';liveBubble=addBubble('assistant','');true");
+    for (let i=0;i<8;i++) w.webContents.send('chat-delta','继续说话。'.repeat(100));
+    await wait(()=>js("liveBubble.textContent.length===4000"));
+    w.webContents.send('child-proactive',{role:'assistant',content:'一张新的纸条',archiveId:'extra'});
+    await wait(()=>js("!!messagesEl.querySelector('[data-message-id=extra]')"));
+    await frames();
+    assert.equal(await js('messagesEl.scrollTop'),position);
+    assert.ok(await js("$('jump-latest').classList.contains('has-update')"));
+    await js("$('jump-latest').click();true");
+    await wait(bottom);
+    assert.ok(await js("$('jump-latest').classList.contains('hidden') && inputEl.value==='还没说完'"));
+    w.webContents.send('chat-delta','再来一段'.repeat(120));
+    await wait(()=>js("liveBubble.textContent.length===4480"));
+    await wait(bottom);
+    await js("finishSend();messagesEl.scrollTop=0;true");
+    await wait(()=>js("!$('jump-latest').classList.contains('hidden')"));
+    w.webContents.send('child-reminder',{id:'scroll-reminder',text:'别忘了看看窗外'});
+    await wait(()=>js("$('jump-latest').textContent.includes('新提醒')"));
+    await js("addBubble('assistant','后来的消息'.repeat(450));true");
+    await frames();
+    assert.equal(await js("messagesEl.scrollTop"),0);
+    assert.ok(await js("$('jump-latest').textContent.includes('新提醒')"));
+    await js("$('jump-latest').click();true");
+    await frames();
+    assert.ok(await js(`(()=>{
+      const card=messagesEl.querySelector('[data-reminder-id=scroll-reminder]').getBoundingClientRect();
+      const area=messagesEl.getBoundingClientRect();
+      return card.top>=area.top && card.bottom<=area.bottom;
+    })()`));
+    report.reminderPriority=true;
+    await js("send('现在几点了')");
+    await wait(bottom);
+    assert.equal(await js("inputEl.value"),'还没说完');
+    report.readingPosition=true;
+
+    // 只替换这个测试窗口的时钟。捕获整分回调，不需要等到真实的午夜。
+    await js(`
+      const OriginalDate=Date, originalTimeout=setTimeout, originalClear=clearTimeout;
+      let sceneNow=new OriginalDate(2026,11,21,23,59,45), tick=null, delay=0;
+      window.Date=class extends OriginalDate {constructor(...args){super(...(args.length ? args : [+sceneNow]));}};
+      window.setTimeout=(fn,ms,...args)=>{
+        if (fn.name!=='refreshRoomScene') return originalTimeout(fn,ms,...args);
+        if (tick) throw Error('重复的房间定时器');
+        tick=fn;delay=ms;return -68;
+      };
+      window.clearTimeout=id=>{if(id===-68) tick=null;else originalClear(id);};
+      $('btn-workshop').click();document.querySelector('[data-room=home]').click();true`);
+    await wait(()=>js("!!tick && $('room-scene').title.includes('23:59')"));
+    const workshop=read('workshop.json');
+    assert.equal(await js("delay"),15000);
+    const details=await js(`(()=>{
+      const scene=$('room-scene'), card=$('room-catalog').firstElementChild;
+      const pixels=()=>scene.toDataURL();
+      const night=pixels();
+      sceneNow=new OriginalDate(2026,11,22,0,0);
+      tick();
+      const midnight=scene.title;
+      const clockChanged=night!==pixels();
+      const variants=new Set();
+      for(const h of [6,12,17,22]){
+        sceneNow.setHours(h);tick();variants.add(pixels());
+      }
+      const plain=pixels();
+      drawRoom([{id:'lamp',slot:5}],sceneNow);
+      const lit=pixels();
+      tick();
+      const removed=plain!==lit && pixels()===plain;
+      return {midnight,clockChanged,removed,count:variants.size,delay,stable:card===$('room-catalog').firstElementChild};
+    })()`);
+    assert.deepEqual(details,{midnight:'星夜 · 本地时间 00:00',clockChanged:true,removed:true,count:4,delay:60000,stable:true});
+    assert.deepEqual(read('workshop.json'),workshop);
+    w.hide();
+    await wait(()=>js("document.hidden && tick===null"));
+    await js("sceneNow.setHours(9,15);true");
+    w.showInactive();
+    await wait(()=>js("!!tick && $('room-scene').title.includes('09:15')"));
+    assert.deepEqual(read('workshop.json'),workshop);
+    report.roomClockWake=true;
+    await js("document.querySelector('[data-room=topics]').click();true");
+    assert.ok(await js("tick===null"));
+    await js("document.querySelector('[data-room=home]').click();true");
+    await wait(()=>js("!!tick"));
+    assert.ok(await js("$('workshop-close').click();tick===null"));
+    assert.equal(calls.length,0);
+    report.roomClock=true;
+    server.close();return finish();
+  }
   if (auditMode==='review-067') {
     w.showInactive();
     await js("openTodos();true");

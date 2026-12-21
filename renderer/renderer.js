@@ -37,12 +37,68 @@ function friendlyError(e) {
   return '出了点问题：' + full.replace(/^(Error invoking remote method '[^']*': )?(Error: )?/, '').slice(0, 100);
 }
 
-let scrollPending = false;
-function scrollBottom() {
-  // 同一帧内多次触发只滚一次（逐字输出时每个字都会调用）
-  if (scrollPending) return;
-  scrollPending = true;
-  requestAnimationFrame(() => { scrollPending = false; messagesEl.scrollTop = messagesEl.scrollHeight; });
+const { scrollBottom, followLatest } = createChatScroll(messagesEl, $('jump-latest'));
+
+// 读旧消息时停在原处，新消息和流式分片只点亮一次按钮。
+function createChatScroll(list, button) {
+  let following = true;
+  let pending = false;
+  let lastTop = 0;
+  let reminder = null;
+  function clearNotice() {
+    reminder = null;
+    button.classList.remove('has-update');
+    button.textContent = '↓ 回到最新';
+  }
+  function followLatest() {
+    following = true;
+    button.classList.add('hidden');
+    clearNotice();
+    scheduleScroll();
+  }
+  function scheduleScroll() {
+    if (pending || !following) return;
+    pending = true;
+    requestAnimationFrame(() => {
+      pending = false;
+      if (!following) return;
+      list.scrollTop = list.scrollHeight;
+      lastTop = list.scrollTop;
+    });
+  }
+  function scrollBottom(card) {
+    if (following) scheduleScroll();
+    else if (card) {
+      reminder = card;
+      button.classList.add('has-update');
+      button.textContent = '↓ 有新提醒';
+    } else if (!button.classList.contains('has-update')) {
+      button.classList.add('has-update');
+      button.textContent = '↓ 有新消息';
+    }
+  }
+  list.addEventListener('scroll', () => {
+    const top = list.scrollTop;
+    const nearBottom = list.scrollHeight - list.clientHeight - top <= 24;
+    // 上一帧的滚动事件可能比下一批文字晚到。内容变高本身不代表用户在回看。
+    if (following && top < lastTop && !nearBottom) {
+      following = false;
+      button.classList.remove('hidden');
+    } else if (!following && nearBottom) followLatest();
+    lastTop = top;
+  });
+  button.addEventListener('click', () => {
+    // 提醒下面可能已有一大段新回复，先把提醒本身带到眼前。
+    if (reminder?.isConnected) {
+      reminder.scrollIntoView({block:'center'});
+      clearNotice();
+    } else followLatest();
+    list.focus({ preventScroll:true });
+  });
+  // 图片解码、展开附件栏或改变窗口大小时，仅在跟随状态下校准底部。
+  list.addEventListener('load', scheduleScroll, true);
+  new ResizeObserver(scheduleScroll).observe(list);
+  return { scrollBottom, followLatest };
 }
 
 // ===== 图片：预览、压缩、气泡、历史缩略图 =====
@@ -1176,6 +1232,7 @@ async function send(textOverride, previousTurn, draw = false) {
   }
   if ((turn.file || turn.needsFileApproval) && !approveFileRecipient(turn)) return;
   if (previousTurn && !approveImageRetry(turn)) return;
+  followLatest();
   if (fromInput) inputEl.value = '';
   if (!previousTurn) {
     const shown = turn.file ? (text ? text + '\n\n' : '') + '附件《' + turn.file.name + '》' : text;
@@ -1228,6 +1285,7 @@ async function send(textOverride, previousTurn, draw = false) {
     if (streamedText.trim()) speak(streamedText);
     setMeta(liveBubble, `${fmtTime(new Date().toISOString())} · ${provider} · ${((Date.now() - startedAt) / 1000).toFixed(1)}s`
       + (r?.stats?.outputLimit ? ' · 达到输出上限，回复可能没说完' : r?.stats?.unmarkedEnd ? ' · 未收到明确结束标记' : ''));
+    scrollBottom();
     setStatus('idle');
     $('banner').classList.add('hidden');
     $('retry-bar').classList.add('hidden');

@@ -18,6 +18,7 @@
   }
 
   async function show(name, original) {
+    clearTimeout(roomTimer);
     const wasOpen = visible();
     if (!wasOpen) priorFocus = document.activeElement;
     openModal('workshop-modal');
@@ -45,6 +46,7 @@
   }
 
   function hide() {
+    clearTimeout(roomTimer);
     revision++;
     closeModal('workshop-modal');
     if (priorFocus && priorFocus.offsetParent) priorFocus.focus();
@@ -211,6 +213,16 @@
 
   let roomTask = null;
   let confirmedRoom = null;
+  let roomTimer;
+  // 仅重画房间背景。不能重复 visit，否则会触发领零钱、购买或重建家具控件。
+  function refreshRoomScene() {
+    clearTimeout(roomTimer);
+    if (!confirmedRoom || !visible() || activeTab !== 'home' || document.hidden) return;
+    const now = new Date();
+    drawRoom(confirmedRoom.room.items, now);
+    roomTimer = setTimeout(refreshRoomScene, 60000 - (now.getSeconds()*1000 + now.getMilliseconds()));
+  }
+  document.addEventListener('visibilitychange', refreshRoomScene);
   let walkPreference = null;
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   function updateRoomMotion() {
@@ -239,7 +251,7 @@
     walker.style.top=pos ? ((pos[1]+7)/150*100)+'%' : '';
     walker.classList.toggle('at-furniture',!!pos);
     updateRoomMotion();
-    drawRoom(home.items);
+    refreshRoomScene();
     const catalogEl = $('room-catalog');
     catalogEl.replaceChildren();
     for (const item of catalog) {

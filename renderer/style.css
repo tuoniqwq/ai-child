@@ -73,8 +73,28 @@ header button { -webkit-app-region: no-drag; }
 .banner a { color: #f2c98a; }
 .hidden { display: none !important; }
 
+.chat-viewport {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+}
+#jump-latest {
+  position: absolute;
+  right: 16px;
+  bottom: 10px;
+  border-radius: 18px;
+  padding: 6px 12px;
+  color: #e0e3f1;
+  background: #34364c;
+  border: 1px solid #575b77;
+  box-shadow: 0 3px 12px #10111c70;
+}
+#jump-latest.has-update { color: #ffe1aa; border-color: #93794f; }
+#jump-latest:hover { background: #454965; }
 main {
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
   padding: 14px;
   display: flex;

@@ -1,9 +1,12 @@
 // 房间场景使用固定像素坐标。中间留给小人走动，家具沿墙和门摆放。
 const furniturePositions = [[105,75],[43,91],[199,88],[34,131],[204,129],[155,77]];
 
-function drawRoom(items) {
+function drawRoom(items, now = new Date()) {
   const scene = document.getElementById('room-scene');
   const ctx = scene.getContext('2d');
+  const light = roomLight(now);
+  scene.title = light.label + ' · 本地时间 ' + light.time;
+  scene.setAttribute('aria-label', '小人的房间和家具，' + scene.title);
   const rect = (color,x,y,w,h) => {
     ctx.fillStyle = color;
     ctx.fillRect(x,y,w,h);
@@ -16,25 +19,9 @@ function drawRoom(items) {
   rect('#b98c68',9,69,222,71);
   for (let y = 72; y < 139; y += 9) {
     rect('#a77960',9,y,222,1);
-    for (let x = 22 + (y % 2) * 17; x < 231; x += 42) rect('#a77960',x,y+1,1,8);
+    for (let x = 22 + (y % 2) * 17; x < 231; x += 42) rect('#a77960',x,y+1,1,Math.min(8,139-y));
   }
   rect('#8c6157',9,140,222,3);
-
-  rect('#4d3d57',70,15,55,40);
-  rect('#e8c695',73,17,48,33);
-  rect('#596b8c',76,20,42,27);
-  rect('#819bb0',77,21,41,16);
-  rect('#e4d19a',102,23,7,3);
-  rect('#e4d19a',104,21,4,7);
-  rect('#577177',76,38,42,9);
-  rect('#749186',76,35,14,5);
-  rect('#8fa8a0',90,37,12,4);
-  rect('#e8c695',95,20,3,28);
-  rect('#dab89a',71,48,51,3);
-  rect('#c9978f',66,17,7,34);
-  rect('#bd8381',120,17,7,34);
-  rect('#d0a297',67,20,3,25);
-  rect('#d0a297',123,20,3,25);
 
   rect('#513e55',170,24,24,21);
   rect('#c89975',172,26,20,17);
@@ -47,14 +34,27 @@ function drawRoom(items) {
   rect('#bd7c77',82,100,78,20);
   rect('#e5a08b',92,105,58,10);
   rect('#e0a784',82,107,78,4);
+  for (const x of [89,120,151]) {
+    rect('#f9c991',x-1,105,3,9);
+    rect('#f9c991',x-4,108,9,3);
+    rect('#ffdfad',x-1,108,3,3);
+  }
   for (let i = 0; i < 14; i++) {
     rect('#f2cfaa',79+i*6,92,3,2);
     rect('#f2cfaa',79+i*6,126,3,2);
   }
   rect('#855b61',18,31,27,36);
   rect('#936a6b',21,34,21,32);
+  rect('#835964',23,36,17,13);
+  rect('#a77a71',24,37,15,11);
+  rect('#835964',23,55,17,9);
+  rect('#a77a71',24,56,15,7);
   rect('#f1bc86',25,51,3,3);
   rect('#f6c48d',15,67,33,3);
+
+  drawRoomLight(ctx, rect, light);
+  drawRoomWindow(ctx, rect, light);
+  drawWallClock(rect, now);
 
   for (const { id, slot } of [...items].sort((a,b) => furniturePositions[a.slot][1]-furniturePositions[b.slot][1])) {
     const [x,y] = furniturePositions[slot];
@@ -73,6 +73,7 @@ function drawRoom(items) {
     } else if (id === 'lamp') {
       part('#59485e',-7,-2,15,3); part('#755e67',-1,-22,2,20);
       part('#b97d74',-7,-30,14,10); part('#f4bb80',-5,-28,10,5); part('#e7a876',-9,-22,18,3);
+      drawLampGlow(ctx, rect, light, x, y);
     } else if (id === 'sofa') {
       part('#583c52',-16,-4,4,6); part('#583c52',12,-4,4,6);
       part('#ab6f7c',-16,-18,32,9); part('#db9290',-14,-20,28,8);

@@ -189,7 +189,7 @@ function createTodoView({ $, messagesEl, addBubble, fmtTime, friendlyError, open
     cards.set(r.id, card);
     messagesEl.appendChild(card);
     trimBubbles();
-    scrollBottom();
+    scrollBottom(card);
     acknowledge();
   }
 
