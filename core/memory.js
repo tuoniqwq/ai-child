@@ -484,13 +484,27 @@ class MemoryStore {
       throw error;
     }
     const createdAt = new Date().toISOString();
-    const added = entries.map(({text,dueAt}) => ({
-      id:'r' + randomUUID(), text:String(text).slice(0,100), dueAt, createdAt, done:false
+    const added = entries.map(({text,dueAt,untimed,targetDate}) => ({
+      id:'r' + randomUUID(), text:String(text).slice(0,100), dueAt, createdAt, done:false,
+      ...(untimed && dueAt==='' ? {untimed:true,targetDate} : {})
     }));
     this.reminders.items = [...items, ...added];
     try { this.saveReminders(); }
     catch (err) { this.reminders.items = previous; throw err; }
     return added;
+  }
+
+  _scheduleTodo(id,dueAt) {
+    const item = this.reminders.items.find(r => r.id === id);
+    if (!item?.untimed || item.done || item.dueAt || !Number.isFinite(Date.parse(dueAt))) {
+      throw new Error('待办或时间无效，请重新检查待办列表。');
+    }
+    const {untimed,targetDate} = item;
+    item.dueAt = dueAt;
+    delete item.untimed;
+    delete item.targetDate;
+    try { this.saveReminders(); }
+    catch (err) { Object.assign(item,{dueAt:'',untimed,targetDate}); throw err; }
   }
 
   markReminderDelivered(id, now = new Date()) {
@@ -836,6 +850,7 @@ class MemoryStore {
     }
     const item = { role, content, time: new Date().toISOString(), archiveId: randomUUID() };
     if (role === 'assistant' && meta?.fileOrigin) item.fileOrigin = meta.fileOrigin;
+    if (role === 'assistant' && meta?.pendingTodoId) item.pendingTodoId = meta.pendingTodoId;
     if (role === 'user' && Number.isSafeInteger(meta?.textLength)) {
       item.textLength = meta.textLength;
     }

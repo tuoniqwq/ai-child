@@ -299,10 +299,62 @@ server.listen(0,'127.0.0.1',async()=>{try {
     settings.proactive=false;
     settings.image.vision=true;
   }
+  if (auditMode==='review-064') {
+    settings.proactive=false;
+    settings.onboarded=true;
+    save('reminders.json',{items:[{id:'old',text:'旧待办',dueAt:new Date(now-86400000).toISOString(),done:true}]});
+  }
   save('settings.json',settings);
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if (auditMode==='review-064') {
+    w.showInactive();
+    const sent=async text=>{
+      const r=await js('window.child.sendMessage('+JSON.stringify(text)+')');
+      assert.ok(r.ok,r.reason);
+      return read('chat-history.json').messages.at(-1).content;
+    };
+    const items=()=>read('reminders.json').items;
+    const rows=()=>js("document.querySelectorAll('#todos-list .todo-row').length");
+    await js("openTodos();true");
+    await wait(async()=>await rows()===1);
+    assert.match(await sent('提醒我喝水'),/已加入待办.*几点/);
+    await wait(async()=>await rows()===2);
+    const original=items()[1];
+    assert.ok(original.untimed && !original.dueAt && !original.deliveredAt);
+    assert.match(await sent('25:00'),/核对/);
+    assert.match(await sent('三秒后'),/记下了.*喝水/);
+    assert.equal(items().length,2);
+    assert.equal(items()[1].id,original.id);
+    await js('Promise.all([refreshTodos(),refreshTodos()]).then(()=>true)');
+    assert.equal(await rows(),2);
+    await wait(()=>items()[1].deliveredAt);
+    await wait(()=>js("document.querySelector('.todo-time').textContent.startsWith('已提醒')"));
+    await js("document.querySelector('.todo-row input[type=checkbox]').click();true");
+    await wait(()=>js("!!document.querySelector('.reminder-card.done')"));
+    assert.ok(items()[1].done && items()[0].done);
+    report.chatReminder=true;
+    assert.match(await sent('帮我加入待办：整理桌子'),/已加入待办/);
+    await wait(()=>js("!!document.querySelector('.todo-schedule')"));
+    const id=items()[2].id;
+    await assert.rejects(js("window.child.todoSchedule("+JSON.stringify(id)+",'2020-02-31T09:00')"),/将来/);
+    const date=new Date(Date.now()+86400000);
+    const value=mod('util').localDateKey(date)+'T09:15';
+    await js("document.querySelector('.todo-schedule input').value="+JSON.stringify(value)+";document.querySelector('.todo-schedule button').click();true");
+    await wait(()=>items()[2].dueAt===new Date(value).toISOString());
+    assert.equal(items().length,3);
+    assert.equal(items()[2].id,id);
+    assert.equal(calls.length,0);
+    report.scheduleTodo=true;
+    assert.match(await sent('提醒我关窗'),/几点/);
+    await sent('现在几点了');
+    await sent('十分钟后');
+    assert.equal(items()[3].dueAt,'');
+    assert.equal(items().length,4);
+    report.noStaleReply=true;
+    server.close();return finish();
+  }
   if (auditMode==='review-063') {
     const pet=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('pet.html')&&!i.webContents.isLoading()));
     const petJs=code=>pet.webContents.executeJavaScript(code);
@@ -574,7 +626,8 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await wait(()=>js("document.getElementById('messages').textContent.includes('第二份备份失败')"));
     assert.ok(fs.existsSync(path.join(data,'备份',day(now),'profile.json')));
     report.backupWarning=true;
-    assert.ok((await js("window.child.sendMessage('明天提醒我喝水')")).ok);
+    // 需要触发异步模型解析，单说“明天”现在会由本机先建待办。
+    assert.ok((await js("window.child.sendMessage('等一会儿提醒我喝水')")).ok);
     await wait(()=>release);
     const old=path.join(base,'old.json');
     fs.writeFileSync(old,JSON.stringify({app:'ai-child',version:1,files:{'profile.json':'{"notes":["旧版资料"]}'}}));
@@ -706,7 +759,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     const send=payload=>js("window.child.sendMessage("+JSON.stringify(payload)+").catch(e=>({error:String(e)}))");
     const file={name:'样本.txt',content:'本机测试正文'};
     fail=true;
-    assert.ok((await send('明天提醒我拿包裹')).error);
+    assert.ok((await send('等一会儿提醒我拿包裹')).error);
     assert.equal(reminderCalls,1);
     assert.equal(read('reminders.json').items.length,200);
     assert.equal(read('reminders.json').items[0].id,'old-0');

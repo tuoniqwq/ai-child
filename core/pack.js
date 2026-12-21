@@ -127,7 +127,9 @@ function entryError(name, data) {
   const ids = new Set();
   for (const item of data.items) {
     const due = item.dueAt.trim();
-    if (!validCalendarDay(due.slice(0,10)) || !parseDueDate(due)) return '含有无效的到期时间';
+    const untimed = name === 'reminders.json' && item.untimed === true && item.dueAt === '';
+    if (untimed && item.targetDate !== undefined && !validCalendarDay(item.targetDate)) return '含有无效日期';
+    if (!untimed && (!validCalendarDay(due.slice(0,10)) || !parseDueDate(due))) return '含有无效的到期时间';
     if (name === 'reminders.json') {
       if (!item.id.trim() || ids.has(item.id)) return '含有空白或重复的提醒编号';
       ids.add(item.id);

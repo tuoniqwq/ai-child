@@ -69,6 +69,8 @@ contextBridge.exposeInMainWorld('child', {
   },
   todosList: () => ipcRenderer.invoke('todos-list'),
   todoDone: (id) => ipcRenderer.invoke('todo-done', id),
+  todoSchedule: (id,value) => ipcRenderer.invoke('todo-schedule',id,value),
+  onTodosChanged: (cb) => ipcRenderer.on('child-todos-changed', () => cb()),
   reminderRendered: (id) => ipcRenderer.invoke('reminder-rendered', id),
   usageSummary: () => ipcRenderer.invoke('usage-summary'),
   timelineData: () => ipcRenderer.invoke('timeline-data'),

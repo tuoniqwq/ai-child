@@ -1,4 +1,4 @@
-// 只接管时间和事情都明确的提醒，复杂句仍走原来的模型解析。
+// 明确的一次性提醒和待办由本机处理，复杂句仍走模型解析。
 const { localDateKey } = require('./util');
 
 function number(value) {
@@ -15,6 +15,10 @@ const absolute = /^(今天|明天|后天|今晚|明晚|明早|今早)?(凌晨|�
 const order = /^(?:请|麻烦你)?(?:帮我)?(?:记得|到时候)?(?:提醒一下我|提醒我|叫我|喊我)(?:一下)?/;
 
 function localReminder(text,now=new Date()) {
+  return parseTimedRequest(text,now);
+}
+
+function parseTimedRequest(text,now,targetDate) {
   let q=String(text).trim().replace(/[。！!，,]+$/,'');
   if (!q || q.length>160 || /[?？]|不要|不用|取消|(?<!分)别提醒|每天|每周|每隔|能不能|如果|还是|或者/.test(q)) return null;
   q=q.replace(/^(?:麻烦你|请你|请|你|帮我|记得)[，,、\s]*/,'')
@@ -51,14 +55,14 @@ function localReminder(text,now=new Date()) {
   if (!what) what='时间到了';
   if (what.length>100 || /提醒我|再叫我|每[日月年]|^(?:半|过|后|之前|左右|钟|分|到|[:：\d])|(?:吗|么)$/.test(what)) return null;
   if (rel) return scheduleAt(rel,null,what,now);
-  const items=times.map(time=>scheduleAt(null,time,what,now));
+  const items=times.map(time=>scheduleAt(null,time,what,now,targetDate));
   const invalid=items.find(item=>item.error);
   if (invalid) return invalid;
   const unique=[...new Map(items.map(item=>[item.dueAt,item])).values()];
   return unique.length===1 ? unique[0] : {items:unique};
 }
 
-function scheduleAt(rel,abs,what,now) {
+function scheduleAt(rel,abs,what,now,targetDate) {
   const due=new Date(now);
   if (rel) {
     const n=rel[1]==='半' ? 0.5 : number(rel[1]);
@@ -79,22 +83,78 @@ function scheduleAt(rel,abs,what,now) {
     if (period==='晚上' && hour===12) return invalid;
     if (period==='凌晨' && hour===12) hour=0;
     if (/凌晨|早上|上午/.test(period) && hour>11) return invalid;
-    due.setDate(now.getDate()+(day?.startsWith('明')?1:day==='后天'?2:0));
+    if (!day && targetDate) {
+      // 补时间时沿用提问当天算出的日期，跨午夜也不能把“明天”再顺延一天。
+      const [year,month,date]=String(targetDate).split('-').map(Number);
+      due.setFullYear(year,month-1,date);
+      if (localDateKey(due)!==targetDate) return invalid;
+    } else due.setDate(now.getDate()+(day?.startsWith('明')?1:day==='后天'?2:0));
     due.setHours(hour,minute,0,0);
     if (due.getHours()!==hour) return invalid;
     if (+due<=+now) {
-      if(day) return {error:'这个时间今天已经过了，请再告诉我新的日期和时间。'};
+      if(day || targetDate) return {error:'这个时间已经过了，请再告诉我新的日期和时间。'};
       due.setDate(due.getDate()+1);
     }
   }
   return {text:what,dueAt:due.toISOString()};
 }
 
+// 只接受单独的时间，避免把“九点出门合适吗”误当成上一条待办的答案。
+function timeOnly(q,what,now,targetDate) {
+  const rel=relative.exec(q);
+  if (rel?.[0]===q) return scheduleAt(rel,null,what,now);
+  const abs=absolute.exec(q);
+  if (abs?.[0]!==q) return null;
+  return scheduleAt(null,abs,what,now,targetDate);
+}
+
+function chatReminder(text,pending,now=new Date()) {
+  const q=String(text).trim().replace(/[。！!，,]+$/,'').trim();
+  const timed=localReminder(q,now);
+  const waiting=pending?.untimed && !pending.done && !pending.dueAt;
+  if (timed) {
+    if (!waiting || timed.text!==pending.text) return timed;
+    const result=pending.targetDate ? parseTimedRequest(q,now,pending.targetDate) : timed;
+    return {...result,updateId:pending.id};
+  }
+  if (waiting) {
+    const result=timeOnly(q.replace(/吧$/,''),pending.text,now,pending.targetDate);
+    if (result) return {...result,updateId:pending.id};
+  }
+  if (!q || q.length>160 || /[?？\n]|不要|不用|取消|别再|每天|每周|每隔|能不能|如果|还是|或者|[吗么呢]$/.test(q)) return null;
+  const request=q.replace(/^(?:麻烦你|请你|请|你)?(?:帮我|给我)?(?:记得)?[，,、\s]*/,'');
+  const todo=/^(?:(?:加入|添加到|添加|新增|记到|加到)(?:我的)?待办(?:事项|列表)?|待办(?:事项)?[：:])\s*[：:，,]?\s*(.*)$/.exec(request)
+    || /^把(.+?)(?:加入|添加到|记到|加到)(?:我的)?待办(?:事项|列表)?$/.exec(request);
+  const ask=/^(今天|明天|后天)?[，,\s]*(?:提醒一下我|提醒我)(?:一下)?[：:，,\s]*(.*)$/.exec(request);
+  if (!todo && !ask) return null;
+  let what=(todo ? todo[1] : ask[2]).trim();
+  let targetDate;
+  if (ask) {
+    const day=ask[1] || /^(今天|明天|后天)/.exec(what)?.[0];
+    if (day) {
+      if (!ask[1]) what=what.slice(day.length).replace(/^[，,\s]+/,'');
+      const date=new Date(now);
+      date.setDate(date.getDate()+['今天','明天','后天'].indexOf(day));
+      targetDate=localDateKey(date);
+    }
+    const tail=/^(.{1,100}?)[，,\s]+(.+)$/.exec(what);
+    const result=tail && timeOnly(tail[2],tail[1],now,targetDate);
+    if (result) return result;
+    // 含时间线索的复杂指令交回原解析流程，不把定时要求悄悄降为待办。
+    if (/提醒我|[\d零一二两三四五六七八九十]点|[:：]\d|分钟|小时|秒后|天后|今天|明天|后天|早上|上午|中午|下午|晚上|今晚|明晚|明早|周[一二三四五六日天]|一会|待会|过会|稍后|等下|届时|到时候|^(?:了|的|是|干嘛|什么|一下$)/.test(what)) return null;
+  }
+  if (!what || /^(?:这|那)(?:个|件事)?$/.test(what)) return {error:'要记哪件事？可以说“提醒我喝水”或“待办：买菜”。'};
+  if (what.length>100) return {error:'待办还没保存，请把事情写在 100 个字以内。'};
+  return {text:what,dueAt:'',untimed:true,askTime:!!ask,targetDate};
+}
+
 function reminderReply(item) {
+  if (item.untimed) return '已加入待办「'+item.text+'」，还没设提醒时间。'+
+    (item.targetDate ? item.targetDate+' 几点提醒你？' : item.askTime ? '几点提醒你？直接回复“十分钟后”或“明早九点”就行。' : '');
   if (item.items) return item.items.map(reminderReply).join('\n');
   const date=new Date(item.dueAt);
   const stamp=localDateKey(date)+' '+date.toTimeString().slice(0,8);
   return '记下了，'+stamp+' 提醒你'+(item.text==='时间到了'?'':'「'+item.text+'」')+'。';
 }
 
-module.exports={localReminder,reminderReply};
+module.exports={localReminder,chatReminder,reminderReply};

@@ -390,6 +390,8 @@ footer button { white-space:nowrap; }
 .todo-row:last-child { border-bottom: none; }
 .todo-row input[type="checkbox"] { width: auto; margin-top: 2px; }
 .todo-row .todo-main { flex: 1; min-width: 0; }
+.todo-schedule { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.todo-schedule input { width: auto; min-width: 0; max-width: 100%; color-scheme: dark; }
 .todo-row .todo-text { color: #d6d8e2; word-break: break-word; }
 .todo-row .todo-time { font-size: 11px; color: #565f89; margin-top: 2px; }
 .todo-row .todo-time.overdue { color: #f08a8a; }

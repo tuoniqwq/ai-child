@@ -1644,22 +1644,68 @@ function speak(text) {
 
 // ============ 待办 / 提醒 ============
 
-function todoRow(item) {
+function refreshOpenTodos() {
+  if (!$('todos-modal').classList.contains('hidden')) return refreshTodos();
+}
+window.child.onTodosChanged(refreshOpenTodos);
+
+async function completeTodo(id, control) {
+  control.disabled = true;
+  try {
+    const result = await window.child.todoDone(id);
+    if (!result?.items?.some(item=>item.id===id && item.done)) throw new Error('找不到这条待办，请重新打开列表。');
+    const card = Array.from(messagesEl.children).find(el=>el.dataset.reminderId===id);
+    if (card) {
+      card.classList.add('done');
+      const btn = card.querySelector('button');
+      btn.disabled = true;
+      btn.textContent = '已完成';
+      card.querySelector('.rc-time').textContent = '';
+    }
+    await refreshOpenTodos();
+  } catch (e) {
+    control.disabled = false;
+    if (control.type==='checkbox') control.checked = false;
+    addBubble('note', '待办未完成：' + friendlyError(e));
+  }
+}
+
+function todoScheduleForm(item, draft) {
+  const form = document.createElement('form');
+  form.className = 'todo-schedule';
+  const input = document.createElement('input');
+  input.type = 'datetime-local';
+  input.setAttribute('aria-label', '提醒时间：'+item.text);
+  input.dataset.todoId = item.id;
+  input.required = true;
+  input.value = draft || '';
+  const btn = document.createElement('button');
+  btn.className = 'mini';
+  btn.textContent = '设提醒';
+  input.oninput = () => input.setCustomValidity('');
+  form.onsubmit = async e => {
+    e.preventDefault();
+    btn.disabled = true;
+    try {
+      await window.child.todoSchedule(item.id,input.value);
+    } catch (err) {
+      input.setCustomValidity(friendlyError(err));
+      input.reportValidity();
+      btn.disabled = false;
+    }
+  };
+  form.append(input,btn);
+  return form;
+}
+
+function todoRow(item, draft) {
   const row = document.createElement('div');
   row.className = 'todo-row' + (item.done ? ' done' : '');
   const box = document.createElement('input');
   box.type = 'checkbox';
   box.checked = !!item.done;
   box.disabled = !!item.done;
-  box.addEventListener('change', async () => {
-    box.disabled = true;
-    try {
-      await window.child.todoDone(item.id);
-      item.done = true;
-      row.classList.add('done');
-    } catch (e) { box.checked = !box.checked; }
-    finally { box.disabled = !!item.done; }
-  });
+  box.addEventListener('change', () => completeTodo(item.id,box));
   const main = document.createElement('div');
   main.className = 'todo-main';
   const text = document.createElement('div');
@@ -1667,34 +1713,40 @@ function todoRow(item) {
   text.textContent = item.text;
   const time = document.createElement('div');
   time.className = 'todo-time' + (item.overdue ? ' overdue' : '');
-  time.textContent = item.dueAt ? (item.deliveredAt ? '已提醒：' : item.overdue ? '已过点：' : '') + fmtTime(item.deliveredAt || item.dueAt) : '没写时间';
+  time.textContent = item.dueAt ? (item.deliveredAt ? '已提醒：' : item.overdue ? '已过点：' : '') + fmtTime(item.deliveredAt || item.dueAt) : '未设提醒时间';
+  if (!item.dueAt && item.targetDate) time.textContent = item.targetDate+' · 未设提醒时间';
   if (item.deliveredAt && item.dueAt) time.title = '原定：' + fmtTime(item.dueAt);
   main.appendChild(text);
   main.appendChild(time);
+  if (!item.done && !item.dueAt) main.appendChild(todoScheduleForm(item,draft));
   row.appendChild(box);
   row.appendChild(main);
   return row;
 }
 
+let todosRevision = 0;
 async function refreshTodos() {
+  const revision = ++todosRevision;
   const box = $('todos-list');
-  box.textContent = '';
   try {
     const r = await window.child.todosList();
+    if (revision !== todosRevision) return;
     const items = (r && r.items) || [];
     if (!items.length) {
       const p = document.createElement('p');
       p.className = 'hint';
       p.textContent = '还没有任何待办。在聊天里说"提醒我明天九点交材料"，它就会记下来。';
-      box.appendChild(p);
+      box.replaceChildren(p);
       return;
     }
-    for (const it of items) box.appendChild(todoRow(it));
+    const drafts = new Map(Array.from(box.querySelectorAll('[data-todo-id]'),el=>[el.dataset.todoId,el.value]));
+    box.replaceChildren(...items.map(it=>todoRow(it,drafts.get(it.id))));
   } catch (e) {
+    if (revision !== todosRevision) return;
     const p = document.createElement('p');
     p.className = 'hint';
     p.textContent = '待办读不出来：' + friendlyError(e);
-    box.appendChild(p);
+    box.replaceChildren(p);
   }
 }
 
@@ -1705,7 +1757,7 @@ function openTodos() {
 
 // 重复投递只补回执，例如上次写入已提醒状态时临时失败。
 function appendReminder(r) {
-  const acknowledge = () => window.child.reminderRendered(r.id).catch(err => console.error('[提醒] 回执失败', err));
+  const acknowledge = () => window.child.reminderRendered(r.id).then(refreshOpenTodos).catch(err => console.error('[提醒] 回执失败', err));
   if (Array.from(messagesEl.children).some(el => el.dataset.reminderId === r.id)) {
     acknowledge();
     return;
@@ -1722,15 +1774,7 @@ function appendReminder(r) {
   const btn = document.createElement('button');
   btn.className = 'mini';
   btn.textContent = '完成了';
-  btn.addEventListener('click', async () => {
-    btn.disabled = true;
-    try {
-      await window.child.todoDone(r.id);
-      card.classList.add('done');
-      btn.textContent = '已完成';
-      time.textContent = '';
-    } catch (e) { btn.disabled = false; }
-  });
+  btn.addEventListener('click', () => completeTodo(r.id,btn));
   card.appendChild(text);
   card.appendChild(time);
   card.appendChild(btn);

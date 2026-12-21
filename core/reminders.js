@@ -42,7 +42,7 @@ async function parseReminder(brain, text, now = new Date()) {
 }
 
 function dueReminders(store, now = new Date()) {
-  return (store.reminders.items || []).filter(r => r && !r.done && !r.deliveredAt && new Date(r.dueAt).getTime() <= now.getTime());
+  return (store.reminders.items || []).filter(r => r?.dueAt && !r.done && !r.deliveredAt && Date.parse(r.dueAt) <= now.getTime());
 }
 
 // 按下一条到期时间唤醒。最长一分钟重新核对一次，应对改钟、勿扰和等待显示回执。
@@ -54,7 +54,7 @@ function startReminderLoop(store, deliver, log = console.log) {
     const now=Date.now();
     let delay=maxDelay;
     for (const item of store.reminders.items || []) {
-      if (!item || item.done || item.deliveredAt) continue;
+      if (!item?.dueAt || item.done || item.deliveredAt) continue;
       const left=Date.parse(item.dueAt)-now;
       if (left>0) delay=Math.min(delay,left);
     }
@@ -101,12 +101,14 @@ function listItems(store, limit = 200) {
     id: r.id,
     text: r.text,
     dueAt: r.dueAt,
+    ...(r.untimed && r.targetDate ? {targetDate:r.targetDate} : {}),
     done: !!r.done,
     deliveredAt: r.deliveredAt || null,
     overdue: !r.done && r.dueAt ? new Date(r.dueAt).getTime() <= now : false
   }));
   items.sort((a, b) => {
     if (a.done !== b.done) return a.done ? 1 : -1;
+    if (!!a.dueAt !== !!b.dueAt) return a.dueAt ? -1 : 1;
     return String(a.dueAt || '').localeCompare(String(b.dueAt || ''));
   });
   // 取前 limit 条：排序是"未完成在前、到期升序"，取尾部会丢掉最紧迫的那批

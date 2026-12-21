@@ -17,7 +17,7 @@ const { encrypt, decrypt, mask, UNCHANGED } = require('./core/secure');
 const { PRESETS, isAllowedExternal, sanitizeProviders, isLocalUrl } = require('./core/providers');
 const { startDiaryLoop, localDateKey, writeDiary, fillArchivedDiaryGaps } = require('./core/diary');
 const { localOnlyRequest, LOCAL_ONLY_NOTICE, inspectFile, readAttachment, readMentionedAttachment, resetFileWalk, nextFileCue, normalizeFileCfg, setProtectedDir } = require('./core/fileaccess');
-const { clampInt, localClockAnswer } = require('./core/util');
+const { clampInt, localClockAnswer, parseDueDate } = require('./core/util');
 const { captureRootFiles, mirrorRoot, cfgOf: backupCfgOf } = require('./core/backup');
 const { checkHealth } = require('./core/health');
 const secure = require('./core/secure');
@@ -38,7 +38,7 @@ const life = require('./core/life');
 const { localRoomAnswer } = require('./core/room');
 const log = require('./core/log');
 const { looksLikeReminder, parseReminder, listItems: listReminderItems, startReminderLoop } = require('./core/reminders');
-const { localReminder, reminderReply } = require('./core/reminder-time');
+const { localReminder, chatReminder, reminderReply } = require('./core/reminder-time');
 const { EXPRESSIONS, PET_SIZES, AVATAR_SIZES, ANIMATED_EXTS, normalizePetSize, petHeight, petSizeLabel, findUserImage, patPlan, patLine, expressionForMood, expressionForText, expressionFromToken } = require('./core/avatar');
 const { cfgOf: webCfgOf, WEB_CAPS, normalizeUrl, isDomainAllowed, hostOf, searchWeb, readPage, buildWebSection, capWebItems, looksLikeWebAsk, deniesWeb, fetchLimited } = require('./core/web');
 
@@ -1441,7 +1441,7 @@ function maybeParseReminder(clean) {
         return;
       }
       store.addReminder(r);
-      reminderLoop?.checkNow();
+      remindersChanged();
       notifyNote(`记下了：${r.text}（${new Date(r.dueAt).toLocaleString('zh-CN')}）`);
     }).catch(err => notifyNote('提醒未保存：' + err.message)).finally(() => pendingReminders.delete(task));
     pendingReminders.add(task);
@@ -1480,13 +1480,24 @@ async function resolveArtwork(payload, clean, attachment, withImage, decoded) {
   return { artwork, ref };
 }
 
-function saveTimedReminder(timed) {
+function remindersChanged() {
+  if (win && !win.isDestroyed()) win.webContents.send('child-todos-changed');
+  reminderLoop?.checkNow();
+}
+
+function saveChatReminder(timed,context) {
+  if (timed.updateId) context.pendingTodoId=timed.updateId;
   if (timed.error) return timed.error;
   try {
-    if (timed.items) store._addReminders(timed.items);
-    else store.addReminder(timed);
+    if (timed.updateId) store._scheduleTodo(timed.updateId,timed.dueAt);
+    else if (timed.items) store._addReminders(timed.items);
+    else {
+      const item=store.addReminder(timed);
+      if (timed.askTime) context.pendingTodoId=item.id;
+    }
   } catch (err) { return '提醒没有保存：'+err.message; }
-  reminderLoop?.checkNow();
+  if (timed.updateId) delete context.pendingTodoId;
+  remindersChanged();
   return reminderReply(timed);
 }
 
@@ -1520,8 +1531,11 @@ function localAnswer(clean, fileReply, hasMedia) {
     return {localProvider:'本机提醒',localReply:'我可以设一次性提醒，比如“十分钟后提醒我喝水”。保存成功会出现在待办里。程序需要保持运行，勿扰期间会延后。'};
   }
   const name=store.persona.name;
-  const timed = localReminder(name && clean.startsWith(name) && /^[，,、\s]/.test(clean.slice(name.length))
-    ? clean.slice(name.length).replace(/^[，,、\s]+/,'') : clean);
+  const last=store.history.messages.at(-1);
+  const pending=last?.role==='assistant' && last.pendingTodoId
+    ? store.reminders.items.find(r=>r.id===last.pendingTodoId) : null;
+  const timed = chatReminder(name && clean.startsWith(name) && /^[，,、\s]/.test(clean.slice(name.length))
+    ? clean.slice(name.length).replace(/^[，,、\s]+/,'') : clean,pending);
   if (timed) return {localProvider:'本机提醒',timed};
   const activity=comfort.enabled(store,'room') && store.emotion.life?.room;
   if(comfort.fresh(activity,new Date(),8) && /^(?:(?:你|你自己|现在|刚才|这会儿|此刻|正在|又|都|正|呀|呢|[，,\s]){0,10})在(?:你的小屋|你的房间|小屋|房间)(?:里|中|现在|正|在|又|都|\s){0,5}(?:干嘛|做什么|干什么)/.test(clean))
@@ -1867,8 +1881,8 @@ async function enhanceChat(request,turn,webSections) {
   request.messages=window.messages;
 }
 
-function answerLocally(userItem, reply, provider, delivery) {
-  return streamTextJob({id:userItem.archiveId, userItem, result:{reply, provider}, local:true}, delivery);
+function answerLocally(userItem, reply, provider, delivery, context) {
+  return streamTextJob({id:userItem.archiveId, userItem, result:{reply, provider}, local:true, context}, delivery);
 }
 
 async function completePixelTurn(turn, subject, vision, delivery, reminderStatus) {
@@ -2010,11 +2024,12 @@ async function sendMessageFlow(payload, delivery) {
   let job;
   if (!localReply && !clean && withImage && !decoded && !payload?.file) return { ok: true, provider: null };
   // 短提醒不能等绘图结束才开始计时。只在新消息这里写一次，补发配文不会重复添加。
-  const reminderStatus=turn.timed ? saveTimedReminder(turn.timed) : '';
+  const reminderContext={};
+  const reminderStatus=turn.timed ? saveChatReminder(turn.timed,reminderContext) : '';
   try {
     if (localReply || (reminderStatus && !drawRequested)) {
       const reply=[localReply,reminderStatus].filter(Boolean).join('\n');
-      return answerLocally(userItem, reply, artwork ? '本地画作记录' : localProvider, delivery);
+      return answerLocally(userItem, reply, artwork ? '本地画作记录' : localProvider, delivery, reminderContext);
     }
     const context = {decoded:!!decoded, artwork:artwork?.image ? { image:true } : null, hasAttachment:turn.hasAttachment};
     if (turn.hasAttachment && turn.initialFileRoute !== fileRoute()) throw new Error('文件接收方已变更，请重新确认后发送');
@@ -2443,6 +2458,12 @@ function exportInBackground(staged) {
 
 // 待办、用量、时间轴、教它一件事、记忆包、引导：实现在 ipc/extras.js，这里只注入依赖
 function registerExtrasIPC() {
+  handleIPC('todo-schedule', (_e,id,value) => {
+    const due=typeof value==='string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(value) && parseDueDate(value);
+    if (!due || +due<=Date.now()) throw new Error('请选择将来的日期和时间。');
+    store._scheduleTodo(id,due.toISOString());
+    remindersChanged();
+  });
   require('./ipc/extras').register({
     ipcMain: { handle: handleIPC },
     store,
