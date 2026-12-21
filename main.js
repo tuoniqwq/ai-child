@@ -34,6 +34,7 @@ const { buildTimeline, dayLabel } = require('./core/timeline');
 const { chatHeader, chatImage, archiveName, archiveExportBlocks } = require('./core/archive-text');
 const { Workshop } = require('./core/workshop');
 const comfort = require('./core/comfort');
+const intent = require('./core/intent');
 const life = require('./core/life');
 const { localRoomAnswer } = require('./core/room');
 const log = require('./core/log');
@@ -564,6 +565,7 @@ function publicSettings() {
   const clone = Object.assign({}, s);
   clone.prompt = Object.assign({}, s.prompt);
   clone.comfort = comfort.config(store);
+  clone.intent = intent.normalize(s.intent);
   clone.comfortModes = comfort.MODES;
   clone.comfortSpent = comfort.spent(store);
   clone.diary = Object.assign({}, s.diary);
@@ -1170,12 +1172,12 @@ async function withManualWebRequest(cfg, run, request = new AbortController()) {
   finally { manualWebRequests.delete(request); }
 }
 
-async function runWebForText(text, request) {
+async function runWebForText(text, request, suggested) {
   const cfg = webRuntimeCfg();
-  if (!cfg.enabled || !looksLikeWebAsk(text)) return null;
+  if (!cfg.enabled || deniesWeb(text) || (!suggested && !looksLikeWebAsk(text))) return null;
   return withManualWebRequest(cfg, async (options, canContinue) => {
     const allowed = () => !deniesWeb(text) && canContinue();
-    const intent = await webIntent(text, allowed, options.signal);
+    const intent = suggested || await webIntent(text, allowed, options.signal);
     if (!intent || !canContinue()) return null;
     const got = await gatherWeb(intent, options, allowed);
     if (!got || !canContinue()) return null;
@@ -1449,9 +1451,9 @@ function maybeParseReminder(clean) {
 }
 
 // 这句话是不是要它上网查：关键词先筛（跟"提醒"同一套），再由模型确认查什么
-async function collectWebSections(clean, request) {
+async function collectWebSections(clean, request, suggested) {
   try {
-    const sec = await runWebForText(clean, request);
+    const sec = await runWebForText(clean, request, suggested);
     return sec ? [sec] : [];
   } catch (e) {
     if (request?.signal.aborted) return [];
@@ -1568,6 +1570,53 @@ function parseTurnInput(payload) {
   return {original, clean, withImage};
 }
 
+async function assessTurn(clean,route) {
+  const settings=store.settings;
+  const changed=()=>store.locked || settings!==store.settings || route!==fileRoute();
+  const stale={reply:'设置已变更，这次没有执行，请再说一次。'};
+  if (/^恢复主动(?:聊天|联系)[。！!]*$/.test(clean) && store.emotion.contactPausedUntil) {
+    return {decision:{action:'resume'},plan:{confirm:'解除临时暂停，仍遵守主动联系和勿扰设置'},settings};
+  }
+  const decision=await intent.assess(store,brain,clean);
+  if (changed()) return stale;
+  if (!decision) return {};
+  if (decision.unavailable && ((decision.keys.includes('reminder') && /提醒我|叫我|喊我|待办/.test(clean)) ||
+      (decision.keys.includes('web') && looksLikeWebAsk(clean)))) {
+    notifyNote('这次智能判断不可用，没有新增待办或联网。可以直接说“十分钟后提醒我喝水”。');
+  }
+  const plan=intent.propose(store,decision,clean,route);
+  if (!plan) return {decision};
+  if (plan.reply) return plan;
+  const answer=await askBox({type:'question',title:'确认聊天里的操作',message:plan.confirm+'？',
+    detail:'这是根据对话推测的操作。选择取消就不会执行。',buttons:['确认','取消'],defaultId:1,cancelId:1});
+  if (answer.response!==0) return {reply:'好的，这次不执行。'};
+  if (changed()) return stale;
+  if (plan.filename) {
+    const found=await readMentionedAttachment('读取《'+plan.filename+'》',fileReadSettings(),attachmentCharCap());
+    if (changed()) return stale;
+    if (!found?.ok || found.name.toLowerCase()!==plan.filename.toLowerCase())
+      return {reply:found?.reason || '没有精确匹配这份文件。请点 📎 重新选择。'};
+    plan.attachment=found;
+  }
+  if (plan.attachment && !brain.isUsable(settings.active)) return {reply:'原来的文件接收方不可用，这次没有发送。'};
+  return {decision,plan,settings};
+}
+
+function executeSuggestion(suggestion) {
+  const {decision,plan,settings}=suggestion;
+  if (settings!==store.settings || store.locked) return '设置已变更，这次没有执行。';
+  if (decision.action==='edit') {
+    if (windowOpen()) win.webContents.send('child-paint-idea',decision.text);
+    return '在小屋的「一起画」里选好原画和位置，再点「轮到它」。原图会保留。';
+  }
+  let reply;
+  try { reply=intent.apply(store,workshop,decision,plan); }
+  catch (err) { return '这次没有完成：'+err.message; }
+  if (['change','cancel'].includes(decision.action)) remindersChanged();
+  if (['walk','move','buy','topic'].includes(decision.action) && windowOpen()) win.webContents.send('child-workshop-changed');
+  return reply;
+}
+
 async function openUserTurn(payload) {
   const {original, clean, withImage} = parseTurnInput(payload);
   const imgCfg = imageCfg();
@@ -1602,12 +1651,23 @@ async function openUserTurn(payload) {
   const { artwork, ref } = fileReply ? {artwork:null, ref:''} : cancelDraw ? { artwork:{reason:'好的，这次不画。'}, ref:'' } :
     await resolveArtwork(payload, clean, attachment, withImage, decoded);
   if (localOnly && artwork) fileReply = artworkMemoryReply(artwork, '按你的要求只看本地记录');
-  const attachmentText = attachmentExcerpt(attachment);
-  if (!clean && !decoded && !attachmentText) throw new Error('空消息');
+  if (!clean && !decoded && !attachment) throw new Error('空消息');
   const pair=!fileReply && !artwork && pairedTasks(clean);
-  const { localReply, localProvider, timed } = pair && (pair.draw || (!attachment && !withImage))
+  let { localReply, localProvider, timed } = pair && (pair.draw || (!attachment && !withImage))
     ? {localReply:pair.clock,localProvider:'本机提醒',timed:pair.timed}
     : localAnswer(clean, fileReply, attachment || withImage || artwork);
+  const directDraw=!!pair?.draw || (!timed && !artwork && !localReply && looksLikeDrawAsk(clean));
+  let suggestion={};
+  if (!localReply && !timed && !directDraw && !artwork && !attachment && !withImage && !localOnly &&
+      !payload?.artworkRef && !/https?:\/\//i.test(clean)) {
+    suggestion=await assessTurn(clean,initialFileRoute);
+    if (suggestion.reply) { localReply=suggestion.reply; localProvider='本机助手'; }
+    if (suggestion.plan?.attachment) attachment=suggestion.plan.attachment;
+    if (suggestion.plan?.timed) { timed=suggestion.plan.timed; localProvider='本机提醒'; }
+  }
+  const {plan,decision}=suggestion;
+  const action=plan && !plan.attachment && !plan.drawing && !plan.web && !plan.timed ? suggestion : null;
+  const attachmentText = attachmentExcerpt(attachment);
   if (!localReply && !timed && !artwork && (clean || attachmentText || visionOn) && !hasUsable()) throw new Error('还没有可用的服务商：请先打开设置，添加一家并填写钥匙');
 
   // 它要看的图先落盘（聊天记录只留路径，绝不留 base64）
@@ -1634,9 +1694,11 @@ async function openUserTurn(payload) {
       if (windowOpen()) win.webContents.send('child-workshop-changed');
     } catch (err) { artwork.reason = '这次不画了，但没能完整保存取消状态：' + err.message; }
   }
-  const drawRequested = !!pair?.draw || (!timed && !artwork && !localReply && looksLikeDrawAsk(clean));
-  const reminder = timed || localReply || artwork || (imgCfg.drawMode === 'pixel' && drawRequested) ? null : maybeParseReminder(clean);
+  const drawRequested = directDraw || !!plan?.drawing;
+  const reminder = timed || localReply || artwork || plan || decision?.keys?.includes('reminder') ||
+    (imgCfg.drawMode === 'pixel' && drawRequested) ? null : maybeParseReminder(clean);
   return { before, previousInteraction, clean:pair?.draw || clean, withImage, decoded: visionOn ? decoded : null, imgCfg, textForHistory, userItem,
+    action, plan, decision, intentSettings:suggestion.settings,
     reminder, artwork, localReply, localProvider, timed, drawRequested, initialVision,
     initialFileRoute, attachmentText, hasAttachment:!!attachment };
 }
@@ -2006,7 +2068,8 @@ async function turnTools(turn, subject, delivery) {
   const web = new AbortController();
   try {
     return await Promise.all([
-      turn.artwork ? [] : collectWebSections(turn.clean, web),
+      turn.artwork || (!turn.plan?.web && (turn.plan || turn.decision?.keys?.includes('web')))
+        ? [] : collectWebSections(turn.clean, web, turn.plan?.web),
       provider ? drawForText(subject, delivery, provider) : null
     ]);
   } catch (err) {
@@ -2020,7 +2083,12 @@ async function sendMessageFlow(payload, delivery) {
   textRetry = drawingRetry = null;
   const turn = await openUserTurn(payload);
   const { clean, withImage, decoded, imgCfg, userItem, reminder, artwork, localReply, localProvider, drawRequested } = turn;
-  const drawingTopic = drawRequested ? drawSubject(clean) : '';
+  const drawingTopic = turn.plan?.drawing || (drawRequested ? drawSubject(clean) : '');
+  if (turn.plan && (turn.intentSettings!==store.settings || turn.initialFileRoute!==fileRoute() || store.locked))
+    return answerLocally(userItem,'设置已变更，这次没有执行。','本机助手',delivery);
+  if (turn.action) return answerLocally(userItem,executeSuggestion(turn.action),'本机助手',delivery);
+  if (turn.plan?.timed?.dueAt && Date.parse(turn.plan.timed.dueAt)<=Date.now())
+    return answerLocally(userItem,'确认时已经过了指定时间，请重新告诉我时间。','本机提醒',delivery);
   let job;
   if (!localReply && !clean && withImage && !decoded && !payload?.file) return { ok: true, provider: null };
   // 短提醒不能等绘图结束才开始计时。只在新消息这里写一次，补发配文不会重复添加。
@@ -2054,6 +2122,9 @@ async function sendMessageFlow(payload, delivery) {
     }
     const [webSections, drawn] = await turnTools(turn,drawingTopic,delivery);
     const request = turnMessages(turn, vision, webSections, drawn);
+    if (turn.decision?.unavailable) request.suffix='智能判断暂不可用。没有执行额外操作，不要声称已经执行。';
+    if (turn.decision?.tone && !turn.plan) request.suffix=turn.decision.tone;
+    if (turn.plan?.web && !webSections.length) request.suffix='这次没有取得可用的网页内容。不要声称已查证。';
     if (!drawn) {
       request.polish = !turn.hasAttachment && !turn.withImage && !turn.artwork && !webSections.length && !looksLikeReminder(turn.clean);
       try { await enhanceChat(request,turn,webSections); }
@@ -2674,6 +2745,7 @@ function applySettings(incoming) {
     webAccessChanged = applyWebSettings(inc);
     applyImageSettings(inc);
     if (inc.comfort) store.settings.comfort = comfort.normalize(inc.comfort);
+    if (inc.intent) store.settings.intent = intent.normalize(inc.intent);
     applyBackupSettings(inc);
     store.saveSettings();
   } catch (err) {

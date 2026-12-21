@@ -103,6 +103,7 @@ function listItems(store, limit = 200) {
     dueAt: r.dueAt,
     ...(r.untimed && r.targetDate ? {targetDate:r.targetDate} : {}),
     done: !!r.done,
+    ...(r.cancelledAt ? {cancelled:true} : {}),
     deliveredAt: r.deliveredAt || null,
     overdue: !r.done && r.dueAt ? new Date(r.dueAt).getTime() <= now : false
   }));

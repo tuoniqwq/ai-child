@@ -52,6 +52,11 @@
   }
 
   $('btn-workshop').addEventListener('click', () => show('wishes'));
+  api.onPaintIdea(async idea => {
+    if (saving || handBusy || drawing || selectionDrag || loading) return;
+    await show('paint');
+    if (visible() && activeTab==='paint' && !$('paint-idea').value) $('paint-idea').value=idea;
+  });
   $('workshop-close').addEventListener('click', hide);
   modal.addEventListener('click', e => { if (e.target === modal) hide(); });
   for (const tab of modal.querySelectorAll('[data-room]')) tab.addEventListener('click', () => show(tab.dataset.room));

@@ -143,4 +143,4 @@ function furniturePrices() {
   return FURNITURE.map(item => item.name + ' ' + item.price).join('、');
 }
 
-module.exports = { validRoom, visitRoom, describeRoom, furniturePrices, asksFurniturePrice, isRoomTopic, roomViewFacts, localRoomAnswer };
+module.exports = { validRoom, visitRoom, describeRoom, furniturePrices, asksFurniturePrice, isRoomTopic, roomViewFacts, localRoomAnswer, FURNITURE, SLOTS };

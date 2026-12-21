@@ -65,6 +65,7 @@ contextBridge.exposeInMainWorld('child', {
     changeTopic: (action, value) => ipcRenderer.invoke('workshop-topic-change', action, value),
     room: (action, value) => ipcRenderer.invoke('workshop-room', action, value),
     paintTogether: (edit) => ipcRenderer.invoke('workshop-paint-together', edit),
+    onPaintIdea: (cb) => ipcRenderer.on('child-paint-idea', (_e,idea) => cb(idea)),
     onChanged: (cb) => ipcRenderer.on('child-workshop-changed', () => cb())
   },
   todosList: () => ipcRenderer.invoke('todos-list'),

@@ -338,6 +338,21 @@
         <p id="comfort-spent" role="status"></p>
         <p class="hint">只统计新增请求、画稿相比普通版的增量和扩展聊天上下文。画稿按新增输入和超过普通输出上限的部分估算。未返回用量时按预留值估算，可能与账单不同。每天零点重置，余额不足时保留基础功能。</p>
         <div class="comfort-actions"><button type="button" id="comfort-all" class="mini">全部开启</button><button type="button" id="comfort-none" class="mini">全部关闭</button><span id="comfort-status"></span></div>
+        <details id="intent-group">
+          <summary>智能意图判断 <span id="intent-status"></span></summary>
+          <p class="hint">本机没识别的普通文字，会把本句和最近 4 条简短对话交给当前对话服务判断，计入上面的预算。判断不附带图片、附件正文和文件回复。执行建议前会列出具体操作，请确认后再继续。</p>
+          <div class="comfort-actions"><button type="button" id="intent-all" class="mini">开启全部判断</button><button type="button" id="intent-none" class="mini">关闭全部判断</button></div>
+          <label class="comfort-row"><span>提醒与待办<small>听懂委婉的提醒、改时间、取消和查看待办。</small></span><input type="checkbox" data-intent="reminder"></label>
+          <label class="comfort-row"><span>画图<small>从前文补全画题。修改已有画作时打开「一起画」，由你选原图和区域。</small></span><input type="checkbox" data-intent="drawing"></label>
+          <label class="comfort-row"><span>联网搜索<small>提炼搜索词，沿用联网和网站访问权限。</small></span><input type="checkbox" data-intent="web"></label>
+          <label class="comfort-row"><span>文件阅读<small>识别点名的文件，或向原接收方重发最近附件的节选。</small></span><input type="checkbox" data-intent="file"></label>
+          <label class="comfort-row"><span>长期记忆<small>从你说的原话中挑出值得记住的事实。</small></span><input type="checkbox" data-intent="memory"></label>
+          <label class="comfort-row"><span>主动聊天<small>安排下次话题，暂时不打扰或恢复联系。定时提醒不受影响。</small></span><input type="checkbox" data-intent="outreach"></label>
+          <label class="comfort-row"><span>承诺<small>记录谁答应过什么、查看未完成的约定、标记兑现。</small></span><input type="checkbox" data-intent="promise"></label>
+          <label class="comfort-row"><span>时间理解<small>识别关于此刻或上次聊天的问法，由本机读钟。</small></span><input type="checkbox" data-intent="time"></label>
+          <label class="comfort-row"><span>小屋互动<small>看布置、去家具旁边、挪家具或用虚拟零钱添置。</small></span><input type="checkbox" data-intent="room"></label>
+          <label class="comfort-row"><span>情绪感知<small>按语气调整这次回复，不保存情绪标签。</small></span><input type="checkbox" data-intent="emotion"></label>
+        </details>
         <h3>聊天与记忆</h3>
         <label class="comfort-row"><span>深度记忆<small>带上更多近期对话，并从旧聊天中查找相关原话。</small></span><input type="checkbox" data-extra="recall"></label>
         <label class="comfort-row"><span>主动聊天选题<small>先挑一件值得说的事，没有新话题就先不打扰。</small></span><input type="checkbox" data-extra="outreach"></label>

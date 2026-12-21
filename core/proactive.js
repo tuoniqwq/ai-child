@@ -49,6 +49,7 @@ function isSulking(store) {
 }
 
 function proactiveGate(store, now, cues) {
+  if (Date.parse(store.emotion.contactPausedUntil)>+now) return {ask:false,why:'你暂时不想被打扰'};
   const interval = Math.max(5, Math.min(120, Number(store.settings.proactiveMinutes) || 15));
   const minutes = (value) => value && Number.isFinite(Date.parse(value)) ? Math.max(0, (now - Date.parse(value)) / 60000) : Infinity;
   const hasCue = Array.isArray(cues) && cues.length > 0;
@@ -361,6 +362,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
       const unavailable = () => {
         if (store.locked) return '正在切换记忆';
         if (stopped || !store.settings.proactive) return '主动联系已关闭';
+        if (Date.parse(store.emotion.contactPausedUntil)>Date.now()) return '你暂时不想被打扰';
         if (inQuietHours(store.settings.quiet)) return '目前是勿扰时段';
         if (store.emotion.lastInteraction !== lastTalk) return '刚收到你的消息';
         if (!brain.hasUsable()) return '还没有可用的服务商';

@@ -487,9 +487,11 @@ function fillProviderForm(s) {
 }
 
 const comfortBoxes = [...document.querySelectorAll('#comfort-group [data-extra]')];
+const intentBoxes = [...document.querySelectorAll('#intent-group [data-intent]')];
 let presetsComfort;
 function updateComfort() {
   const count=comfortBoxes.filter(el=>el.checked).length;
+  $('intent-status').textContent=$('comfort-enabled').checked ? '（'+intentBoxes.filter(el=>el.checked).length+' / '+intentBoxes.length+'）' : '（已暂停）';
   $('comfort-status').textContent=$('comfort-enabled').checked ? '已选 '+count+' / '+comfortBoxes.length : '已暂停';
   $('comfort-budget').disabled=!$('comfort-limited').checked;
   const mode=presetsComfort[$('comfort-mode').value];
@@ -506,6 +508,7 @@ function fillComfortForm(s) {
   $('comfort-limited').checked=c.limited!==false;
   $('comfort-budget').value=c.budget || presetsComfort[$('comfort-mode').value].budget;
   for (const el of comfortBoxes) el.checked=!!c.flags?.[el.dataset.extra];
+  for (const el of intentBoxes) el.checked=!!s.intent?.[el.dataset.intent];
   $('comfort-spent').textContent='今日增强用量约 '+(s.comfortSpent || 0).toLocaleString()+' token';
   updateComfort();
 }
@@ -514,6 +517,12 @@ function comfortSettings() {
     limited:$('comfort-limited').checked,budget:Number($('comfort-budget').value),
     flags:Object.fromEntries(comfortBoxes.map(el=>[el.dataset.extra,el.checked]))};
 }
+for (const id of ['intent-all','intent-none']) $(id).addEventListener('click',()=>{
+  const on=id==='intent-all';
+  if (on) $('comfort-enabled').checked=true;
+  for (const el of intentBoxes) el.checked=on;
+  updateComfort();
+});
 for (const id of ['comfort-all','comfort-none']) $(id).addEventListener('click',()=>{
   const on=id==='comfort-all';
   $('comfort-enabled').checked=on;
@@ -522,7 +531,7 @@ for (const id of ['comfort-all','comfort-none']) $(id).addEventListener('click',
 });
 $('comfort-group').addEventListener('change',e=>{
   if(e.target.id==='comfort-mode') $('comfort-budget').value=presetsComfort[e.target.value].budget;
-  if(e.target.dataset.extra && e.target.checked) $('comfort-enabled').checked=true;
+  if((e.target.dataset.extra || e.target.dataset.intent) && e.target.checked) $('comfort-enabled').checked=true;
   updateComfort();
 });
 for (const id of ['set-image-vision','set-image-vision-provider','set-image-provider'])
@@ -1501,6 +1510,7 @@ function collectSettings() {
   return {
     active: activeId,
     comfort: comfortSettings(),
+    intent: Object.fromEntries(intentBoxes.map(el=>[el.dataset.intent,el.checked])),
     resident: $('set-resident').checked,
     lowMemory: $('set-low-memory').checked,
     sleepWhenHidden: $('set-sleep').checked,
@@ -1715,6 +1725,7 @@ function todoRow(item, draft) {
   time.className = 'todo-time' + (item.overdue ? ' overdue' : '');
   time.textContent = item.dueAt ? (item.deliveredAt ? '已提醒：' : item.overdue ? '已过点：' : '') + fmtTime(item.deliveredAt || item.dueAt) : '未设提醒时间';
   if (!item.dueAt && item.targetDate) time.textContent = item.targetDate+' · 未设提醒时间';
+  if (item.cancelled) time.textContent = '已取消';
   if (item.deliveredAt && item.dueAt) time.title = '原定：' + fmtTime(item.dueAt);
   main.appendChild(text);
   main.appendChild(time);

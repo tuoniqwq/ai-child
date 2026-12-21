@@ -23,6 +23,7 @@ function spent(store) {
 }
 function enabled(store,key) {
   const settings = store.settings?.comfort;
+  if (key==='intent') return settings?.enabled===true && Object.values(store.settings.intent || {}).some(v=>v===true);
   return settings?.enabled === true && settings.flags?.[key] === true;
 }
 function canUse(store,key,need=1) {

@@ -16,6 +16,7 @@ if (['quota','pet-note','paused-art','same-art','review-060','review-061','revie
   };
 }
 const report = {};
+const decisions=new Map(),classifications=[],searched=[];
 const save = (name, value) => fs.writeFileSync(path.join(data,name),JSON.stringify(value));
 const read = name => JSON.parse(fs.readFileSync(path.join(data,name)));
 const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
@@ -64,6 +65,16 @@ const server=http.createServer((req,res)=>{
     calls.push({draw,image,pixel,max:body.max_tokens,...(['review-047','review-051'].includes(auditMode)?{route:req.url}:{})});
     if (pixel) pixelPrompts.push(body.messages[0].content);
     const send=()=>{
+      if (auditMode==='review-065' && body.messages?.[0]?.content?.startsWith('意图判断。')) {
+        const query=JSON.parse(requestText);
+        const choice=decisions.get(query.最后一句);
+        classifications.push({query,max:body.max_tokens});
+        if (choice==='timeout') return;
+        const content=typeof choice==='string' ? choice : JSON.stringify(choice || {action:'chat'});
+        res.writeHead(200,{'Content-Type':'application/json'});
+        res.end(JSON.stringify({choices:[{message:{content}}],usage:{total_tokens:123,prompt_tokens:100,completion_tokens:23}}));
+        return;
+      }
       if (auditMode==='review-053') {
         if (draw) {
           setTimeout(()=>{res.writeHead(503);res.end('模拟绘图失败');},150);
@@ -299,6 +310,12 @@ server.listen(0,'127.0.0.1',async()=>{try {
     settings.proactive=false;
     settings.image.vision=true;
   }
+  if (auditMode==='review-065') {
+    settings.proactive=false;settings.onboarded=true;
+    settings.web.enabled=true;
+    settings.image.drawMode='pixel';
+    mod('web').searchWeb=async query=>{searched.push(query);return {ok:false,reason:'模拟无结果'};};
+  }
   if (auditMode==='review-064') {
     settings.proactive=false;
     settings.onboarded=true;
@@ -308,6 +325,94 @@ server.listen(0,'127.0.0.1',async()=>{try {
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if (auditMode==='review-065') {
+    w.showInactive();
+    const change=async code=>{
+      await js("$('btn-settings').click();$('comfort-group').open=true;$('intent-group').open=true;"+code+";$('btn-save-settings').click();true");
+      await wait(()=>js("$('settings-modal').classList.contains('hidden')"));
+    };
+    let accept=true;
+    const dialogs=[];
+    dialog.showMessageBox=async(...args)=>{
+      const opts=args.at(-1);
+      dialogs.push(opts.message);
+      return {response:accept?0:1};
+    };
+    const ask=async (text,decision,file)=>{
+      if (decision) decisions.set(text,decision);
+      const result=await js("window.child.sendMessage("+JSON.stringify({text,file})+")");
+      assert.ok(result.ok,result.reason);
+      return read('chat-history.json').messages.at(-1).content;
+    };
+    assert.equal(await js("intentBoxes.length"),10);
+    await change("$('intent-all').click();$('comfort-mode').value='free';$('comfort-budget').value=150000");
+    assert.equal(Object.values(read('settings.json').intent).filter(Boolean).length,10);
+    assert.match(await ask('十分钟后提醒我喝水'),/记下了/);
+    assert.equal(classifications.length,0);
+    assert.match(await ask('可千万别让我忘了关窗',{action:'remind',text:'关窗'}),/几点/);
+    assert.equal(read('usage.json').extras.used,123);
+    assert.match(await ask('明早九点'),/记下了/);
+    assert.equal(classifications.length,1);
+    assert.match(await ask('关窗那件事往后挪一挪',{action:'change',text:'关窗',when:'30分钟后'}),/已调整/);
+    accept=false;
+    assert.match(await ask('关窗那件事算了',{action:'cancel',text:'关窗'}),/不执行/);
+    assert.ok(!read('reminders.json').items[1].done);
+    accept=true;
+    assert.match(await ask('关窗那件事算了'),/已取消/);
+    assert.ok(read('reminders.json').items[1].cancelledAt);
+    report.confirmAndReminders=true;
+    assert.match(await ask('我爱看星星，以后也记着',{action:'remember',text:'我爱看星星'}),/记下/);
+    assert.ok(read('memory.json').facts.some(f=>f.content==='我爱看星星'));
+    assert.match(await ask('今天先让我静一静',{action:'pause'}),/暂停主动聊天/);
+    assert.ok(read('emotion.json').contactPausedUntil);
+    await ask('恢复主动联系');
+    assert.ok(!read('emotion.json').contactPausedUntil);
+    await ask('下一回想听听花园的事',{action:'topic',text:'花园'});
+    assert.ok(read('workshop.json').topics.some(t=>t.proactive && t.text==='花园'));
+    await ask('咱们约好一小时以后讲故事',{action:'promise',text:'讲故事',by:'child',when:'1小时后'});
+    assert.match(await ask('有哪个约定还没做',{action:'promises'}),/讲故事/);
+    await ask('故事已经讲完啦',{action:'fulfilled',text:'讲故事'});
+    assert.ok(read('promises.json').items[0].done);
+    assert.match(await ask('时针指向哪儿啦',{action:'clock'}),/本地时间/);
+    await ask('好想歇一歇',{action:'chat',tone:'tired'});
+    assert.ok(lastRequest.messages.some(m=>m.content?.includes('对方可能累了')));
+    report.memoryContactTimeAndMood=true;
+    await ask('屋里添盆绿色的吧',{action:'buy',text:'绿植'});
+    await ask('把盆栽摆书角',{action:'move',text:'绿植',slot:'书角'});
+    assert.equal(read('workshop.json').room.items[0].slot,5);
+    await ask('去看看叶子吧',{action:'walk',text:'绿植'});
+    assert.equal(read('emotion.json').life.room.id,'plant');
+    report.roomActions=true;
+    await ask('给这个找点可靠出处',{action:'search',text:'星星'});
+    assert.deepEqual(searched,['星星']);
+    await ask('我还等着你说过的那只鸟呢',{action:'draw',text:'一只小鸟'});
+    assert.ok(read('chat-history.json').messages.at(-1).image);
+    assert.match(await ask('那幅画再添两片树叶',{action:'edit',text:'两片树叶'}),/一起画/);
+    await wait(()=>js("!$('workshop-modal').classList.contains('hidden') && $('paint-idea').value==='两片树叶'"));
+    await js("$('workshop-close').click();true");
+    const count=classifications.length;
+    await ask('读一读',null,{name:'样本.txt',content:'模拟附件不可进入额外判断'});
+    assert.equal(classifications.length,count);
+    await ask('上一份再瞧瞧',{action:'file'});
+    assert.ok(lastRequest.messages.at(-1).content.includes('模拟附件不可进入额外判断'));
+    assert.ok(!JSON.stringify(classifications.at(-1)).includes('模拟附件不可进入额外判断'));
+    report.webDrawFile=true;
+    await change("document.querySelector('[data-intent=memory]').checked=false");
+    const before=dialogs.length;
+    await ask('爱吃梨',{action:'remember',text:'爱吃梨'});
+    assert.equal(dialogs.length,before);
+    await ask('模型给了乱码','not-json');
+    assert.match(await ask('模型卡住了','timeout'),/本机配文/);
+    assert.ok(classifications.every(c=>c.max===220));
+    const total=classifications.length;
+    await change("$('comfort-budget').value=1");
+    await ask('预算不够了');
+    await change("$('intent-none').click();$('comfort-budget').value=150000");
+    await ask('普通聊天');
+    assert.equal(classifications.length,total);
+    report.switchBudgetFallback=true;
+    server.close();return finish();
+  }
   if (auditMode==='review-064') {
     w.showInactive();
     const sent=async text=>{
