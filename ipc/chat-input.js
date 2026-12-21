@@ -15,6 +15,7 @@ const { looksLikeReminder, parseReminder } = require('../core/reminders');
 const { reminderReply } = require('../core/reminder-time');
 const { looksLikeWebAsk } = require('../core/web');
 const { createChatCommands } = require('../core/chat-commands');
+const { isCapabilityQuestion } = require('../core/capabilities');
 
 function createChatInput({
   store, brain, workshop, artworks, recipients, queue, web, sendVisible,
@@ -141,6 +142,9 @@ function createChatInput({
     const localOnly = localOnlyRequest(original);
     const initialVision = (imgCfg.vision || withImage || payload?.artworkRef) ? visionScope(imgCfg) : null;
     const initialFileRoute = fileRoute();
+    if (!withImage && !payload?.file && !payload?.artworkRef && isCapabilityQuestion(clean,store.persona.name)) {
+      return {capabilityQuestion:true,imgCfg,initialFileRoute,initialVision};
+    }
     if (withImage && payload?.file) throw new Error('请一次发送一份文件或一张图片');
     const privateAttachment = (withImage || payload?.file || payload?.artworkRef) && localOnly;
     if (!privateAttachment && (withImage || payload?.artworkRef) && payload.allowVision &&
@@ -175,15 +179,16 @@ function createChatInput({
   }
 
   async function routeTurn(payload, { clean, withImage }, media) {
+    const {capabilityQuestion}=media;
     const { fileReply, artwork, localOnly, initialFileRoute, visionOn } = media;
     let { attachment } = media;
-    const pair=!fileReply && !artwork && pairedTasks(clean);
+    const pair=!capabilityQuestion && !fileReply && !artwork && pairedTasks(clean);
     let { localReply, localProvider, timed } = pair && (pair.draw || (!attachment && !withImage))
       ? {localReply:pair.clock,localProvider:'本机提醒',timed:pair.timed}
-      : localAnswer(clean, fileReply, attachment || withImage || artwork);
-    const directDraw=!!pair?.draw || (!timed && !artwork && !localReply && looksLikeDrawAsk(clean));
+      : localAnswer(clean, fileReply, attachment || withImage || artwork, capabilityQuestion);
+    const directDraw=!!pair?.draw || (!capabilityQuestion && !timed && !artwork && !localReply && looksLikeDrawAsk(clean));
     let suggestion={};
-    if (!localReply && !timed && !directDraw && !artwork && !attachment && !withImage && !localOnly &&
+    if (!capabilityQuestion && !localReply && !timed && !directDraw && !artwork && !attachment && !withImage && !localOnly &&
         !payload?.artworkRef && !/https?:\/\//i.test(clean)) {
       suggestion=await assessTurn(clean,initialFileRoute);
       if (suggestion.reply) { localReply=suggestion.reply; localProvider='本机助手'; }
@@ -194,7 +199,7 @@ function createChatInput({
     const action=plan && !plan.attachment && !plan.drawing && !plan.web && !plan.timed ? suggestion : null;
     const attachmentText = attachmentExcerpt(attachment);
     if (!localReply && !timed && !artwork && (clean || attachmentText || visionOn) && !brain.hasUsable()) throw new Error('还没有可用的服务商：请先打开设置，添加一家并填写钥匙');
-    return { attachmentText, localReply, localProvider, timed, plan, decision, action,
+    return { attachmentText, localReply, localProvider, timed, plan, decision, action, capabilityQuestion,
       intentSettings:suggestion.settings, directDraw, hasAttachment:!!attachment, drawText:pair?.draw };
   }
 
@@ -235,7 +240,7 @@ function createChatInput({
     const { artwork, imgCfg, initialVision, initialFileRoute } = media;
     const { clean, withImage } = input;
     const drawRequested = directDraw || !!plan?.drawing;
-    const reminder = timed || localReply || artwork || plan || decision?.keys?.includes('reminder') ||
+    const reminder = fields.capabilityQuestion || timed || localReply || artwork || plan || decision?.keys?.includes('reminder') ||
       (imgCfg.drawMode === 'pixel' && drawRequested) ? null : maybeParseReminder(clean);
     return { ...saved, ...fields, clean:drawText || clean, withImage, decoded:media.visionOn ? media.decoded : null,
       imgCfg, plan, decision, reminder, artwork, localReply, timed, drawRequested, initialVision, initialFileRoute };

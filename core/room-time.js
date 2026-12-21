@@ -1,0 +1,8 @@
+// 画面和对话共用小屋的插画时段，与真实天气、日出日落无关。
+function roomTime(now) {
+  const hour = now.getHours() + now.getMinutes() / 60;
+  const night = hour < 5 || hour >= 19;
+  return {hour, night, label:night ? '星夜' : hour < 8 ? '晨光' : hour < 17 ? '白昼' : '晚霞'};
+}
+
+if (typeof module !== 'undefined') module.exports = {roomTime};

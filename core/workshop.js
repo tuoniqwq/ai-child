@@ -7,11 +7,10 @@ const { localDateKey, validCalendarDay } = require('./util');
 const { subjectKey, drawingStopped, generatedImagePath, saveImage, toDataUrl, IMAGE_DIR_NAME, EDITABLE_PIXEL_SIZES, storedImageRoot } = require('./image');
 const { storedImagePath } = require('./imagefs');
 const {backgroundRows} = require('./file-context');
-const { validRoom, visitRoom } = require('./room');
+const { validRoom, visitRoom, plantView } = require('./room');
 
 const WORKSHOP_FILE = 'workshop.json';
 const POTS = ['clay','green','blue'];
-const STAGES = ['刚种下','发芽了','长出小叶','枝叶茂盛','开花了'];
 const ORIGINAL = /^图片\/像素画-[^/\\:\x00-\x1f]{1,100}\.png$/u;
 const EDITION = /^图片\/共创-\d{8}-\d{6}(?:-\d+)?\.png$/u;
 const PNG_HEADER = Buffer.from('89504e470d0a1a0a','hex');
@@ -82,19 +81,6 @@ function validDrawing(rel) {
   return typeof rel === 'string' && rel.startsWith('图片/') && generatedImagePath(rel);
 }
 
-function calendarDay(day) {
-  return Date.parse(day + 'T00:00:00Z') / 86400000;
-}
-
-function plantView(plant, now) {
-  if (!plant) return null;
-  const today = localDateKey(now);
-  const days = Math.max(0, calendarDay(today) - calendarDay(plant.planted));
-  const growth = days + Math.min(plant.waters, 4);
-  const stage = [1,3,6,10].filter(limit => growth >= limit).length;
-  return { ...plant, days, stage, label:STAGES[stage], wateredToday:plant.watered === today };
-}
-
 function candidateWishes(messages) {
   const candidates = [];
   for (const turn of backgroundRows(messages,160).reverse()) {
@@ -119,6 +105,7 @@ class Workshop {
     this.store = store;
     this.state = loadWorkshop(store);
     store.workshopRoom = this.state.room;
+    store.workshopPlant = this.state.plant;
     this.dir = path.join(store.dir, IMAGE_DIR_NAME);
   }
 
@@ -173,6 +160,7 @@ class Workshop {
     this.store._save(WORKSHOP_FILE, next, true);
     this.state = next;
     this.store.workshopRoom = next.room;
+    this.store.workshopPlant = next.plant;
   }
 
   stopWish(key, before, until) {

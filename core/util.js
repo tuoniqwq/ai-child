@@ -1,6 +1,21 @@
 // util.js - 零碎小工具：本地日期键、月份键、数值钳制（纯函数，不依赖 Electron，可单测）
 // 抽出来的原因：同一段"年月日补零"原先在 4 个文件里各写一遍，漏补零会让跨天判断悄悄出错
 
+// 勿扰时段：支持跨零点（如 23 点到次日 8 点）
+function inQuietHours(cfg, now = new Date()) {
+  const c = Object.assign({ enabled: false, from: 23, to: 8 }, cfg || {});
+  if (!c.enabled) return false;
+  const h = now.getHours();
+  const from = Number(c.from);
+  const to = Number(c.to);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || from === to) return false;
+  return from < to ? (h >= from && h < to) : (h >= from || h < to);
+}
+
+function proactiveInterval(settings) {
+  return Math.max(5, Math.min(120, Number(settings.proactiveMinutes) || 15));
+}
+
 function localDateKey(d = new Date()) {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -189,4 +204,4 @@ function withoutAttachment(content, message) {
   return String(content ?? '').replace(/(^|\n)附件《[^\n]*》(?:（节选）)?(?:\r?\n|$)[\s\S]*$/, '$1（过去的附件正文已省略）');
 }
 
-module.exports = { withoutAttachment, normalizeUsageDay, usageCount, localDateKey, validCalendarDay, parseDueDate, recordedDate, localMinute, localClockReading, localClockAnswer, clampInt:clampNumber, validCount, estimateTokens, estimateContentTokens, IMAGE_TOKEN_COST, sumTokens };
+module.exports = { inQuietHours, proactiveInterval, withoutAttachment, normalizeUsageDay, usageCount, localDateKey, validCalendarDay, parseDueDate, recordedDate, localMinute, localClockReading, localClockAnswer, clampInt:clampNumber, validCount, estimateTokens, estimateContentTokens, IMAGE_TOKEN_COST, sumTokens };

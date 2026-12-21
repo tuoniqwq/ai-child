@@ -64,7 +64,9 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
     turn.promptCache = {};
     const options = { canContinue:() => !store.locked, reportRequest:sent => fillPromptStats(stats, sent) };
     const now=new Date();
-    const system = buildSystemPrompt(store, textForHistory, { now, requestOptions:options, turnCache:turn.promptCache, previousInteraction, stats, web:webSections, draw:drawn?.caption || '' });
+    const system = buildSystemPrompt(store, textForHistory, { now, requestOptions:options, turnCache:turn.promptCache,
+      previousInteraction, stats, web:webSections, draw:drawn?.caption || '', question:turn.capabilityQuestion,
+      vision:!!(decoded || artworkData), clean:turn.clean });
     let {messages} = store._chatWindow(system,now,hasAttachment ? turn.userItem : null);
     if (hasAttachment) {
       const offset = messages.at(-1).content.length - textForHistory.length;
@@ -109,7 +111,7 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
       const now=new Date();
       const system=buildSystemPrompt(view,turn.textForHistory,{
         now, requestOptions:enhanced, turnCache:turn.promptCache, previousInteraction:turn.previousInteraction,
-        stats:request.stats, web:webSections, life:notes
+        stats:request.stats, web:webSections, life:notes, question:turn.capabilityQuestion, clean:turn.clean
       });
       return view._chatWindow(system,now,null);
     };
@@ -149,7 +151,7 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
     if (turn.decision?.tone && !turn.plan) request.suffix=turn.decision.tone;
     if (turn.plan?.web && !webSections.length) request.suffix='这次没有取得可用的网页内容。不要声称已查证。';
     if (!drawn) {
-      request.polish = !turn.hasAttachment && !turn.withImage && !turn.artwork && !webSections.length && !looksLikeReminder(turn.clean);
+      request.polish = !turn.capabilityQuestion && !turn.hasAttachment && !turn.withImage && !turn.artwork && !webSections.length && !looksLikeReminder(turn.clean);
       try { await enhanceChat(request,turn,webSections); }
       catch (err) { console.log('[陪伴] 沿用普通聊天：'+err.message); }
     }

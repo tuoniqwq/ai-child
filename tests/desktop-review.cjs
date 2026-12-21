@@ -65,7 +65,7 @@ const server=http.createServer((req,res)=>{
     calls.push({draw,image,pixel,max:body.max_tokens,...(['review-047','review-051'].includes(auditMode)?{route:req.url}:{})});
     if (pixel) pixelPrompts.push(body.messages[0].content);
     const send=()=>{
-      if (['review-065','review-069'].includes(auditMode) && body.messages?.[0]?.content?.startsWith('意图判断。')) {
+      if (['review-065','review-069','review-070'].includes(auditMode) && body.messages?.[0]?.content?.startsWith('意图判断。')) {
         const query=JSON.parse(requestText);
         const choice=decisions.get(query.最后一句);
         classifications.push({query,max:body.max_tokens});
@@ -321,6 +321,16 @@ server.listen(0,'127.0.0.1',async()=>{try {
     settings.onboarded=true;
     save('reminders.json',{items:[{id:'old',text:'旧待办',dueAt:new Date(now-86400000).toISOString(),done:true}]});
   }
+  if (auditMode==='review-070') {
+    settings.onboarded=true;
+    save('reminders.json',{items:[]});
+    settings.proactive=false;
+    settings.web.enabled=true;
+    settings.image={...settings.image,drawMode:'pixel',pixelSize:512,vision:true};
+    settings.intent={reminder:true,web:true,drawing:true,room:true};
+    settings.comfort={enabled:true,budget:50000,flags:{recall:true}};
+    mod('web').searchWeb=async query=>{searched.push(query);return {ok:false,reason:'模拟无结果'};};
+  }
   if (auditMode==='review-069') {
     settings.proactive=false;
     settings.onboarded=true;
@@ -351,6 +361,53 @@ server.listen(0,'127.0.0.1',async()=>{try {
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if (auditMode==='review-070') {
+    w.showInactive();
+    const dialogs=[];
+    dialog.showMessageBox=async(...args)=>{dialogs.push(args.at(-1).message);return {response:1};};
+    const chat=async text=>{
+      const result=await js('window.child.sendMessage('+JSON.stringify(text)+')');
+      assert.ok(result.ok,result.reason);
+      return lastRequest.messages.filter(m=>m.role==='system').map(m=>m.content).join('\n');
+    };
+    const ordinary=await chat('周末想去山里走走');
+    const before=calls.length;
+    const overview=await chat('孩子，你知道自己有哪些功能吗？');
+    await chat('你会给我画画吗？');
+    await chat('你会不会上网搜索？');
+    await chat('你能帮我设置提醒吗？');
+    report.awareness={
+      ordinary:ordinary.includes('【当前能力】'),overview:overview.includes('像素画512×512'),
+      requests:calls.length-before,pictures:pixelPrompts.length,searches:searched.length,dialogs:dialogs.length
+    };
+    assert.deepEqual(report.awareness,{ordinary:true,overview:true,requests:4,pictures:0,searches:0,dialogs:0});
+    assert.match(overview,/看图已开/);
+    assert.match(overview,/联网已开/);
+    assert.match(overview,/主动联系已关/);
+    assert.match(overview,/一起画/);
+    assert.match(overview,/仅询问能力/);
+    assert.ok(!read('reminders.json').items.length);
+    await chat('请帮我画一只小鸟');
+    assert.equal(pixelPrompts.length,1);
+    const count=calls.length;
+    const vision=await chat('你能看懂你自己画的画吗？');
+    assert.match(vision,/仅询问能力/);
+    assert.match(vision,/就这张画提问/);
+    assert.equal(calls.length,count+1);
+    assert.equal(pixelPrompts.length,1);
+    assert.ok(!JSON.stringify(lastRequest).includes('data:image/'));
+    report.noArtworkUpload=true;
+    await chat('明天上午九点提醒我开窗');
+    assert.ok(read('reminders.json').items.some(item=>item.text==='开窗'));
+    report.directActions=true;
+    await js("$('btn-settings').click();for(const id of ['set-web','set-image-enabled','set-image-vision']) $(id).checked=false;$('btn-save-settings').click();true");
+    await wait(()=>js("$('settings-modal').classList.contains('hidden') && !settings.image.vision"));
+    const off=await chat('现在你能做什么？');
+    for(const state of ['画图已关','看图已关','联网已关']) assert.ok(off.includes(state),state);
+    assert.ok(!off.includes('像素画512×512'));
+    report.settingsRefresh=true;
+    server.close();return finish();
+  }
   if (auditMode==='review-069') {
     w.showInactive();
     dialog.showMessageBox=async()=>({response:0});
@@ -1271,7 +1328,11 @@ server.listen(0,'127.0.0.1',async()=>{try {
       assert.match(await js("$('workshop-status').textContent"),/添好了一笔/);
       await js("$('paint-undo').click();$('workshop-close').click();true");
     };
+    w.hide();
+    await wait(()=>js('document.hidden'));
     await paint();assert.equal(calls.at(-1).image,true);
+    report.hiddenCanvasReady=true;
+    w.showInactive();
     assert.match(lastUserText[0].text,/当前完整画布/);report.coeditVision=true;
     await change("$('set-image-vision').checked=false");
     await js("$('btn-workshop').click();true");

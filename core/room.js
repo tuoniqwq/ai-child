@@ -1,4 +1,5 @@
 const { localDateKey, validCalendarDay } = require('./util');
+const { roomTime } = require('./room-time');
 
 const FURNITURE = Object.freeze([
   { id:'plant', name:'绿植', price:12 },
@@ -109,14 +110,36 @@ function isRoomTopic(text) {
   return /小屋|(?:你(?:自己的|的|这间|那间)?|虚拟|程序里的)房间|^\s*房间(?:里|内|现在|布置|怎么|[？?。]*$)/.test(String(text || ''));
 }
 
-function roomViewFacts(room) {
+const STAGES = ['刚种下','发芽了','长出小叶','枝叶茂盛','开花了'];
+function calendarDay(day) {
+  return Date.parse(day + 'T00:00:00Z') / 86400000;
+}
+
+function plantView(plant, now) {
+  if (!plant) return null;
+  const today = localDateKey(now);
+  const days = Math.max(0, calendarDay(today) - calendarDay(plant.planted));
+  const growth = days + Math.min(plant.waters, 4);
+  const stage = [1,3,6,10].filter(limit => growth >= limit).length;
+  return { ...plant, days, stage, label:STAGES[stage], wateredToday:plant.watered === today };
+}
+
+function roomScene(now, plant) {
+  const {label,night}=roomTime(now);
+  const view=plantView(plant,now);
+  const pot=view ? '小花盆'+view.label+'，今天'+(view.wateredToday?'浇过水':'还没浇水')+'。' : '小花盆还没种。';
+  return '挂钟跟着电脑时间走，窗外是'+label+'，窗台的小鸟'+(night?'睡着了':'醒着')+'。'+pot;
+}
+
+function roomViewFacts(room, now=new Date(), plant) {
   return [
     roomLayout(room),
-    FIXED_DECOR
+    FIXED_DECOR,
+    roomScene(now,plant)
   ];
 }
 
-function localRoomAnswer(text, room) {
+function localRoomAnswer(text, room, plant) {
   const query = String(text || '').replace(/[\s，,：:]/g, '').replace(/(?:(?<!什)么|[吗呢呀啊吧啦了。！？?!])+$/, '')
     .replace(/^(?:孩子|宝贝|对了|我想问一下|我想问|请问)+/, '');
   if (realRoom(query)) return '';
@@ -136,11 +159,11 @@ function localRoomAnswer(text, room) {
   const look = /^(?:(?:我|再)?看看)?你?(?:现在|这会儿|这边|这回|这下|这儿|这|还|已经){0,3}(?:能不能|能|可不可以|可以)?(?:自己)?(?:去)?(?:看到|看见|看得见|看得到|看不到|看不见|看一下|看一看|看看)(?:你(?:自己的|的)?|自己的|这个|那个)?(?:小屋子?|房间)(?:里|里面)?$/;
   const contents = /^(?:看看|说说|告诉我)?(?:你(?:自己的|的)?|自己的)?(?:小屋子?|房间)(?:里|里面)?(?:现在)?(?:都)?(?:(?:摆了|放了|有)(?:什么|哪些|啥)(?:家具)?|什么样|长什么样|是什么样子)$/;
   if (!look.test(query) && !contents.test(query)) return '';
-  return (query.includes('啥') ? '' : '我能看小屋里的布置。') + roomViewFacts(room).join('');
+  return (query.includes('啥') ? '' : '我能看小屋里的布置。') + roomViewFacts(room,new Date(),plant).join('');
 }
 
 function furniturePrices() {
   return FURNITURE.map(item => item.name + ' ' + item.price).join('、');
 }
 
-module.exports = { validRoom, visitRoom, describeRoom, furniturePrices, asksFurniturePrice, isRoomTopic, roomViewFacts, localRoomAnswer, FURNITURE, SLOTS };
+module.exports = { validRoom, visitRoom, describeRoom, furniturePrices, asksFurniturePrice, isRoomTopic, roomViewFacts, localRoomAnswer, plantView, roomScene, FURNITURE, SLOTS };

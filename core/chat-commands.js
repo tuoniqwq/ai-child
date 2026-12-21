@@ -30,7 +30,7 @@ function createChatCommands(store, attachmentCharCap) {
     }
   }
 
-  function localAnswer(clean, fileReply, hasMedia) {
+  function localAnswer(clean, fileReply, hasMedia, capabilityQuestion = false) {
     if (fileReply) return { localReply:fileReply, localProvider:'本机文件' };
     if (hasMedia) return {};
     const clock = localClockAnswer(clean, new Date(), store.emotion.lastInteraction, store.persona.name);
@@ -38,6 +38,7 @@ function createChatCommands(store, attachmentCharCap) {
     if (/^(?:你(?:的)?|现在)?(?:还能提醒我吗|能(?:不能)?(?:设置)?提醒(?:我)?吗|提醒功能(?:是不是|是|还)?(?:坏了|失效了|能用|正常)(?:吗|么)?)[？?。！!]*$/.test(clean)) {
       return {localProvider:'本机提醒',localReply:'我可以设一次性提醒，比如“十分钟后提醒我喝水”。保存成功会出现在待办里。程序需要保持运行，勿扰期间会延后。'};
     }
+    if (capabilityQuestion) return {};
     const name=store.persona.name;
     const last=store.history.messages.at(-1);
     const pending=last?.role==='assistant' && last.pendingTodoId
@@ -48,7 +49,7 @@ function createChatCommands(store, attachmentCharCap) {
     const activity=comfort.enabled(store,'room') && store.emotion.life?.room;
     if(comfort.fresh(activity,new Date(),8) && /^(?:(?:你|你自己|现在|刚才|这会儿|此刻|正在|又|都|正|呀|呢|[，,\s]){0,10})在(?:你的小屋|你的房间|小屋|房间)(?:里|中|现在|正|在|又|都|\s){0,5}(?:干嘛|做什么|干什么)/.test(clean))
       return {localReply:'我'+comfort.clean(activity.text)+'。',localProvider:'本机小屋'};
-    const room = localRoomAnswer(clean, store.workshopRoom);
+    const room = localRoomAnswer(clean, store.workshopRoom, store.workshopPlant);
     return room ? { localReply:room, localProvider:'本机小屋' } : {};
   }
 

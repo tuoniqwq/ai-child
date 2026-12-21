@@ -1,7 +1,7 @@
 // 每次打开、整分或重新显示房间时，直接按电脑的本地时间画一帧。
 // 天色是插画配色，不推算真实日出，也不需要位置或天气权限。
 function roomLight(now) {
-  const hour = now.getHours() + now.getMinutes() / 60;
+  const {hour,night,label} = roomTime(now);
   // 时刻、天顶、地平线、远山、近树、室内暗度。
   const colors = [
     [0,  0x252548, 0x655581, 0x494268, 0x343457, .38],
@@ -25,11 +25,10 @@ function roomLight(now) {
     });
     return 'rgb(' + rgb.join(',') + ')';
   }
-  const night = hour < 5 || hour >= 19;
   return {
     hour, sky:mix(1), horizon:mix(2), hills:mix(3), trees:mix(4),
     shade:a[5] + (b[5] - a[5]) * t, night,
-    label:night ? '星夜' : hour < 8 ? '晨光' : hour < 17 ? '白昼' : '晚霞',
+    label,
     time:[now.getHours(),now.getMinutes()].map(n => String(n).padStart(2,'0')).join(':')
   };
 }
@@ -129,7 +128,7 @@ function drawRoomWindow(ctx, rect, light) {
 
 function drawRoomLight(ctx, rect, light) {
   rect('rgba(30,24,70,' + light.shade + ')',9,7,222,136);
-  if (light.hour >= 5 && light.hour < 19) {
+  if (!light.night) {
     // 两扇窗的投影一起斜过地板，保留窗棂的缝。
     const slope = (12 - light.hour) / 6;
     const alpha = .17 * Math.min(1,light.hour-5,19-light.hour);

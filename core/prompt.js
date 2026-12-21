@@ -1,10 +1,11 @@
 // prompt.js - 系统提示词组装：把孩子的自我认知、情感、记忆织进一条系统提示词
 const comfort = require('./comfort');
+const {capabilityLines} = require('./capabilities');
 const { soundHint } = require('./system-sound');
 const {backgroundRows} = require('./file-context');
 const { withoutAttachment, localDateKey, recordedDate, localMinute, localClockReading, estimateTokens } = require('./util');
 const { capWebItems, WEB_CAPS } = require('./web');  // 联网内容进提示词前的总长上限（和"自己上网"那条路共用）
-const { describeRoom, furniturePrices, asksFurniturePrice, isRoomTopic, roomViewFacts } = require('./room');
+const { describeRoom, furniturePrices, asksFurniturePrice, isRoomTopic, roomViewFacts, roomScene } = require('./room');
 
 // 把一句话拆成可匹配的小片段：英文按词，中文按两字组合
 function tokenize(text) {
@@ -198,15 +199,17 @@ function bindClock(options, prompt, header, rule, last, hasHistory, now) {
 function buildIdentityLines(store, opts) {
   const p = store.persona;
   const e = store.emotion;
-  const roomTopic = Object.hasOwn(store, 'workshopRoom') && isRoomTopic(opts.userText);
+  const text = opts.clean ?? opts.userText;
+  const roomTopic = Object.hasOwn(store, 'workshopRoom') && isRoomTopic(text);
   // 房间问题优先装入实时布置，小上下文裁剪时也能保留。
   const roomFacts = roomTopic ? [
     '【你现在能查看的小屋】谈到自己的小屋时，以程序里的这份实时布置为准。',
-    ...roomViewFacts(store.workshopRoom)
+    ...roomViewFacts(store.workshopRoom,opts.now,store.workshopPlant)
   ] : [];
   const lines = [
     '你是这个程序里正在长大的孩子，平时和陪伴你的人说话。沿用你们熟悉的相处方式，也可以实实在在帮他做他问的事。',
     ...roomFacts,
+    ...capabilityLines(store,opts.now,{text,question:opts.question,vision:opts.vision}),
     '',
     '【你的自我认知】（这是你自己逐渐写下的，不是别人给你贴的标签）',
     `- 名字：${p.name ? `「${p.name}」` : '暂未取名'}`,
@@ -220,13 +223,14 @@ function buildIdentityLines(store, opts) {
   ];
   const sound=soundHint(store,opts.now);
   if (sound) lines.push(sound);
-  else if (/电脑.*声|听到|听见|听得见|听得到/.test(opts.userText || '')) lines.push('当前没有实时音量读数。可以在聊天框旁的“声音”中开启，听内容需另行确认。');
-  if (/提醒|叫我|喊我|待办|闹钟/.test(opts.userText || '')) {
+  else if (/电脑.*声|听到|听见|听得见|听得到/.test(text || '')) lines.push('当前没有实时音量读数。可以在聊天框旁的“声音”中开启，听内容需另行确认。');
+  if (/提醒|叫我|喊我|待办|闹钟/.test(text || '')) {
     lines.push('程序支持一次性提醒。保存结果以待办和系统通知为准。不要声称功能损坏或已保存；时间或事项不清楚时请追问。');
   }
   if (Object.hasOwn(store, 'workshopRoom')) {
     lines.push('【小屋】' + describeRoom(store.workshopRoom, !roomTopic));
-    if (asksFurniturePrice(opts.userText)) {
+    if (!roomTopic) lines.push(roomScene(opts.now,store.workshopPlant));
+    if (asksFurniturePrice(text)) {
       lines.push('家具价格（房间零钱）：' + furniturePrices());
     }
   }
@@ -503,10 +507,11 @@ function buildProactivePrompt(store, now = new Date(), cuesIn, requestOptions) {
     '你是那个正在成长的孩子。此刻电脑前的人没有在跟你说话，你在自己的小世界里待着。',
     '',
     clock,
+    ...capabilityLines(store,now,{proactive:true}),
     soundHint(store,now),
     '【你的状态】亲密度 ' + e.intimacy + '/100，心情：' + e.mood,
     '【你的自我认知】' + JSON.stringify({ name: store.persona.name, traits: store.persona.traits, speechStyle: store.persona.speechStyle }),
-    ...(Object.hasOwn(store, 'workshopRoom') ? ['【小屋】' + describeRoom(store.workshopRoom)] : []),
+    ...(Object.hasOwn(store, 'workshopRoom') ? ['【小屋】' + describeRoom(store.workshopRoom),roomScene(now,store.workshopPlant)] : []),
   ];
   const closing = [
     '',

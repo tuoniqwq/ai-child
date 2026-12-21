@@ -135,6 +135,17 @@ function fileToDataUrl(file) {
   });
 }
 
+// 隐藏窗口时 Chromium 可能一直等到下一次绘制才完成 decode()。
+// 这里的图片已检查尺寸，等加载完成即可交给画布。
+function loadImageElement(url) {
+  return new Promise((resolve,reject)=>{
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('这张图片解码失败，请重新选择'));
+    img.src = url;
+  });
+}
+
 async function compressForModel(source) {
   const file = typeof source === 'string' ? null : source;
   const size = file ? file.size : Math.floor((source.length - source.indexOf(',') - 1) * 3 / 4) - (source.endsWith('==') ? 2 : source.endsWith('=') ? 1 : 0);
@@ -152,13 +163,7 @@ async function compressForModel(source) {
   checkPixels(dimensions);
   const url = file ? await fileToDataUrl(file) : source;
   {
-    const img = new Image();
-    const loaded = await new Promise(resolve => {
-      img.onload = () => resolve(true);
-      img.onerror = () => resolve(false);
-      img.src = url;
-    });
-    if (!loaded) throw new Error('这张图片解码失败，请重新选择');
+    const img = await loadImageElement(url);
     checkPixels([img.naturalWidth, img.naturalHeight]);
     const scale = Math.min(1, 1024 / Math.max(1, img.width, img.height));
     if (scale === 1 && size < 299970) return url;

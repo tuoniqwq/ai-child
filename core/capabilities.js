@@ -1,0 +1,93 @@
+// 只向模型交代操作范围和开关。这里不读文件、不解密密钥、不试连服务。
+const {cfgOf:imageConfig}=require('./image');
+const {cfgOf:webConfig}=require('./web');
+const {localDateKey,inQuietHours,proactiveInterval}=require('./util');
+const {soundHint}=require('./system-sound');
+const comfort=require('./comfort');
+
+// 只识别整句都在询问能力的情况。有具体画题、搜索词、附件或时间时走原来的执行路径。
+const overview=[
+  /^(?:有|会|能|可以|支持|掌握|具备|能用|可以用)?(?:什么|哪些|啥|多少)(?:功能|能力|本事|技能|用处|工具)$/,
+  /^(?:能|会|可以)(?:帮我|为我)?(?:做|干|帮)?(?:些|点)?(?:什么|啥|哪些事|嘛)(?:事|事情|忙)?$/,
+  /^(?:的)?(?:功能|能力)(?:有|是)?(?:哪些|什么|啥)$/
+];
+const abilities=[
+  /^(?:画画|画图|绘画|画|画什么图?|画多大的图|像素画|画像素画|一起画画?|共创)$/,
+  /^(?:看图|识图|认图|看图片|识别图片|看(?:到|见|懂)?(?:你)?自己画的(?:画|图|图片))$/,
+  /^(?:读|读取|看|打开)(?:本地|电脑上的|我的)?(?:文件|文档|哪些文件|什么文件|(?:pdf|word|excel|ppt)(?:文件|文档)?)$/i,
+  /^(?:(?:联|上)网(?:查资料|搜索|查东西)?|搜(?:索)?资料|查资料|搜索)$/,
+  /^(?:(?:设置?|添加)?提醒(?:我)?|记(?:录)?待办|记住事情|记忆|写日记|看时间|报时)$/,
+  /^(?:找我(?:聊天)?|发消息|联系我|聊天|买家具|搬家具|走动|浇水|朗读|说话)$/,
+  /^(?:听(?:到|见)?电脑(?:的)?声音|看(?:到|见)?(?:我的|电脑的)?(?:屏幕|桌面))$/
+];
+function isAbility(part) {
+  const action=part.replace(/^(?:主动|自己|自动|帮我|给我|和我|跟我|替我){0,2}/,'');
+  return abilities.some(pattern=>pattern.test(action));
+}
+function isCapabilityQuestion(text,name) {
+  if (typeof text!=='string' || text.length>100) return false;
+  let q=text.trim();
+  if (name && q.startsWith(name) && /^[，,、\s]/.test(q.slice(name.length))) q=q.slice(name.length);
+  q=q.replace(/^[，,、\s]+/,'').replace(/^(?:(?:孩子|宝贝|对了|请问|我想问一下)[，,、\s]*)+/,'')
+    .replace(/^(?:现在|目前)(?=你)/,'').replace(/(?:(?<!什)么|[吗呢呀啊了。！？?!\s])+$/,'')
+    .replace(/^你(?:现在|目前)(?=知道|清楚|记得)/,'你');
+  const topic=q.replace(/^你?(?:知道|清楚|记得|介绍一下|说说)?(?:你自己|自己|你)?(?:现在|目前|还|都|一共|到底){0,3}/,'');
+  if (overview.some(pattern=>pattern.test(topic)) || /^你(?:知道|清楚|记得)(?:你)?自己的?(?:功能|能力)$/.test(q)) return true;
+  if (/^(?:你(?:的)?)?(?:画图|看图|联网|上网|读文件|主动联系|提醒|日记)(?:功能)?(?:开着|开启|打开|能用|可用|怎么用|怎么开)$/.test(q)) return true;
+  const ask=/^你(?:现在|目前|还|到底){0,2}(?:会不会|能不能|可不可以|支不支持|能否|可以|会|能|支持)(?:帮我|给我|和我|跟我|替我)?(.+)$/.exec(q);
+  return !!ask && ask[1].split(/以及|和|、|还有/).every(isAbility);
+}
+
+function attempts(cfg,limit,record,now,contact) {
+  if (!cfg.enabled || !cfg.autonomous) return '关';
+  if (contact!=='已开') return '暂不触发';
+  const used=record?.date===localDateKey(now) ? Number(record.count)||0 : 0;
+  return '今日剩'+Math.max(0,limit-used)+'次尝试';
+}
+
+function capabilityLines(store,now,{question=false,text='',vision=false,proactive=false}={}) {
+  const s=store.settings || {}, e=store.emotion || {};
+  const image=imageConfig(s.image), web=webConfig(s.web);
+  const quiet=inQuietHours(s.quiet,now);
+  const contact=!s.proactive ? '已关' : Date.parse(e.contactPausedUntil)>+now ? '暂停中' : quiet ? '勿扰中' : '已开';
+  const draw=image.enabled ? (image.drawMode==='pixel' ? '像素画'+image.pixelSize+'×'+image.pixelSize : '独立画图服务') : '画图已关';
+  const sight=image.vision ? '看图已开' : vision ? '仅本次看图' : '看图已关';
+  const internet=web.enabled ? '联网已开' : '联网已关';
+  const dirs=s.fileAccess;
+  const named=!!(dirs?.enabled && dirs.allowedDirs?.length && dirs.autonomousDirs?.length);
+  const lines=[
+    '【当前能力】'+[draw,sight,internet,'主动联系'+contact,'日记'+(s.diary?.enabled?'已开':'已关')].join('、')+'。',
+    '可查本机时间、记忆与承诺、待办和一次性提醒。可读手选附件'+(named?'、按文件名查双重授权范围。':'，未配置点名读取。'),
+    '小屋有想做的事、小花盆、一起画、续聊便签和房间。'
+  ];
+  if (proactive) return lines;
+  if (question) lines.push('仅询问能力，本轮没执行操作。只聊问到的事，笼统问时举两三个生活例子，不照念设置。');
+  lines.push('开关只表示许可。以本轮结果为准，不凭旧聊天声称已操作、看过内容或功能损坏。');
+  const general=/功能|能力|本事|技能|工具|会什么|能做什么|能干嘛/.test(text);
+  if (general || /主动|自己(?:画|上网)|找我聊天/.test(text)) {
+    lines.push('主动联系最短间隔'+proactiveInterval(s)+'分钟，勿扰时不发，不保证到点就发。');
+    lines.push('主动画图'+attempts(image,image.maxPerDay,e.drawAutonomous,now,contact)+'，主动联网'+attempts(web,web.maxAutonomousPerDay,e.webAutonomous,now,contact)+'。');
+  }
+  if (/提醒|待办/.test(text)) lines.push('说“提醒我喝水”可先记待办再补时间。需保持运行，勿扰时延后。');
+  if (/文件|文档|pdf|word|excel|ppt/i.test(text)) {
+    lines.push('点📎或拖入可预览文本、PDF和常见办公文档，送出才读正文。点名查找需同时授权允许读取和主动阅读。');
+  }
+  if (web.enabled && /上网|联网|搜索/.test(text)) lines.push('可请求搜索或读公开网页，'+(web.allowedDomains.length?'有域名限制，':'')+'有本轮网页结果才能说查到。');
+  if (/看图|识图|画画|自己画|一起画|共创/.test(text)) {
+    lines.push('点开原画可选「就这张画提问」，看图可单次授权。一起画可选像素画和区域，点「轮到它」，另存修改版。');
+    if (image.enabled && image.vision && comfort.canUse(store,'canvas')) lines.push('共创看图已开，可将整张画布交给看图服务。');
+  }
+  if (/浇水|花盆|种花/.test(text)) lines.push('浇水需要对方在「小屋 → 小花盆」里点，每天一次，聊天不能代点。');
+  if (general || /声音|听到|听见|屏幕|桌面|朗读|说话|麦克风/.test(text)) {
+    lines.push('桌面小人'+(s.pet?.enabled?'已开':'已关')+'，系统朗读'+(s.voice?.enabled?'已开':'已关')+'。不能窥屏或听麦克风。');
+    lines.push((soundHint(store,now)?'现在只感知播放音量':'现在没有实时音量')+'。「声音」里录制8秒、试听确认后才可识别内容。');
+  }
+  if ((question || general || /约定|承诺|记住|家具|主动联系/.test(text)) && comfort.canUse(store,'intent')) {
+    const actions={reminder:'提醒改期或取消',memory:'记事',outreach:'暂停联系和留便签',promise:'记约定',room:'走动和买搬家具'};
+    const enabled=Object.keys(actions).filter(key=>s.intent?.[key]);
+    if (enabled.length) lines.push('聊天里可提议'+enabled.map(key=>actions[key]).join('、')+'，需等对方确认。');
+  }
+  return lines;
+}
+
+module.exports={isCapabilityQuestion,capabilityLines};

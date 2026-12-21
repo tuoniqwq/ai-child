@@ -500,9 +500,7 @@
     try {
       const dataUrl = await api.picture(rel);
       const painted = version ? await api.picture(version) : dataUrl;
-      const img = new Image();
-      img.src = painted;
-      await img.decode();
+      const img = await loadImageElement(painted);
       if (call !== pictureTurn) return;
       // 老版小画沿用原来的 128 画布，新画按原生尺寸编辑。
       size = Math.max(128, img.naturalWidth);
@@ -664,9 +662,7 @@
     try {
       const extra = canvasVision() ? {canvas:canvas.toDataURL('image/png'),route:imageRoute()} : {};
       const dataUrl = await api.paintTogether({ original, size, region:selection, colors:patchColors(selection), idea:$('paint-idea').value,...extra });
-      const stamp = new Image();
-      stamp.src = dataUrl;
-      await stamp.decode();
+      const stamp = await loadImageElement(dataUrl);
       if (original !== selectedOriginal) return;
       const before = ctx.getImageData(selection.x,selection.y,selection.width,selection.height);
       ctx.drawImage(stamp,selection.x,selection.y,selection.width,selection.height);

@@ -4,22 +4,11 @@ const {backgroundRows} = require('./file-context');
 const { subjectKey, drawingStopped } = require('./image');
 const { Brain } = require('./brain');
 const { buildProactivePrompt, collectCues } = require('./prompt');
-const { localDateKey, recordedDate } = require('./util');
+const { localDateKey, recordedDate, inQuietHours, proactiveInterval } = require('./util');
 
 function hasBeenAway(store, now, hours) {
   const last = recordedDate(store.emotion.lastInteraction, now);
   return !!last && now - last >= hours * 3600000;
-}
-
-// 勿扰时段：支持跨零点（如 23 点到次日 8 点）
-function inQuietHours(cfg, now = new Date()) {
-  const c = Object.assign({ enabled: false, from: 23, to: 8 }, cfg || {});
-  if (!c.enabled) return false;
-  const h = now.getHours();
-  const from = Number(c.from);
-  const to = Number(c.to);
-  if (!Number.isFinite(from) || !Number.isFinite(to) || from === to) return false;
-  return from < to ? (h >= from && h < to) : (h >= from || h < to);
 }
 
 // 太久没说话会有点失落：48 小时起，每天最多 1 点，不低于 0
@@ -50,7 +39,7 @@ function isSulking(store) {
 
 function proactiveGate(store, now, cues) {
   if (Date.parse(store.emotion.contactPausedUntil)>+now) return {ask:false,why:'你暂时不想被打扰'};
-  const interval = Math.max(5, Math.min(120, Number(store.settings.proactiveMinutes) || 15));
+  const interval = proactiveInterval(store.settings);
   const minutes = (value) => value && Number.isFinite(Date.parse(value)) ? Math.max(0, (now - Date.parse(value)) / 60000) : Infinity;
   const hasCue = Array.isArray(cues) && cues.length > 0;
   const wait = isSulking(store) ? Math.max(120, interval) : interval;

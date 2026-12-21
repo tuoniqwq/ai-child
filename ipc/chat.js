@@ -175,6 +175,7 @@ function createChat({
   }
 
   async function turnTools(turn, subject, delivery) {
+    if (turn.capabilityQuestion) return [[],null];
     const provider = turn.drawRequested && checkedDrawingProvider(subject);
     const web = new AbortController();
     try {
