@@ -224,7 +224,7 @@ async function loadThumbInto(holder, rel) {
 const thumbObserver = (typeof IntersectionObserver === 'function')
   ? new IntersectionObserver((entries) => {
     for (const en of entries) {
-      if (!en.isIntersecting) continue;
+      if (!en.isIntersecting || !en.target.isConnected) continue;
       const rel = en.target.getAttribute('data-rel') || '';
       thumbObserver.unobserve(en.target);
       if (rel) loadThumbInto(en.target, rel);
@@ -296,6 +296,7 @@ function makeBubble(role, content, meta) {
 function trimBubbles() {
   while (messagesEl.children.length > 300) {
     const old = messagesEl.firstElementChild;
+    forgetReminder(old);
     stopWatchingThumbs(old);
     old.remove();
   }
@@ -1654,146 +1655,9 @@ function speak(text) {
 
 // ============ 待办 / 提醒 ============
 
-function refreshOpenTodos() {
-  if (!$('todos-modal').classList.contains('hidden')) return refreshTodos();
-}
-window.child.onTodosChanged(refreshOpenTodos);
-
-async function completeTodo(id, control) {
-  control.disabled = true;
-  try {
-    const result = await window.child.todoDone(id);
-    if (!result?.items?.some(item=>item.id===id && item.done)) throw new Error('找不到这条待办，请重新打开列表。');
-    const card = Array.from(messagesEl.children).find(el=>el.dataset.reminderId===id);
-    if (card) {
-      card.classList.add('done');
-      const btn = card.querySelector('button');
-      btn.disabled = true;
-      btn.textContent = '已完成';
-      card.querySelector('.rc-time').textContent = '';
-    }
-    await refreshOpenTodos();
-  } catch (e) {
-    control.disabled = false;
-    if (control.type==='checkbox') control.checked = false;
-    addBubble('note', '待办未完成：' + friendlyError(e));
-  }
-}
-
-function todoScheduleForm(item, draft) {
-  const form = document.createElement('form');
-  form.className = 'todo-schedule';
-  const input = document.createElement('input');
-  input.type = 'datetime-local';
-  input.setAttribute('aria-label', '提醒时间：'+item.text);
-  input.dataset.todoId = item.id;
-  input.required = true;
-  input.value = draft || '';
-  const btn = document.createElement('button');
-  btn.className = 'mini';
-  btn.textContent = '设提醒';
-  input.oninput = () => input.setCustomValidity('');
-  form.onsubmit = async e => {
-    e.preventDefault();
-    btn.disabled = true;
-    try {
-      await window.child.todoSchedule(item.id,input.value);
-    } catch (err) {
-      input.setCustomValidity(friendlyError(err));
-      input.reportValidity();
-      btn.disabled = false;
-    }
-  };
-  form.append(input,btn);
-  return form;
-}
-
-function todoRow(item, draft) {
-  const row = document.createElement('div');
-  row.className = 'todo-row' + (item.done ? ' done' : '');
-  const box = document.createElement('input');
-  box.type = 'checkbox';
-  box.checked = !!item.done;
-  box.disabled = !!item.done;
-  box.addEventListener('change', () => completeTodo(item.id,box));
-  const main = document.createElement('div');
-  main.className = 'todo-main';
-  const text = document.createElement('div');
-  text.className = 'todo-text';
-  text.textContent = item.text;
-  const time = document.createElement('div');
-  time.className = 'todo-time' + (item.overdue ? ' overdue' : '');
-  time.textContent = item.dueAt ? (item.deliveredAt ? '已提醒：' : item.overdue ? '已过点：' : '') + fmtTime(item.deliveredAt || item.dueAt) : '未设提醒时间';
-  if (!item.dueAt && item.targetDate) time.textContent = item.targetDate+' · 未设提醒时间';
-  if (item.cancelled) time.textContent = '已取消';
-  if (item.deliveredAt && item.dueAt) time.title = '原定：' + fmtTime(item.dueAt);
-  main.appendChild(text);
-  main.appendChild(time);
-  if (!item.done && !item.dueAt) main.appendChild(todoScheduleForm(item,draft));
-  row.appendChild(box);
-  row.appendChild(main);
-  return row;
-}
-
-let todosRevision = 0;
-async function refreshTodos() {
-  const revision = ++todosRevision;
-  const box = $('todos-list');
-  try {
-    const r = await window.child.todosList();
-    if (revision !== todosRevision) return;
-    const items = (r && r.items) || [];
-    if (!items.length) {
-      const p = document.createElement('p');
-      p.className = 'hint';
-      p.textContent = '还没有任何待办。在聊天里说"提醒我明天九点交材料"，它就会记下来。';
-      box.replaceChildren(p);
-      return;
-    }
-    const drafts = new Map(Array.from(box.querySelectorAll('[data-todo-id]'),el=>[el.dataset.todoId,el.value]));
-    box.replaceChildren(...items.map(it=>todoRow(it,drafts.get(it.id))));
-  } catch (e) {
-    if (revision !== todosRevision) return;
-    const p = document.createElement('p');
-    p.className = 'hint';
-    p.textContent = '待办读不出来：' + friendlyError(e);
-    box.replaceChildren(p);
-  }
-}
-
-function openTodos() {
-  openModal('todos-modal');
-  refreshTodos();
-}
-
-// 重复投递只补回执，例如上次写入已提醒状态时临时失败。
-function appendReminder(r) {
-  const acknowledge = () => window.child.reminderRendered(r.id).then(refreshOpenTodos).catch(err => console.error('[提醒] 回执失败', err));
-  if (Array.from(messagesEl.children).some(el => el.dataset.reminderId === r.id)) {
-    acknowledge();
-    return;
-  }
-  const card = document.createElement('div');
-  card.className = 'reminder-card';
-  card.dataset.reminderId = r.id;
-  const text = document.createElement('span');
-  text.className = 'rc-text';
-  text.textContent = '该提醒你了：' + (r.text || '');
-  const time = document.createElement('span');
-  time.className = 'rc-time';
-  time.textContent = fmtTime(r.dueAt);
-  const btn = document.createElement('button');
-  btn.className = 'mini';
-  btn.textContent = '完成了';
-  btn.addEventListener('click', () => completeTodo(r.id,btn));
-  card.appendChild(text);
-  card.appendChild(time);
-  card.appendChild(btn);
-  messagesEl.appendChild(card);
-  trimBubbles();
-  scrollBottom();
-  acknowledge();
-}
+const { openTodos, refreshTodos, todoRow, appendReminder, forgetReminder } = createTodoView({
+  $, messagesEl, addBubble, fmtTime, friendlyError, openModal, closeModal, trimBubbles, scrollBottom
+});
 
 window.child.onReminder(r => {
   if (!r?.id) return;
@@ -1954,8 +1818,6 @@ async function closeWelcome(goSettings) {
 
 // ============ 这些新按钮的接线 ============
 
-$('btn-todos').addEventListener('click', openTodos);
-$('todos-close').addEventListener('click', () => closeModal('todos-modal'));
 $('btn-timeline').addEventListener('click', openTimeline);
 $('timeline-close').addEventListener('click', () => closeModal('timeline-modal'));
 $('btn-pick-image').addEventListener('click', async () => {
@@ -2042,119 +1904,14 @@ $('btn-import-pack').addEventListener('click', importPack);
 $('welcome-ok').addEventListener('click', () => closeWelcome(false));
 $('welcome-settings').addEventListener('click', () => closeWelcome(true));
 
-let historyRequest = 0;
-let historyTrail = [null];
-let historyNext = null;
-let historyFirst = null;
-
-function clearHistoryPage() {
-  const list = $('history-list');
-  stopWatchingThumbs(list);
-  list.replaceChildren();
-}
-
-async function showHistoryPage(trail) {
-  const request = ++historyRequest;
-  const month = $('history-month').value;
-  $('history-status').textContent = '正在读取…';
-  $('history-older').disabled = $('history-newer').disabled = true;
-  try {
-    // 首次请求用空游标建立快照。返回首页时复用同一页，避免新消息挤走页边界的一条。
-    const page = trail.length === 1 && historyFirst ? historyFirst : await window.child.historyPage(month, trail.at(-1));
-    if (request !== historyRequest) return;
-    if (trail.length === 1) historyFirst = page;
-    clearHistoryPage();
-    const frag = document.createDocumentFragment();
-    for (const item of page.messages) frag.appendChild(bubbleForMessage(item));
-    const list = $('history-list');
-    list.appendChild(frag);
-    list.scrollTop = list.scrollHeight;
-    historyTrail = trail;
-    historyNext = page.nextCursor;
-    $('history-status').textContent = page.warning || (page.messages.length ? '' : '这个月没有聊天记录。');
-    return true;
-  } catch (err) {
-    if (request === historyRequest) $('history-status').textContent = '读取记录失败：' + friendlyError(err);
-  } finally {
-    if (request === historyRequest) {
-      $('history-older').disabled = historyNext === null;
-      $('history-newer').disabled = historyTrail.length < 2;
-    }
-  }
-}
-
-async function openHistory(month) {
-  const request = ++historyRequest;
-  openModal('history-modal');
-  const select = $('history-month');
-  select.replaceChildren();
-  $('history-status').textContent = '正在查找月份…';
-  $('history-older').disabled = $('history-newer').disabled = true;
-  clearHistoryPage();
-  historyFirst = null;
-  historyNext = null;
-  historyTrail = [null];
-  try {
-    const months = await window.child.historyMonths();
-    if (request !== historyRequest) return;
-    for (const month of months) select.add(new Option(month, month));
-    if (months.includes(month)) select.value = month;
-    if (months.length) return await showHistoryPage([null]);
-    else $('history-status').textContent = '还没有保存的聊天记录。';
-  } catch (err) {
-    if (request === historyRequest) $('history-status').textContent = '读取月份失败：' + friendlyError(err);
-  }
-}
-
-function highlightPaperIn(list, note) {
-  const bubbles = Array.from(list.querySelectorAll('.msg.child'));
-  const hit = bubbles.find(bubble => bubble.dataset.messageId === note.id)
-    || (note.time && note.text && bubbles.find(bubble =>
-      bubble.dataset.messageTime === note.time && bubble.textContent.trim().startsWith(note.text)));
-  if (!hit) return false;
-  hit.scrollIntoView({ block:'center' });
-  hit.animate([{ outline:'2px solid #a15a35' }, { outline:'2px solid transparent' }], { duration:3200 });
-  return true;
-}
-
-async function focusPaperNote(note) {
-  if (highlightPaperIn(messagesEl, note)) return;
-  const request = ++historyRequest;
-  try {
-    const location = await window.child.paperHistoryLocation(note);
-    if (request !== historyRequest) return;
-    if (!location) { await openHistory(); return; }
-    if (!await openHistory(location.month)) return;
-    const match = { ...note, time:location.time || note.time };
-    while (!highlightPaperIn($('history-list'), match) && historyNext !== null &&
-      $('history-month').value === location.month) {
-      if (!await showHistoryPage([...historyTrail, historyNext])) break;
-    }
-  } catch (err) { addBubble('note', '纸条对应的聊天记录暂时读不到：' + friendlyError(err)); }
-}
+const { openHistory, closeHistory, focusPaperNote, historyTrail } = createHistoryView({
+  $, messagesEl, addBubble, friendlyError, openModal, closeModal, bubbleForMessage, stopWatchingThumbs
+});
 
 window.child.onPaperFocus(note => {
   if (historyReady) focusPaperNote(note);
   else earlyPaperNote = note;
 });
-$('btn-history').addEventListener('click', () => openHistory());
-$('history-month').addEventListener('change', () => {
-  historyFirst = null;
-  historyNext = null;
-  historyTrail = [null];
-  clearHistoryPage();
-  showHistoryPage([null]);
-});
-$('history-older').addEventListener('click', () => { if (historyNext !== null) showHistoryPage([...historyTrail, historyNext]); });
-$('history-newer').addEventListener('click', () => { if (historyTrail.length > 1) showHistoryPage(historyTrail.slice(0, -1)); });
-function closeHistory() {
-  historyRequest++;
-  historyFirst = null;
-  clearHistoryPage();
-  closeModal('history-modal');
-  $('btn-history').focus();
-}
-$('history-close').addEventListener('click', closeHistory);
 
 // Esc 优先关闭最上层的原图。
 document.addEventListener('keydown', (e) => {

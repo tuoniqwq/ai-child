@@ -321,10 +321,98 @@ server.listen(0,'127.0.0.1',async()=>{try {
     settings.onboarded=true;
     save('reminders.json',{items:[{id:'old',text:'旧待办',dueAt:new Date(now-86400000).toISOString(),done:true}]});
   }
+  if (auditMode==='review-067') {
+    settings.proactive=false;
+    settings.onboarded=true;
+    save('reminders.json',{items:Array.from({length:200},(_,i)=>({
+      id:'todo-'+i,text:'待办'+i,dueAt:'',untimed:true,done:false
+    }))});
+    save('chat-history.json',{messages:Array.from({length:256},(_,i)=>({
+      role:'assistant',archiveId:'paper-'+i,time:new Date(2026,5,12,9,0,i).toISOString(),content:'纸条'+i
+    }))});
+  }
   save('settings.json',settings);
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if (auditMode==='review-067') {
+    w.showInactive();
+    await js("openTodos();true");
+    await wait(()=>js("$('todos-list').children.length===200"));
+    report.todos=await js(`(async()=>{
+      const list=$('todos-list'), field=list.querySelector('[data-todo-id="todo-3"]');
+      field.value='2035-12-01T09:15';
+      field.focus();
+      let added=0;
+      const observer=new MutationObserver(records=>{for(const record of records) added+=record.addedNodes.length;});
+      observer.observe(list,{childList:true});
+      for(let i=0;i<6;i++) await refreshTodos();
+      const stable=field.isConnected && document.activeElement===field;
+      const unchanged=added;
+      await window.child.todoDone('todo-0');
+      await refreshTodos();
+      observer.disconnect();
+      return {unchanged,stable,added,done:list.lastElementChild.classList.contains('done'),
+        draft:field.isConnected && field.value==='2035-12-01T09:15' && document.activeElement===field};
+    })()`);
+    report.paper=await js(`(async()=>{
+      closeModal('todos-modal');
+      const list=$('history-list');
+      let added=0;
+      const observer=new MutationObserver(records=>{for(const record of records) added+=record.addedNodes.length;});
+      observer.observe(list,{childList:true});
+      await focusPaperNote({id:'paper-0',text:'纸条0'});
+      observer.disconnect();
+      return {added,first:list.firstElementChild?.dataset.messageId,pages:historyTrail.length};
+    })()`);
+    assert.deepEqual(report.todos,{unchanged:0,stable:true,added:1,done:true,draft:true});
+    assert.deepEqual(report.paper,{added:6,first:'paper-0',pages:6});
+    await js("$('history-newer').click();true");
+    await wait(()=>js("historyTrail.length===5"));
+    assert.equal(await js("$('history-list').firstElementChild.dataset.messageId"),'paper-6');
+    await js("$('history-older').click();true");
+    await wait(()=>js("historyTrail.length===6"));
+    assert.equal(await js("$('history-list').firstElementChild.dataset.messageId"),'paper-0');
+    // 通过独立副本的 IPC 控制响应顺序，不依赖定时器或真实服务。
+    const {ipcMain}=require('electron');
+    ipcMain.removeHandler('history-page');
+    let resumePage;
+    ipcMain.handle('history-page',(_event,month,cursor)=>{
+      if (!cursor) return {messages:[],nextCursor:'second'};
+      return new Promise(resolve=>{resumePage=()=>resolve({messages:[{role:'assistant',content:'迟到的记录'}],nextCursor:null});});
+    });
+    const focus=js("closeHistory();focusPaperNote({id:'paper-0'})");
+    await wait(()=>resumePage);
+    await js("closeHistory()");
+    resumePage();
+    await focus;
+    assert.ok(await js("$('history-modal').classList.contains('hidden') && !$('history-list').childElementCount"));
+    ipcMain.removeHandler('todos-list');
+    let resumeList;
+    ipcMain.handle('todos-list',()=>{
+      if (resumeList) return {items:[{id:'recent',text:'新列表',done:true}]};
+      return new Promise(resolve=>{resumeList=()=>resolve({items:[]});});
+    });
+    const first=js("refreshTodos()");
+    await wait(()=>resumeList);
+    await js("refreshTodos()");
+    resumeList();
+    await first;
+    assert.equal(await js("$('todos-list').querySelector('.todo-text').textContent"),'新列表');
+    report.staleRepliesIgnored=true;
+    ipcMain.removeHandler('reminder-rendered');
+    let acknowledgements=0;
+    ipcMain.handle('reminder-rendered',()=>{acknowledgements++;});
+    const deliver=()=>js("appendReminder({id:'repeat',text:'重复测试'});document.querySelectorAll('[data-reminder-id=repeat]').length");
+    assert.equal(await deliver(),1);
+    assert.equal(await deliver(),1);
+    await js("for(let i=0;i<300;i++) addBubble('note','挤出旧卡片');true");
+    assert.equal(await js("document.querySelectorAll('[data-reminder-id=repeat]').length"),0);
+    assert.equal(await deliver(),1);
+    await wait(()=>acknowledgements===3);
+    report.reminderCardRecycled=true;
+    server.close();return finish();
+  }
   if (auditMode==='review-065') {
     w.showInactive();
     const change=async code=>{
