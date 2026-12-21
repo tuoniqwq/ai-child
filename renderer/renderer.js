@@ -37,23 +37,28 @@ function friendlyError(e) {
   return '出了点问题：' + full.replace(/^(Error invoking remote method '[^']*': )?(Error: )?/, '').slice(0, 100);
 }
 
-const { scrollBottom, followLatest } = createChatScroll(messagesEl, $('jump-latest'));
+const { scrollBottom, followLatest, dismissReminder } = createChatScroll(messagesEl, $('jump-latest'));
 
 // 读旧消息时停在原处，新消息和流式分片只点亮一次按钮。
 function createChatScroll(list, button) {
   let following = true;
   let pending = false;
   let lastTop = 0;
-  let reminder = null;
-  function clearNotice() {
-    reminder = null;
-    button.classList.remove('has-update');
-    button.textContent = '↓ 回到最新';
+  const reminders = new Set();
+  let newMessages = false;
+  function updateNotice() {
+    button.classList.toggle('has-update', newMessages || reminders.size > 0);
+    button.textContent = reminders.size ? '↓ 有新提醒' : newMessages ? '↓ 有新消息' : '↓ 回到最新';
+  }
+  function dismissReminder(card) {
+    if (reminders.delete(card)) updateNotice();
   }
   function followLatest() {
     following = true;
     button.classList.add('hidden');
-    clearNotice();
+    reminders.clear();
+    newMessages = false;
+    updateNotice();
     scheduleScroll();
   }
   function scheduleScroll() {
@@ -69,12 +74,11 @@ function createChatScroll(list, button) {
   function scrollBottom(card) {
     if (following) scheduleScroll();
     else if (card) {
-      reminder = card;
-      button.classList.add('has-update');
-      button.textContent = '↓ 有新提醒';
-    } else if (!button.classList.contains('has-update')) {
-      button.classList.add('has-update');
-      button.textContent = '↓ 有新消息';
+      reminders.add(card);
+      updateNotice();
+    } else if (!newMessages) {
+      newMessages = true;
+      if (!reminders.size) updateNotice();
     }
   }
   list.addEventListener('scroll', () => {
@@ -89,16 +93,17 @@ function createChatScroll(list, button) {
   });
   button.addEventListener('click', () => {
     // 提醒下面可能已有一大段新回复，先把提醒本身带到眼前。
-    if (reminder?.isConnected) {
+    const reminder = reminders.values().next().value;
+    if (reminder) {
       reminder.scrollIntoView({block:'center'});
-      clearNotice();
+      dismissReminder(reminder);
     } else followLatest();
     list.focus({ preventScroll:true });
   });
   // 图片解码、展开附件栏或改变窗口大小时，仅在跟随状态下校准底部。
   list.addEventListener('load', scheduleScroll, true);
   new ResizeObserver(scheduleScroll).observe(list);
-  return { scrollBottom, followLatest };
+  return { scrollBottom, followLatest, dismissReminder };
 }
 
 // ===== 图片：预览、压缩、气泡、历史缩略图 =====
@@ -244,7 +249,11 @@ async function openImageModal(dataUrl, rel) {
     if (request !== imageOpenRequest || modal.classList.contains('hidden')) return;
     if (full && full.ok && full.dataUrl) $('image-full').src = full.dataUrl;
     else if (full && !full.ok) addBubble('note', '原图没读到：' + (full.reason || '原因不明') + '（现在显示的是缩略图）');
-  } catch (e) { addBubble('note', '原图没读到：' + friendlyError(e) + '（现在显示的是缩略图）'); }
+  } catch (e) {
+    if (request === imageOpenRequest && !modal.classList.contains('hidden')) {
+      addBubble('note', '原图没读到：' + friendlyError(e) + '（现在显示的是缩略图）');
+    }
+  }
 }
 
 // 历史里的图不在内存里：先放占位，再按路径去主进程读缩略图（只允许 图片 目录）
@@ -495,6 +504,12 @@ function openModal(id) {
 function closeModal(id) {
   const el = $(id);
   if (el) el.classList.add('hidden');
+  if (id === 'image-modal') {
+    // 隐藏的原图也会一直持有解码后的位图。关闭时释放引用，并忽略迟到的读取结果。
+    imageOpenRequest++;
+    $('image-full').removeAttribute('src');
+    delete el.dataset.rel;
+  }
 }
 
 // 记住设置页每个分组的展开状态：否则每次打开只展开第一组，找"上网/数据"要手动点
@@ -1136,6 +1151,12 @@ function imageRoute() {
   return providerRoute(settings?.image?.resolvedVisionId);
 }
 
+function visionGrantKey() {
+  const image = settings?.image;
+  const provider = settings?.providers?.find(p => p.id === image?.resolvedVisionId);
+  return JSON.stringify([imageRoute(), image?.visionModel || provider?.model || '']);
+}
+
 function fileRoute() {
   return providerRoute(settings?.active);
 }
@@ -1378,7 +1399,9 @@ async function previewAttachment(load) {
 }
 
 $('btn-read-file').addEventListener('click', () => previewAttachment(() => window.child.pickFile()));
-window.child.onFileDrop(load => previewAttachment(load));
+window.child.onFileDrop(load => {
+  if (!document.querySelector('.modal:not(.hidden)')) return previewAttachment(load);
+});
 $('attach-send').addEventListener('click', () => send());
 $('attach-cancel').addEventListener('click', clearPendingFile);
 
@@ -1653,7 +1676,10 @@ $('btn-save-settings').addEventListener('click', async () => {
   // 到这里磁盘上已经存好了：后面只是刷新界面，失败不能再提示"没保存上"
   try {
     const state = await window.child.getState('settings');
+    const previousVision = visionGrantKey();
     settings = state.settings;
+    // 这一次的授权只给勾选时显示的看图服务。改名等无关设置不影响它。
+    if (previousVision !== visionGrantKey()) $('vision-once').checked = false;
     if (settings.lowMemory) { thumbCache.clear(); thumbBytes = 0; }
     fillSettingsForm(settings);
     refreshImageNotice();
@@ -1714,7 +1740,7 @@ function speak(text) {
 // ============ 待办 / 提醒 ============
 
 const { openTodos, refreshTodos, todoRow, appendReminder, forgetReminder } = createTodoView({
-  $, messagesEl, addBubble, fmtTime, friendlyError, openModal, closeModal, trimBubbles, scrollBottom
+  $, messagesEl, addBubble, fmtTime, friendlyError, openModal, closeModal, trimBubbles, scrollBottom, dismissReminder
 });
 
 window.child.onReminder(r => {
@@ -1892,8 +1918,10 @@ $('image-close').addEventListener('click', () => closeModal('image-modal'));
 $('image-ask').addEventListener('click', async e => {
   e.stopPropagation();
   const rel = $('image-modal').dataset.rel;
+  const request = imageOpenRequest;
   try {
     await setPendingImage($('image-full').src, '它画的图', rel);
+    if (request !== imageOpenRequest || !pendingImage || pendingArtworkRef !== rel) return;
     closeModal('image-modal');
     if (!$('history-modal').classList.contains('hidden')) closeHistory();
     inputEl.focus();
@@ -1903,8 +1931,9 @@ $('image-ask').addEventListener('click', async e => {
 // 粘贴截图：不拦文字粘贴，只挑剪贴板里的图片
 document.addEventListener('paste', async (e) => {
   const focused = document.activeElement;
-  // 在输入框里粘贴图片时别抢：那里可能是设置项，用户想粘的是文字
-  if (focused && /^(INPUT|TEXTAREA|SELECT)$/.test(focused.tagName) && focused.type !== 'text') return;
+  // 其他表单的文本框也可能是 type=text，不能把粘贴内容悄悄变成聊天附件。
+  if (document.querySelector('.modal:not(.hidden)')) return;
+  if (focused && focused !== inputEl && (focused.isContentEditable || focused.matches('input,textarea,select'))) return;
   const items = (e.clipboardData && e.clipboardData.items) || [];
   const img = Array.from(items).find(i => i.type && i.type.startsWith('image/'));
   if (!img) return;
@@ -1919,6 +1948,7 @@ document.addEventListener('paste', async (e) => {
 // 拖拽图片进来
 // 拖拽遮罩：不用计数器（子元素进出会不对称），看"离开后指针还在不在窗口里"
 document.addEventListener('dragenter', (e) => {
+  if (document.querySelector('.modal:not(.hidden)')) return;
   if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
   if (!document.getElementById('drop-hint')) document.body.appendChild(dropHint());
 });

@@ -69,10 +69,10 @@ contextBridge.exposeInMainWorld('child', {
     onChanged: (cb) => ipcRenderer.on('child-workshop-changed', () => cb())
   },
   todosList: () => ipcRenderer.invoke('todos-list'),
-  todoDone: (id) => ipcRenderer.invoke('todo-done', id),
+  todoDone: (id, dueAt) => ipcRenderer.invoke('todo-done', id, dueAt),
   todoSchedule: (id,value) => ipcRenderer.invoke('todo-schedule',id,value),
-  onTodosChanged: (cb) => ipcRenderer.on('child-todos-changed', () => cb()),
-  reminderRendered: (id) => ipcRenderer.invoke('reminder-rendered', id),
+  onTodosChanged: (cb) => ipcRenderer.on('child-todos-changed', (_event, item) => cb(item)),
+  reminderRendered: (id, dueAt) => ipcRenderer.invoke('reminder-rendered', id, dueAt),
   usageSummary: () => ipcRenderer.invoke('usage-summary'),
   timelineData: () => ipcRenderer.invoke('timeline-data'),
   teachFact: (text) => ipcRenderer.invoke('teach-fact', text),

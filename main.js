@@ -729,8 +729,14 @@ function setupIPC() {
   return { web, drawing, fileRoute:recipients.fileRoute };
 }
 
-function remindersChanged() {
-  if (win && !win.isDestroyed()) win.webContents.send('child-todos-changed');
+function remindersChanged(id) {
+  if (win && !win.isDestroyed()) {
+    // 改期和取消沿用原编号。即使待办窗口关闭，聊天里的旧卡片也要立刻失效。
+    const item = id && store.reminders.items.find(r => r.id === id);
+    win.webContents.send('child-todos-changed', item && {
+      id:item.id, dueAt:item.dueAt, cancelled:!!item.cancelledAt
+    });
+  }
   reminderLoop?.checkNow();
 }
 
@@ -770,8 +776,8 @@ function registerChatIPC(sendMessageFlow, publicSettings) {
     const sender = event.sender;
     return chatQueue.enqueue(() => sendMessageFlow(payload, chatDelivery(sender)));
   });
-  handleIPC('reminder-rendered', (_e, id) => {
-    if (windowOpen() && !win.isMinimized()) store.markReminderDelivered(String(id || ''));
+  handleIPC('reminder-rendered', (_e, id, dueAt) => {
+    if (windowOpen() && !win.isMinimized()) store.markReminderDelivered(String(id || ''),new Date(),dueAt);
   });
   // 取名
   handleIPC('set-name', async (_e, name) => {

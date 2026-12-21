@@ -1,5 +1,5 @@
 // 待办列表和聊天里的提醒卡片共用完成操作。只在卡片还显示时保留它的引用。
-function createTodoView({ $, messagesEl, addBubble, fmtTime, friendlyError, openModal, closeModal, trimBubbles, scrollBottom }) {
+function createTodoView({ $, messagesEl, addBubble, fmtTime, friendlyError, openModal, closeModal, trimBubbles, scrollBottom, dismissReminder }) {
   const cards = new Map();
   const list = $('todos-list');
   const displayFields = ['text', 'done', 'dueAt', 'targetDate', 'cancelled', 'deliveredAt', 'overdue'];
@@ -19,15 +19,29 @@ function createTodoView({ $, messagesEl, addBubble, fmtTime, friendlyError, open
       refreshOpenTodos();
     }, 0);
   }
-  window.child.onTodosChanged(scheduleRefresh);
+  function retireCard(item) {
+    const card = cards.get(item.id);
+    if (!card || (!item.cancelled && card.dataset.dueAt === (item.dueAt || ''))) return;
+    forgetReminder(card);
+    delete card.dataset.reminderId;
+    card.classList.add('done');
+    const button = card.querySelector('button');
+    button.disabled = true;
+    button.textContent = item.cancelled ? '已取消' : '已改期';
+  }
+  window.child.onTodosChanged(item => {
+    if (item) retireCard(item);
+    scheduleRefresh();
+  });
 
-  async function completeTodo(id, control) {
+  async function completeTodo({id, dueAt}, control) {
     control.disabled = true;
     try {
-      const result = await window.child.todoDone(id);
+      const result = await window.child.todoDone(id, dueAt);
       if (!result?.items?.some(item=>item.id===id && item.done)) throw new Error('找不到这条待办，请重新打开列表。');
       const card = cards.get(id);
       if (card) {
+        dismissReminder(card);
         card.classList.add('done');
         const btn = card.querySelector('button');
         btn.disabled = true;
@@ -36,7 +50,7 @@ function createTodoView({ $, messagesEl, addBubble, fmtTime, friendlyError, open
       }
       await refreshOpenTodos();
     } catch (e) {
-      control.disabled = false;
+      if (!control.closest('.reminder-card.done')) control.disabled = false;
       if (control.type==='checkbox') control.checked = false;
       addBubble('note', '待办未完成：' + friendlyError(e));
     }
@@ -84,7 +98,7 @@ function createTodoView({ $, messagesEl, addBubble, fmtTime, friendlyError, open
     box.type = 'checkbox';
     box.checked = !!item.done;
     box.disabled = !!item.done;
-    box.addEventListener('change', () => completeTodo(item.id,box));
+    box.addEventListener('change', () => completeTodo(item,box));
     const main = document.createElement('div');
     main.className = 'todo-main';
     const text = document.createElement('div');
@@ -165,7 +179,8 @@ function createTodoView({ $, messagesEl, addBubble, fmtTime, friendlyError, open
 
   // 重复投递只补回执，例如上次写入已提醒状态时临时失败。
   function appendReminder(r) {
-    const acknowledge = () => window.child.reminderRendered(r.id).then(scheduleRefresh).catch(err => console.error('[提醒] 回执失败', err));
+    const acknowledge = () => window.child.reminderRendered(r.id,r.dueAt).then(scheduleRefresh).catch(err => console.error('[提醒] 回执失败', err));
+    retireCard(r);
     if (cards.has(r.id)) {
       acknowledge();
       return;
@@ -173,6 +188,7 @@ function createTodoView({ $, messagesEl, addBubble, fmtTime, friendlyError, open
     const card = document.createElement('div');
     card.className = 'reminder-card';
     card.dataset.reminderId = r.id;
+    card.dataset.dueAt = r.dueAt || '';
     const text = document.createElement('span');
     text.className = 'rc-text';
     text.textContent = '该提醒你了：' + (r.text || '');
@@ -182,7 +198,7 @@ function createTodoView({ $, messagesEl, addBubble, fmtTime, friendlyError, open
     const btn = document.createElement('button');
     btn.className = 'mini';
     btn.textContent = '完成了';
-    btn.addEventListener('click', () => completeTodo(r.id,btn));
+    btn.addEventListener('click', () => completeTodo(r,btn));
     card.appendChild(text);
     card.appendChild(time);
     card.appendChild(btn);
@@ -195,7 +211,10 @@ function createTodoView({ $, messagesEl, addBubble, fmtTime, friendlyError, open
 
   function forgetReminder(card) {
     const id = card.dataset.reminderId;
-    if (id && cards.get(id) === card) cards.delete(id);
+    if (id && cards.get(id) === card) {
+      cards.delete(id);
+      dismissReminder(card);
+    }
   }
 
   $('btn-todos').addEventListener('click', openTodos);

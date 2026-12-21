@@ -75,8 +75,10 @@ function createChatInput({
     if (timed.updateId) context.pendingTodoId=timed.updateId;
     if (timed.error) return timed.error;
     try {
-      if (timed.updateId) store._scheduleTodo(timed.updateId,timed.dueAt);
-      else if (timed.items) store._addReminders(timed.items);
+      if (timed.updateId) {
+        const [first,...others]=timed.items || [timed];
+        store._scheduleTodo(timed.updateId,first.dueAt,others);
+      } else if (timed.items) store._addReminders(timed.items);
       else {
         const item=store.addReminder(timed);
         if (timed.askTime) context.pendingTodoId=item.id;
@@ -129,7 +131,7 @@ function createChatInput({
     let reply;
     try { reply=intent.apply(store,workshop,decision,plan); }
     catch (err) { return '这次没有完成：'+err.message; }
-    if (['change','cancel'].includes(decision.action)) remindersChanged();
+    if (['change','cancel'].includes(decision.action)) remindersChanged(plan.record?.id);
     if (['walk','move','buy','topic'].includes(decision.action)) sendVisible('child-workshop-changed');
     return reply;
   }

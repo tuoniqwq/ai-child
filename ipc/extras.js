@@ -17,8 +17,8 @@ function register(ctx) {
   } = ctx;
 
   ipcMain.handle('todos-list', () => ({ ok: true, items: listReminderItems(store) }));
-  ipcMain.handle('todo-done', (_e, id) => {
-    store.markReminderDone(String(id || ''));
+  ipcMain.handle('todo-done', (_e, id, dueAt) => {
+    store.markReminderDone(String(id || ''), dueAt);
     return { ok: true, items: listReminderItems(store) };
   });
   ipcMain.handle('usage-summary', () => store.usageSummary(new Date()));

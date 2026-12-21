@@ -18,13 +18,33 @@ function localReminder(text,now=new Date()) {
   return parseTimedRequest(text,now);
 }
 
-function parseTimedRequest(text,now,targetDate) {
+function parseTimedRequest(text,now,pending) {
   let q=String(text).trim().replace(/[。！!，,]+$/,'');
   if (!q || q.length>160 || /[?？]|不要|不用|取消|(?<!分)别提醒|每天|每周|每隔|能不能|如果|还是|或者/.test(q)) return null;
   q=q.replace(/^(?:麻烦你|请你|请|你|帮我|记得)[，,、\s]*/,'')
     .replace(/(\d)\s+(?=分钟|秒|小时|点)/g,'$1').replace(/^(今天|明天|后天)\s+/,'$1');
   const prefix=order.exec(q);
   if (prefix) q=q.slice(prefix[0].length).trim().replace(/^在\s*/,'');
+  const parsed=readTimes(q);
+  if (!parsed) return null;
+  const {times,rest}=parsed;
+  let what=rest.replace(/^[，,、\s]+/,'');
+  if (times.length>1) what=what.replace(/^(?:都|分别|各)\s*/,'');
+  if (!prefix) {
+    const ask=order.exec(what);
+    if(!ask) return null;
+    what=what.slice(ask[0].length);
+  }
+  what=what.replace(/^(?:一下)?[，,、\s]*/,'');
+  if (times.length>1) what=what.replace(/^(?:都|分别)\s*/,'');
+  if (!what) what='时间到了';
+  if (what.length>100 || /提醒我|再叫我|每[日月年]|^(?:半|过|后|之前|左右|钟|分|到|[:：\d])|(?:吗|么)$/.test(what)) return null;
+  const same=pending && what===pending.text;
+  const scheduled=scheduleTimes(parsed,what,now,same && pending.targetDate);
+  return same ? {...scheduled,updateId:pending.id} : scheduled;
+}
+
+function readTimes(q) {
   const rel=relative.exec(q), abs=rel ? null : absolute.exec(q);
   if (!rel && !abs) return null;
   const times=[rel||abs];
@@ -43,17 +63,10 @@ function parseTimedRequest(text,now,targetDate) {
     times.push(next);
     what=what.slice(link[0].length+next[0].length).trimStart();
   }
-  what=what.replace(/^[，,、\s]+/,'');
-  if (times.length>1) what=what.replace(/^(?:都|分别|各)\s*/,'');
-  if (!prefix) {
-    const ask=order.exec(what);
-    if(!ask) return null;
-    what=what.slice(ask[0].length);
-  }
-  what=what.replace(/^(?:一下)?[，,、\s]*/,'');
-  if (times.length>1) what=what.replace(/^(?:都|分别)\s*/,'');
-  if (!what) what='时间到了';
-  if (what.length>100 || /提醒我|再叫我|每[日月年]|^(?:半|过|后|之前|左右|钟|分|到|[:：\d])|(?:吗|么)$/.test(what)) return null;
+  return {rel,times,rest:what};
+}
+
+function scheduleTimes({rel,times},what,now,targetDate) {
   if (rel) return scheduleAt(rel,null,what,now);
   const items=times.map(time=>scheduleAt(null,time,what,now,targetDate));
   const invalid=items.find(item=>item.error);
@@ -101,22 +114,17 @@ function scheduleAt(rel,abs,what,now,targetDate) {
 
 // 只接受单独的时间，避免把“九点出门合适吗”误当成上一条待办的答案。
 function timeOnly(q,what,now,targetDate) {
-  const rel=relative.exec(q);
-  if (rel?.[0]===q) return scheduleAt(rel,null,what,now);
-  const abs=absolute.exec(q);
-  if (abs?.[0]!==q) return null;
-  return scheduleAt(null,abs,what,now,targetDate);
+  if (q.length>160) return null;
+  const parsed=readTimes(q);
+  if (!parsed || parsed.rest) return null;
+  return scheduleTimes(parsed,what,now,targetDate);
 }
 
 function chatReminder(text,pending,now=new Date()) {
   const q=String(text).trim().replace(/[。！!，,]+$/,'').trim();
-  const timed=localReminder(q,now);
   const waiting=pending?.untimed && !pending.done && !pending.dueAt;
-  if (timed) {
-    if (!waiting || timed.text!==pending.text) return timed;
-    const result=pending.targetDate ? parseTimedRequest(q,now,pending.targetDate) : timed;
-    return {...result,updateId:pending.id};
-  }
+  const timed=parseTimedRequest(q,now,waiting ? pending : null);
+  if (timed) return timed;
   if (waiting) {
     const result=timeOnly(q.replace(/吧$/,''),pending.text,now,pending.targetDate);
     if (result) return {...result,updateId:pending.id};
@@ -138,8 +146,9 @@ function chatReminder(text,pending,now=new Date()) {
       targetDate=localDateKey(date);
     }
     const tail=/^(.{1,100}?)[，,\s]+(.+)$/.exec(what);
-    const result=tail && timeOnly(tail[2],tail[1],now,targetDate);
-    if (result) return result;
+    const same=waiting && tail && tail[1]===pending.text;
+    const result=tail && timeOnly(tail[2],tail[1],now,targetDate || (same && pending.targetDate));
+    if (result) return same ? {...result,updateId:pending.id} : result;
     // 含时间线索的复杂指令交回原解析流程，不把定时要求悄悄降为待办。
     if (/提醒我|[\d零一二两三四五六七八九十]点|[:：]\d|分钟|小时|秒后|天后|今天|明天|后天|早上|上午|中午|下午|晚上|今晚|明晚|明早|周[一二三四五六日天]|一会|待会|过会|稍后|等下|届时|到时候|^(?:了|的|是|干嘛|什么|一下$)/.test(what)) return null;
   }

@@ -494,21 +494,25 @@ class MemoryStore {
     return added;
   }
 
-  _scheduleTodo(id,dueAt) {
+  _scheduleTodo(id,dueAt,others=[]) {
     const item = this.reminders.items.find(r => r.id === id);
     if (!item?.untimed || item.done || item.dueAt || !Number.isFinite(Date.parse(dueAt))) {
       throw new Error('待办或时间无效，请重新检查待办列表。');
     }
-    const {untimed,targetDate} = item;
+    const previous = {...item};
     item.dueAt = dueAt;
     delete item.untimed;
     delete item.targetDate;
-    try { this.saveReminders(); }
-    catch (err) { Object.assign(item,{dueAt:'',untimed,targetDate}); throw err; }
+    // 第一个时刻沿用原待办，其余时刻和这次修改一起落盘。容量和回滚沿用批量新增逻辑。
+    try {
+      if (others.length) this._addReminders(others);
+      else this.saveReminders();
+    } catch (err) { Object.assign(item,previous); throw err; }
   }
 
-  markReminderDelivered(id, now = new Date()) {
+  markReminderDelivered(id, now = new Date(), expectedDue) {
     const reminder = this.reminders.items.find(r => r?.id === id);
+    if (expectedDue !== undefined && reminder?.dueAt !== expectedDue) return;
     if (!reminder || reminder.done || reminder.deliveredAt || !(Date.parse(reminder.dueAt) <= now.getTime())) return;
     const previous = reminder.deliveredAt;
     reminder.deliveredAt = now.toISOString();
@@ -516,8 +520,11 @@ class MemoryStore {
     catch (err) { reminder.deliveredAt = previous; throw err; }
   }
 
-  markReminderDone(id) {
+  markReminderDone(id, expectedDue) {
     const r = this.reminders.items.find(x => x.id === id);
+    if (expectedDue !== undefined && (r?.dueAt !== expectedDue || r?.cancelledAt)) {
+      throw new Error('提醒时间或状态已变更，请核对最新待办。');
+    }
     if (!r || r.done) return;
     const previous = r.done;
     r.done = true;

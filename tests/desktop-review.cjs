@@ -65,7 +65,7 @@ const server=http.createServer((req,res)=>{
     calls.push({draw,image,pixel,max:body.max_tokens,...(['review-047','review-051'].includes(auditMode)?{route:req.url}:{})});
     if (pixel) pixelPrompts.push(body.messages[0].content);
     const send=()=>{
-      if (auditMode==='review-065' && body.messages?.[0]?.content?.startsWith('意图判断。')) {
+      if (['review-065','review-069'].includes(auditMode) && body.messages?.[0]?.content?.startsWith('意图判断。')) {
         const query=JSON.parse(requestText);
         const choice=decisions.get(query.最后一句);
         classifications.push({query,max:body.max_tokens});
@@ -252,7 +252,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
       id:'old-'+i,done:i===0,text:'已有'+i,dueAt:new Date(+now+86400000).toISOString()
     }))});
   }
-  if (['review-047','review-051'].includes(auditMode)) settings.providers.push({...settings.providers[0],id:'other',name:'备用',baseUrl:'http://127.0.0.1:'+server.address().port+'/other/v1'});
+  if (['review-047','review-051','review-069'].includes(auditMode)) settings.providers.push({...settings.providers[0],id:'other',name:'备用',baseUrl:'http://127.0.0.1:'+server.address().port+'/other/v1'});
   if (auditMode === 'pet-note') {
     settings.image.autonomous = false;
     settings.pet = { enabled:true, size:160 };
@@ -321,6 +321,15 @@ server.listen(0,'127.0.0.1',async()=>{try {
     settings.onboarded=true;
     save('reminders.json',{items:[{id:'old',text:'旧待办',dueAt:new Date(now-86400000).toISOString(),done:true}]});
   }
+  if (auditMode==='review-069') {
+    settings.proactive=false;
+    settings.onboarded=true;
+    settings.intent={reminder:true};
+    settings.comfort={enabled:true,budget:50000,flags:{intent:true}};
+    save('reminders.json',{items:['关窗','收衣服'].map((text,i)=>({
+      id:'alarm-'+i,text,dueAt:new Date(+now-3600000).toISOString(),done:false
+    }))});
+  }
   if (auditMode==='review-068') {
     settings.proactive=false;
     settings.onboarded=true;
@@ -342,6 +351,89 @@ server.listen(0,'127.0.0.1',async()=>{try {
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if (auditMode==='review-069') {
+    w.showInactive();
+    dialog.showMessageBox=async()=>({response:0});
+    const alarms=()=>read('reminders.json').items;
+    const ask=async (text,decision)=>{
+      if (decision) decisions.set(text,decision);
+      const result=await js('window.child.sendMessage('+JSON.stringify(text)+')');
+      assert.ok(result.ok,result.reason);
+      return read('chat-history.json').messages.at(-1).content;
+    };
+    await wait(()=>alarms().every(a=>a.deliveredAt));
+    const previous=alarms()[0].dueAt;
+    await js(`window.oldAlarm=document.querySelector('[data-reminder-id="alarm-0"]');
+      window.cancelledAlarm=document.querySelector('[data-reminder-id="alarm-1"]');true`);
+    assert.match(await ask('把关窗这件事往后挪一下',{action:'change',text:'关窗',when:'2秒后'}),/已调整/);
+    assert.match(await ask('收衣服那件事算了',{action:'cancel',text:'收衣服'}),/已取消/);
+    await wait(()=>alarms()[0].deliveredAt);
+    const due=alarms()[0].dueAt;
+    assert.notEqual(due,previous);
+    report.cards=await js(`(()=>{
+      const current=document.querySelector('[data-reminder-id="alarm-0"]');
+      return {changed:oldAlarm.querySelector('button').disabled,cancelled:cancelledAlarm.querySelector('button').disabled,
+        redelivered:!!current && current!==oldAlarm && current.querySelector('.rc-time').textContent===fmtTime(${JSON.stringify(due)})};
+    })()`);
+    await js("$('btn-workshop').click();document.querySelector('[data-room=topics]').click();true");
+    await wait(()=>js("!!$('topic-list').textContent"));
+    await js(`$('topic-text').value='第一张便签';$('topic-form').requestSubmit();$('topic-text').value='正在写的第二张';true`);
+    await wait(()=>js("!$('topic-save').disabled"));
+    report.topicDraft=await js("$('topic-text').value==='正在写的第二张'");
+    await js("document.querySelector('[data-room=plant]').click();true");
+    await wait(()=>js("$('plant-status').textContent.includes('种一盆')"));
+    await js("$('plant-seed').click();true");
+    await wait(()=>js("!$('plant-controls').classList.contains('hidden')"));
+    await js("$('plant-name').value='还在想的名字';$('plant-pot').value='blue';$('plant-pot').dispatchEvent(new Event('change'));true");
+    await wait(()=>js("$('workshop-status').textContent.includes('换好花盆')"));
+    report.plantDraft=await js("$('plant-name').value==='还在想的名字'");
+    await js("$('workshop-close').click();true");
+    await ask('明天提醒我喝水');
+    const pending=alarms().at(-1);
+    await ask('明天上午八点和九点提醒我喝水');
+    const same=alarms().filter(item=>item.text==='喝水');
+    report.multi={count:same.length,originalScheduled:same.some(item=>item.id===pending.id && !!item.dueAt)};
+    const imageCalls=calls.length;
+    const bytes=[...fs.readFileSync(path.join(data,oldPixel))];
+    await js(`window.pasteFixture=()=>{
+      const transfer=new DataTransfer();
+      transfer.items.add(new File([new Uint8Array(${JSON.stringify(bytes)})],'图.png',{type:'image/png'}));
+      return !document.activeElement.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:transfer}));
+    };inputEl.focus();true`);
+    assert.ok(await js("pasteFixture()"));
+    await wait(()=>js("!!pendingImage && !readingImage"));
+    await js("$('vision-once').click();$('btn-settings').click();$('set-image-vision-provider').value='other';$('btn-save-settings').click();true");
+    await wait(()=>js("$('settings-modal').classList.contains('hidden') && settings.image.resolvedVisionId==='other'"));
+    report.noTransfer=await js("!$('vision-once').checked && !visionAllowed()");
+    await js("clearPendingImage();$('btn-settings').click();document.querySelector('.p-name').focus();true");
+    report.noHiddenAttachment=await js("!pasteFixture()");
+    await wait(()=>js("!readingImage"));
+    await js("closeModal('settings-modal');clearPendingImage();openImageModal("+JSON.stringify('data:image/png;base64,'+Buffer.from(bytes).toString('base64'))+")");
+    report.previewReleased=await js("$('image-close').click();!$('image-full').hasAttribute('src')");
+    assert.equal(calls.length,imageCalls);
+    assert.ok(report.noTransfer && report.noHiddenAttachment && report.previewReleased);
+    await js("for(let i=0;i<35;i++)addBubble('note','回看测试');true");
+    await wait(()=>js("messagesEl.scrollTop>0"));
+    await js("messagesEl.scrollTop=0;true");
+    await wait(()=>js("!$('jump-latest').classList.contains('hidden')"));
+    await js(`appendReminder({id:'early',text:'较早的提醒'});
+      addBubble('assistant','长消息'.repeat(1000));appendReminder({id:'late',text:'较晚的提醒'});
+      addBubble('assistant','另一段长消息'.repeat(700));$('jump-latest').click();true`);
+    const centered=id=>js(`(()=>{
+      const rect=document.querySelector('[data-reminder-id="${id}"]').getBoundingClientRect();
+      const view=messagesEl.getBoundingClientRect();
+      return rect.top>=view.top && rect.bottom<=view.bottom;
+    })()`);
+    assert.ok(await centered('early'));
+    assert.ok(await js("$('jump-latest').textContent.includes('有新提醒')"));
+    await js("$('jump-latest').click();true");
+    assert.ok(await centered('late'));
+    report.bothRemindersReachable=true;
+    assert.deepEqual(report.cards,{changed:true,cancelled:true,redelivered:true});
+    assert.ok(report.topicDraft && report.plantDraft);
+    assert.deepEqual(report.multi,{count:2,originalScheduled:true});
+    server.close();return finish();
+  }
   if (auditMode==='review-068') {
     w.showInactive();
     const bottom=()=>js("messagesEl.scrollHeight-messagesEl.clientHeight-messagesEl.scrollTop<=1");

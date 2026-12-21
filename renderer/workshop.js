@@ -193,7 +193,7 @@
     try {
       const topics = await api.changeTopic(action, value);
       if (turn !== revision || !visible()) return;
-      if (action === 'add') $('topic-text').value = '';
+      if (action === 'add' && $('topic-text').value === value.text) $('topic-text').value = '';
       renderTopics(topics);
       tell(action === 'add' ? '便签留好了。' : '');
     } catch (err) { if (turn === revision && visible()) tell(friendlyError(err)); }
@@ -316,7 +316,7 @@
     green:['#447568','#69a487'],
     blue:['#4b628c','#718cba']
   };
-  function renderPlant(plant) {
+  function renderPlant(plant, submittedName) {
     const scene = $('plant-canvas');
     const pen = scene.getContext('2d');
     const square = (color,x,y,w,h) => { pen.fillStyle = color; pen.fillRect(x,y,w,h); };
@@ -353,10 +353,10 @@
     $('plant-controls').classList.toggle('hidden',!plant);
     $('plant-status').textContent=plant ? `${plant.name} · 第 ${plant.days+1} 天 · ${plant.label}` : '种一盆小苗，日子到了会长出新叶。';
     if (!plant) return;
-    if (document.activeElement !== $('plant-name')) {
-      $('plant-name').value = plant.name;
-      $('plant-name').defaultValue = plant.name;
-    }
+    const name = $('plant-name');
+    // 换盆、浇水和定时刷新不能覆盖未提交的名字。改名返回时也保留后来输入的新草稿。
+    if (name.value === name.defaultValue || name.value === submittedName) name.value = plant.name;
+    name.defaultValue = plant.name;
     $('plant-pot').value = plant.pot;
     $('plant-water').disabled = plant.wateredToday;
     $('plant-water').textContent = plant.wateredToday ? '今天已浇水' : '浇水';
@@ -367,7 +367,7 @@
     try {
       const plant = await api.tend(action,value);
       if (turn !== revision || !visible()) return;
-      renderPlant(plant);
+      renderPlant(plant,action === 'rename' ? value : undefined);
       tell({plant:'种好了。',water:'浇好水了。',pot:'换好花盆了。',rename:'名字已保存。'}[action]);
     } catch (e) { if (turn === revision && visible()) tell(friendlyError(e)); }
   }
