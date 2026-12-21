@@ -18,19 +18,54 @@ function tokenize(text) {
   return [...out];
 }
 
-// 按关键词命中记忆：命中越多排越前（纯本地匹配，不花请求）
-// 超出 RECALL_SCAN_CHARS 的长正文只扫前一段：9000 字正文会切出 7000+ 个片段，
-// 对 300 条记忆逐个 includes 实测要 56ms，全程堵在主进程上；只扫前 2000 字约 5ms。
+// 短句直接查子串。长中文输入先索引所有两字符片段，每条记忆只需扫一遍。
+// 片段按 UTF-16 的两个码元编码，与 tokenize 的 slice(i,i+2) 一致，也涵盖英文双字母。
+function pairKey(text, i) {
+  return text.charCodeAt(i) * 65536 + text.charCodeAt(i + 1);
+}
+
+function countMatches(content, tokens) {
+  let score = 0;
+  for (const token of tokens) if (content.includes(token)) score++;
+  return score;
+}
+
+function indexPairs(tokens) {
+  const pairs = new Map(), words = [];
+  for (const token of tokens) {
+    if (token.length === 2) pairs.set(pairKey(token, 0), 0);
+    else words.push(token);
+  }
+  if (pairs.size < 32) return null;
+  let round = 0;
+  return content => {
+    // 同一片段在一条记忆里只计一次。不为每条记忆另建集合。
+    round++;
+    let score = 0;
+    for (let i = 1; i < content.length; i++) {
+      const key = pairKey(content, i - 1);
+      const seen = pairs.get(key);
+      if (seen !== undefined && seen !== round) {
+        pairs.set(key, round);
+        score++;
+      }
+    }
+    return score + countMatches(content, words);
+  };
+}
+
+// 继续只匹配正文前 2000 字。命中数相同时，沿用存档中的先后顺序。
 const RECALL_SCAN_CHARS = 2000;
 function recallFacts(facts, text, limit = 5) {
+  if (!Array.isArray(facts) || !facts.length || limit < 1) return [];
   const toks = tokenize(String(text || '').slice(0, RECALL_SCAN_CHARS));
   if (!toks.length) return [];
+  const indexed = toks.length >= 64 && facts.length >= 12 ? indexPairs(toks) : null;
   const scored = [];
-  for (const f of (Array.isArray(facts) ? facts : [])) {
+  for (const f of facts) {
     const c = String(f.content || '').toLowerCase();
-    let score = 0;
-    for (const t of toks) if (c.includes(t)) score++;
-    if (score <= 0 || limit < 1 || (scored.length >= limit && score <= scored.at(-1).score)) continue;
+    const score = indexed ? indexed(c) : countMatches(c, toks);
+    if (score <= 0 || (scored.length >= limit && score <= scored.at(-1).score)) continue;
     let index = scored.length;
     while (index && scored[index - 1].score < score) index--;
     scored.splice(index, 0, { f, score });

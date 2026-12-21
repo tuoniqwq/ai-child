@@ -81,6 +81,15 @@
 - `assets/` 仅包含随程序分发的内置素材。
 - `tests/` 包含自动化测试和隔离桌面测试入口。
 
+### 一条聊天消息经过哪些文件
+
+1. `main.js` 校验窗口来源。`core/chat-queue.js` 按发送顺序执行，导入记忆前等待聊天、提醒和后台写入结束。
+2. `ipc/chat-input.js` 处理附件权限、意图确认和用户消息保存。本机能直接回答的指令在 `core/chat-commands.js`，模型判断在 `core/intent.js`。
+3. `ipc/chat-request.js` 准备图文、近期对话和记忆。`core/recipients.js` 决定本轮发给谁，重试时重新核对授权。
+4. `ipc/chat.js` 协调回复、落盘和重试。联网请求由 `ipc/web.js` 管理，画图和共创由 `ipc/drawing.js` 管理。已经生成的结果如果写盘失败，重试时直接补存。
+
+修改设置时，`core/settings.js` 先校验并保存配置。保存成功后，主进程才会切换网络权限、桌面小人和托盘。窗口关闭或重建不会重置聊天队列。
+
 ## 测试
 
 在 Windows 上用 Node.js 24 运行以下命令。

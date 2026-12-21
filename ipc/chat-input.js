@@ -1,0 +1,274 @@
+// 处理输入、权限确认和用户消息落盘。只有成功落盘的消息才会进入回复流程。
+const path = require('path');
+const fs = require('fs');
+const { stopDrawingWish } = require('../core/proactive');
+const { localOnlyRequest, LOCAL_ONLY_NOTICE, readMentionedAttachment } = require('../core/fileaccess');
+const { imageAbs, storedImagePath } = require('../core/imagefs');
+const { imageDimensions, checkPixels } = require('../core/image-size');
+const { archivedArtworks } = require('../core/historyview');
+const {
+  looksLikeDrawAsk, simpleDrawCancellation, recentArtwork, artworkMemoryReply, generatedImagePath,
+  artworkQuestion, decodeDataUrl, extForMime, saveImage
+} = require('../core/image');
+const intent = require('../core/intent');
+const { looksLikeReminder, parseReminder } = require('../core/reminders');
+const { reminderReply } = require('../core/reminder-time');
+const { looksLikeWebAsk } = require('../core/web');
+const { createChatCommands } = require('../core/chat-commands');
+
+function createChatInput({
+  store, brain, workshop, artworks, recipients, queue, web, sendVisible,
+  attachmentCharCap, fileReadSettings, notifyNote, askBox, remindersChanged
+}) {
+  const { fileRoute, imageCfg, visionScope, currentVisionRoute } = recipients;
+  const { pairedTasks, localAnswer, parseTurnInput, attachmentExcerpt } = createChatCommands(store, attachmentCharCap);
+
+  // 仅在统一意图判断未接管提醒时使用旧解析流程。
+  // 先并行解析，等聊天回复保存成功再提交。失败或重试不会挤掉旧待办。
+  function maybeParseReminder(clean) {
+    if (!looksLikeReminder(clean)) return null;
+    const parsed = parseReminder(brain,clean).catch(err => {
+      console.log('[提醒] 解析失败：' + err.message);
+      return null;
+    });
+    let committed = false;
+    return () => {
+      if (committed) return;
+      committed = true;
+      const task = parsed.then(r => {
+        if (store.locked) return;
+        if (!r) {
+          if ((/提醒我/.test(clean) || (/叫我|喊我/.test(clean) && /分钟|[点时秒]|明天|一会儿/.test(clean))) &&
+              !/取消|不用|不要|别再|功能|坏了/.test(clean)) {
+            notifyNote('这次没有新增提醒。请写清时间和事情，例如“十分钟后提醒我喝水”。');
+          }
+          return;
+        }
+        store.addReminder(r);
+        remindersChanged();
+        notifyNote(`记下了：${r.text}（${new Date(r.dueAt).toLocaleString('zh-CN')}）`);
+      }).catch(err => notifyNote('提醒未保存：' + err.message));
+      queue.trackReminder(task);
+    };
+  }
+
+  async function resolveArtwork(payload, clean, attachment, withImage, decoded) {
+    const ref = !withImage && !attachment && generatedImagePath(payload?.artworkRef) &&
+      imageAbs(path.join(store.dir, '图片'), payload.artworkRef) ? payload.artworkRef : '';
+    let artwork = ref ? store.history.messages.findLast(m => m.role === 'assistant' && m.image === ref) || { image: ref } :
+      !attachment && !withImage ? recentArtwork(clean, store.history.messages) :
+      decoded && (artworkQuestion(clean) || (!looksLikeDrawAsk(clean) && /(?:一起画|共创|认得这|还记得这)/.test(clean)))
+        ? await artworks.match(decoded.buf, payload.imageFingerprint) : null;
+    if (ref && !artwork?.content && !artwork?.drawingSubject) {
+      const old = await archivedArtworks(store).catch(() => []);
+      artwork = old.findLast(m => m.image === ref) || artwork;
+    }
+    if (artwork && !ref && !withImage && !attachment &&
+        (!artwork.image || /昨天|前天|今天|之前|上次|以前|画(?:过的|的).{1,25}(?:什么颜色|是|有几|颜色)/.test(clean))) {
+      const old = await archivedArtworks(store);
+      if (old.length) artwork = recentArtwork(clean, [...old, ...store.history.messages]);
+    }
+    return { artwork, ref };
+  }
+
+  function saveChatReminder(timed,context) {
+    if (timed.updateId) context.pendingTodoId=timed.updateId;
+    if (timed.error) return timed.error;
+    try {
+      if (timed.updateId) store._scheduleTodo(timed.updateId,timed.dueAt);
+      else if (timed.items) store._addReminders(timed.items);
+      else {
+        const item=store.addReminder(timed);
+        if (timed.askTime) context.pendingTodoId=item.id;
+      }
+    } catch (err) { return '提醒没有保存：'+err.message; }
+    if (timed.updateId) delete context.pendingTodoId;
+    remindersChanged();
+    return reminderReply(timed);
+  }
+
+  async function assessTurn(clean,route) {
+    const settings=store.settings;
+    const changed=()=>store.locked || settings!==store.settings || route!==fileRoute();
+    const stale={reply:'设置已变更，这次没有执行，请再说一次。'};
+    if (/^恢复主动(?:聊天|联系)[。！!]*$/.test(clean) && store.emotion.contactPausedUntil) {
+      return {decision:{action:'resume'},plan:{confirm:'解除临时暂停，仍遵守主动联系和勿扰设置'},settings};
+    }
+    const decision=await intent.assess(store,brain,clean);
+    if (changed()) return stale;
+    if (!decision) return {};
+    if (decision.unavailable && ((decision.keys.includes('reminder') && /提醒我|叫我|喊我|待办/.test(clean)) ||
+        (decision.keys.includes('web') && looksLikeWebAsk(clean)))) {
+      notifyNote('这次智能判断不可用，没有新增待办或联网。可以直接说“十分钟后提醒我喝水”。');
+    }
+    const plan=intent.propose(store,decision,clean,route);
+    if (!plan) return {decision};
+    if (plan.reply) return plan;
+    const answer=await askBox({type:'question',title:'确认聊天里的操作',message:plan.confirm+'？',
+      detail:'这是根据对话推测的操作。选择取消就不会执行。',buttons:['确认','取消'],defaultId:1,cancelId:1});
+    if (answer.response!==0) return {reply:'好的，这次不执行。'};
+    if (changed()) return stale;
+    if (plan.filename) {
+      const found=await readMentionedAttachment('读取《'+plan.filename+'》',fileReadSettings(),attachmentCharCap());
+      if (changed()) return stale;
+      if (!found?.ok || found.name.toLowerCase()!==plan.filename.toLowerCase())
+        return {reply:found?.reason || '没有精确匹配这份文件。请点 📎 重新选择。'};
+      plan.attachment=found;
+    }
+    if (plan.attachment && !brain.isUsable(settings.active)) return {reply:'原来的文件接收方不可用，这次没有发送。'};
+    return {decision,plan,settings};
+  }
+
+  function executeSuggestion(suggestion) {
+    const {decision,plan,settings}=suggestion;
+    if (settings!==store.settings || store.locked) return '设置已变更，这次没有执行。';
+    if (decision.action==='edit') {
+      sendVisible('child-paint-idea',decision.text);
+      return '在小屋的「一起画」里选好原画和位置，再点「轮到它」。原图会保留。';
+    }
+    let reply;
+    try { reply=intent.apply(store,workshop,decision,plan); }
+    catch (err) { return '这次没有完成：'+err.message; }
+    if (['change','cancel'].includes(decision.action)) remindersChanged();
+    if (['walk','move','buy','topic'].includes(decision.action)) sendVisible('child-workshop-changed');
+    return reply;
+  }
+
+  async function prepareMedia(payload, { original, clean, withImage }) {
+    const imgCfg = imageCfg();
+    const localOnly = localOnlyRequest(original);
+    const initialVision = (imgCfg.vision || withImage || payload?.artworkRef) ? visionScope(imgCfg) : null;
+    const initialFileRoute = fileRoute();
+    if (withImage && payload?.file) throw new Error('请一次发送一份文件或一张图片');
+    const privateAttachment = (withImage || payload?.file || payload?.artworkRef) && localOnly;
+    if (!privateAttachment && (withImage || payload?.artworkRef) && payload.allowVision &&
+        payload.visionRoute && payload.visionRoute !== currentVisionRoute(imgCfg)) {
+      throw new Error('看图接收方已变更，请重新确认图片接收方');
+    }
+    const visionOn = !privateAttachment && !!withImage && payload.allowVision !== false && (imgCfg.vision || payload.visionOnce === true);
+    const decoded = withImage ? decodeDataUrl(withImage) : null;
+    if (withImage && !decoded) throw new Error('图片格式不对或超过 8MB');
+    if (decoded) checkPixels(imageDimensions(decoded.buf));
+    let attachment = privateAttachment ? null : payload?.file;
+    let fileReply = privateAttachment ? LOCAL_ONLY_NOTICE : '';
+    if (!fileReply && !attachment && !withImage && clean) {
+      const authorization = store.settings.fileAccess;
+      const found = await readMentionedAttachment(clean, fileReadSettings(), attachmentCharCap());
+      if (found?.ok) {
+        if (authorization === store.settings.fileAccess) attachment = found;
+        else fileReply = '读取设置在查找文件时变更了，请再说一次文件名。';
+      } else fileReply = found?.reason || '';
+    }
+    if (attachment && ((payload?.fileRoute && payload.fileRoute !== initialFileRoute) || fileRoute() !== initialFileRoute)) {
+      throw new Error('文件接收方已变更，请重新确认后发送');
+    }
+    if (attachment && !brain.isUsable(store.settings.active)) throw new Error('当前对话服务商不可用，文件没有发送，请重新选择服务商');
+    const cancelDraw = !withImage && !attachment && simpleDrawCancellation(original);
+    const { artwork, ref } = fileReply ? {artwork:null, ref:''} : cancelDraw ? { artwork:{reason:'好的，这次不画。'}, ref:'' } :
+      await resolveArtwork(payload, clean, attachment, withImage, decoded);
+    if (localOnly && artwork) fileReply = artworkMemoryReply(artwork, '按你的要求只看本地记录');
+    if (!clean && !decoded && !attachment) throw new Error('空消息');
+    return { attachment, fileReply, artwork, ref, imgCfg, localOnly, initialVision, initialFileRoute,
+      privateAttachment, visionOn, decoded, cancelDraw };
+  }
+
+  async function routeTurn(payload, { clean, withImage }, media) {
+    const { fileReply, artwork, localOnly, initialFileRoute, visionOn } = media;
+    let { attachment } = media;
+    const pair=!fileReply && !artwork && pairedTasks(clean);
+    let { localReply, localProvider, timed } = pair && (pair.draw || (!attachment && !withImage))
+      ? {localReply:pair.clock,localProvider:'本机提醒',timed:pair.timed}
+      : localAnswer(clean, fileReply, attachment || withImage || artwork);
+    const directDraw=!!pair?.draw || (!timed && !artwork && !localReply && looksLikeDrawAsk(clean));
+    let suggestion={};
+    if (!localReply && !timed && !directDraw && !artwork && !attachment && !withImage && !localOnly &&
+        !payload?.artworkRef && !/https?:\/\//i.test(clean)) {
+      suggestion=await assessTurn(clean,initialFileRoute);
+      if (suggestion.reply) { localReply=suggestion.reply; localProvider='本机助手'; }
+      if (suggestion.plan?.attachment) attachment=suggestion.plan.attachment;
+      if (suggestion.plan?.timed) { timed=suggestion.plan.timed; localProvider='本机提醒'; }
+    }
+    const {plan,decision}=suggestion;
+    const action=plan && !plan.attachment && !plan.drawing && !plan.web && !plan.timed ? suggestion : null;
+    const attachmentText = attachmentExcerpt(attachment);
+    if (!localReply && !timed && !artwork && (clean || attachmentText || visionOn) && !brain.hasUsable()) throw new Error('还没有可用的服务商：请先打开设置，添加一家并填写钥匙');
+    return { attachmentText, localReply, localProvider, timed, plan, decision, action,
+      intentSettings:suggestion.settings, directDraw, hasAttachment:!!attachment, drawText:pair?.draw };
+  }
+
+  async function recordInput({ original }, { ref, decoded, privateAttachment, cancelDraw, fileReply, artwork }, attachmentText) {
+    // 它要看的图先落盘（聊天记录只留路径，绝不留 base64）
+    let inputImage = ref;
+    if (decoded && !privateAttachment) {
+      try {
+        const saved = await saveImage(path.join(store.dir, '图片'), decoded.buf, extForMime(decoded.mime), new Date(), '看');
+        inputImage = saved.rel;
+      } catch (e) { throw new Error('图片保存失败：' + e.message); }
+    }
+    const textForHistory = attachmentText ? (original || '请读一下这个文件。') + '\n\n' + attachmentText : original || '（给你看一张图）';
+    // 留住这条消息的引用：发送失败时按引用把它摘掉，比"看最后一条内容对不对"可靠
+    const before = store._chatInteraction();
+    const previousInteraction = before.lastInteraction;
+    web.cancelAutonomous();
+    const meta = inputImage ? {image:inputImage} : {};
+    if (textForHistory.includes('附件《')) meta.textLength = attachmentText
+      ? textForHistory.length - attachmentText.length - 2 : textForHistory.length;
+    const userItem = await addImageTurnMessage('user',textForHistory,meta,!!decoded);
+    if (cancelDraw && !fileReply) {
+      try {
+        const matched = stopDrawingWish(store, original, workshop.nextWish(new Date()), new Date(userItem.time), workshop);
+        if (!matched) artwork.reason = '这次不画了。没有找到对应的待画任务。';
+        sendVisible('child-workshop-changed');
+      } catch (err) { artwork.reason = '这次不画了，但没能完整保存取消状态：' + err.message; }
+    }
+    return { before, previousInteraction, textForHistory, userItem };
+  }
+
+  async function openUserTurn(payload) {
+    const input = parseTurnInput(payload);
+    const media = await prepareMedia(payload,input);
+    const route = await routeTurn(payload,input,media);
+    const saved = await recordInput(input,media,route.attachmentText);
+    const { plan, decision, timed, localReply, directDraw, drawText, ...fields } = route;
+    const { artwork, imgCfg, initialVision, initialFileRoute } = media;
+    const { clean, withImage } = input;
+    const drawRequested = directDraw || !!plan?.drawing;
+    const reminder = timed || localReply || artwork || plan || decision?.keys?.includes('reminder') ||
+      (imgCfg.drawMode === 'pixel' && drawRequested) ? null : maybeParseReminder(clean);
+    return { ...saved, ...fields, clean:drawText || clean, withImage, decoded:media.visionOn ? media.decoded : null,
+      imgCfg, plan, decision, reminder, artwork, localReply, timed, drawRequested, initialVision, initialFileRoute };
+  }
+
+  async function removeUnlinkedTurnImage(rel) {
+    if (!rel || store.locked || store.history.messages.some(m => m?.image === rel)) return;
+    try {
+      const file = storedImagePath(path.join(store.dir, '图片'), rel);
+      await fs.promises.unlink(file);
+    } catch (err) {
+      if (err.code !== 'ENOENT') console.log('[图片] 未能清理失败轮次的图片：' + err.message);
+    }
+  }
+
+  async function addImageTurnMessage(role, text, meta, ownsImage) {
+    try { return await store.addChatMessage(role, text, meta); }
+    catch (err) {
+      if (ownsImage) await removeUnlinkedTurnImage(meta?.image);
+      throw err;
+    }
+  }
+
+  // 回复失败且没有保留部分回复时，恢复本轮之前的计数、心情及交互时间。
+  async function rollbackTurn(userItem, before) {
+    if (!store.history.messages.includes(userItem)) return;
+    store._withRollback(['history','emotion'], () => {
+      store._undoChatAppend(userItem,before);
+      store.saveHistory();
+      store.saveEmotion();
+    });
+    if (userItem.image?.startsWith('图片/看-')) await removeUnlinkedTurnImage(userItem.image);
+  }
+
+  return { openUserTurn, rollbackTurn, executeSuggestion, saveChatReminder };
+}
+
+module.exports = { createChatInput };

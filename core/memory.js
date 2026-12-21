@@ -979,8 +979,7 @@ class MemoryStore {
       // 极短的助手回复（"好""可以""是吗"）多半是功能测试时的一问一答。留在窗口里，
       // 模型会把它当成"我平时就这么说话"的范例，越学越短——这是自我强化的循环。
       // 只影响这次喂给模型的内容，不改历史，用户翻记录仍能看到原文。
-      const plain = String(m.content || '').trim();
-      if (m.role === 'assistant' && !m.image && plain.length <= 2 && tail.length > 0) continue;
+      if (m.role === 'assistant' && !m.image && tail.length && String(m.content || '').trim().length <= 2) continue;
       const content = m.role === 'assistant' && generatedImagePath(m.image)
         ? '【我发出的画' + (m.drawingSubject ? '，画题：' + String(m.drawingSubject).slice(0, 100) : '') + '】' + (m.content || '')
         : m.role === 'user' && m !== current
@@ -1017,18 +1016,26 @@ class MemoryStore {
 // 优先保留不同日期的代表消息；最多六个时间点，最新输入和附件都保留原样。
 function historyClock(times, now, budget) {
   if (budget <= 0) return '';
+  const limit = 6;
   const labels = [], sameDay = [], days = new Set();
   for (let i = times.length - 1; i >= 0; i--) {
     const date = recordedDate(times[i], now);
     if (!date) continue;
     const day = localDateKey(date);
+    // 新日期优先，重复日期只需留够候补，最终最多取六条。
+    const duplicate = days.has(day);
+    if (duplicate && labels.length + sameDay.length >= limit) continue;
     const label = '倒数' + (times.length - i) + ' ' + localMinute(date);
-    (days.has(day) ? sameDay : labels).push(label);
-    days.add(day);
+    if (duplicate) sameDay.push(label);
+    else {
+      labels.push(label);
+      days.add(day);
+      if (labels.length === limit) break;
+    }
   }
   let line = '\n【对话本地起始时间，连续发言合并时取第一句】';
   let count = 0;
-  for (const label of labels.concat(sameDay).slice(0, 6)) {
+  for (const label of labels.concat(sameDay).slice(0, limit)) {
     const next = line + (count ? '；' : '') + label;
     if (estimateTokens(next) > budget) break;
     line = next;
