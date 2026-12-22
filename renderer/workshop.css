@@ -9,6 +9,25 @@
 .workshop-box p, .workshop-box label { font-size: 13px; }
 #workshop-status { min-height: 1.3em; color: #f2c98a; margin: 8px 0; overflow-wrap: anywhere; }
 .workshop-list { display: grid; gap: 7px; }
+#room-story { display:grid; gap:10px; min-width:0; grid-template-columns:minmax(0,1fr); }
+#room-story.hidden { display:none; }
+#room-story .story-tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; }
+#room-story .story-dot::after { content:' •'; color:#f8c083; }
+#room-story .wish-card { padding:14px; display:grid; gap:10px; min-width:0; grid-template-columns:minmax(0,1fr); border-radius:12px; overflow-wrap:anywhere; }
+#room-story .wish-card:first-of-type { border-color:#685543; }
+#room-story strong { color:#ffdb9d; font-size:15px; }
+#room-story .story-note { color:#c1c5d8; margin:0; line-height:1.65; }
+#room-story .story-page { max-height:34vh; overflow:auto; padding:15px; background:#292b39; color:#ede2cf; font:16px/1.85 "Microsoft YaHei",sans-serif; border-radius:8px; }
+#room-story input:not([type=checkbox]), #room-story textarea, #room-story select { max-width:100%; box-sizing:border-box; min-width:0; padding:8px; background:#161925; color:#e0e3f1; border:1px solid #454962; border-radius:7px; font:inherit; font-size:13px; }
+#room-story input[type=number] {width:72px}
+#room-story textarea {resize:vertical;}
+#room-story small { color:#98bfb7; }
+#room-story progress { width:140px; accent-color:#efbe82; }
+#room-story summary { color:#f2c98a; cursor:pointer; }
+#room-story .story-picture { width:calc(50% - 5px); max-width:180px; aspect-ratio:1; object-fit:contain; background:#161925; image-rendering:pixelated; border-radius:6px; }
+#room-story [aria-pressed=true] { box-shadow:inset 0 -2px #f1bf83; }
+#room-story[aria-busy=true] { opacity:.7; pointer-events:none; }
+#room-story .mini {white-space:normal;overflow-wrap:anywhere;}
 .wish-card { padding: 9px 11px; background: #20222f; border: 1px solid #34364b; border-radius: 8px; }
 .wish-card > .workshop-row { justify-content: space-between; }
 .wish-card p { color: #adb3c9; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
@@ -69,6 +88,10 @@
 }
 .workshop-tabs { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 5px; }
 .workshop-tabs .mini { padding: 4px; }
+.workshop-box .workshop-tabs.hidden,.workshop-heading button.hidden {display:none;}
+.workshop-heading [data-room=story] {color:#f2c98a; border-color:#725c51;}
+#room-story .workshop-row {font-size:13px;}
+#room-story .wish-card > div:not(.workshop-row) > input {margin:10px 0; width:100%;}
 .wish-card .wish-progress { color: #a2b7ce; font-size: 12px; }
 #room-living { font-size: 13px; line-height: 1.65; color: #c7cce0; }
 .day-cover {

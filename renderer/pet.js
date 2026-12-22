@@ -25,6 +25,16 @@ for (const action of ['open','later']) {
   });
 }
 window.child.onPetNote(showPaper);
+let artTimer;
+const art=document.getElementById('pet-art');
+window.child.onPetArt(src=>{
+  if(down || !src) return;
+  clearTimeout(artTimer);
+  art.src=src;
+  art.hidden=false;
+  pet.classList.add('art-arrival');
+  artTimer=setTimeout(()=>{art.hidden=true;art.removeAttribute('src');pet.classList.remove('art-arrival');},8500);
+});
 
 let images = {};
 let current = 'idle';
@@ -48,6 +58,7 @@ async function loadAssets() {
 }
 
 function show(expr) {
+  delete pet.dataset.pose;
   current = expr || 'idle';
   const item = images[current] || images.idle;
   if (item && pet.getAttribute('src') !== item.dataUrl) pet.setAttribute('src', item.dataUrl);
@@ -156,7 +167,13 @@ setInterval(async () => {
     if (assetsSig && st.assetsSig && st.assetsSig !== assetsSig) { await loadAssets(); return; }
     if (exprOverride) return;
     if (st.expression && st.expression !== current) show(st.expression);
+    else if(st.gestures && !down && !paperId && !document.hidden && !pet.classList.contains('dragging')) {
+      const hour=new Date().getHours();
+      pet.dataset.pose=hour>=22 || hour<7?'nap':Math.random()<.5?'peek':'stretch';
+    }
   } catch (e) { /* 忽略 */ }
 }, 30000);
 
+pet.addEventListener('animationend',()=>{delete pet.dataset.pose;});
+pet.addEventListener('pointerdown',()=>{delete pet.dataset.pose;});
 loadAssets();

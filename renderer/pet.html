@@ -17,6 +17,18 @@
       animation: breathe 4s ease-in-out infinite;
     }
     #pet.pop { animation: pet-pop .3s ease; }
+    #pet-art {position:absolute;left:32%;bottom:5%;width:34%;aspect-ratio:1;object-fit:contain;pointer-events:none;background:#ffedc9;border:3px solid #ffedc9;border-radius:3px;box-shadow:0 3px 6px #29192766;image-rendering:pixelated;transform:rotate(-7deg)}
+    @media (prefers-reduced-motion:no-preference) {
+      #pet.art-arrival {animation:arrival 1.1s ease-out;}
+      #pet.art-arrival + #pet-art {animation:arrival 1.1s ease-out;}
+      @keyframes arrival {0%{transform:translateX(55%) scale(.8)}35%{transform:translate(20%,-5%) rotate(6deg)}65%{transform:translateX(5%) rotate(-5deg)}85%{transform:translateY(-3%)}}
+      #pet[data-pose="stretch"] {animation:stretch 2.8s ease-in-out;transform-origin:50% 90%}
+      #pet[data-pose="peek"] {animation:peek 3.6s ease-in-out;transform-origin:50% 85%}
+      #pet[data-pose="nap"] {animation:nap 4s ease-in-out;transform-origin:50% 90%}
+      @keyframes stretch {40%,60%{transform:scale(.93,1.04) translateY(-2%)}}
+      @keyframes peek {30%{transform:translateX(-5%) rotate(-7deg)}70%{transform:translateX(5%) rotate(6deg)}}
+      @keyframes nap {35%,70%{transform:translateY(3%) scale(1.02,.9) rotate(3deg)}}
+    }
     /* 注意：dragging 必须写在 pop 之后。两者权重相同，后写的胜出；
        否则拖动时一旦播 pop（换表情/轮询触发），animation:none 会被盖掉，小人在手里自己放大 */
     #pet.dragging { cursor: grabbing; animation: none; }
@@ -41,6 +53,7 @@
 </head>
 <body>
   <img id="pet" alt="" draggable="false">
+  <img id="pet-art" alt="新画" hidden>
   <aside id="pet-note" aria-label="它留的纸条" hidden>
     <p id="pet-note-text"></p>
     <div class="pet-note-actions">

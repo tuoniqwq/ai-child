@@ -1,6 +1,6 @@
 {
   "name": "ai-child",
-  "version": "0.11.2",
+  "version": "0.12.0",
   "description": "AI 孩子 - 会聊天、会成长的桌面伙伴",
   "main": "main.js"
 }

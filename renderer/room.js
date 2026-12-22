@@ -46,7 +46,7 @@ function drawRoomAction(canvas,pose) {
   return true;
 }
 
-function drawRoom(items, now = new Date()) {
+function drawRoom(items, now = new Date(), weather='clear', art) {
   const scene = document.getElementById('room-scene');
   const ctx = scene.getContext('2d');
   const light = roomLight(now);
@@ -98,7 +98,17 @@ function drawRoom(items, now = new Date()) {
   rect('#f6c48d',15,67,33,3);
 
   drawRoomLight(ctx, rect, light);
-  drawRoomWindow(ctx, rect, light);
+  weather=roomWeather(now,weather);
+  drawRoomWindow(ctx, rect, light,weather,now.getMinutes());
+  if(art) {
+    ctx.imageSmoothingEnabled=false;
+    rect('#523848',170,15,34,34);
+    rect('#e1a66c',172,17,30,30);
+    rect('#fff1ce',174,19,26,26);
+    const ratio=24/Math.max(art.naturalWidth,art.naturalHeight);
+    const w=Math.max(1,Math.round(art.naturalWidth*ratio)),h=Math.max(1,Math.round(art.naturalHeight*ratio));
+    ctx.drawImage(art,187-Math.ceil(w/2),32-Math.ceil(h/2),w,h);
+  }
   drawWallClock(rect, now);
 
   for (const { id, slot } of [...items].sort((a,b) => furniturePositions[a.slot][1]-furniturePositions[b.slot][1])) {

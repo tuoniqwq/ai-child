@@ -57,7 +57,7 @@ function drawWallClock(rect, now) {
   rect('#bd684f',x,y,1,1);
 }
 
-function drawRoomWindow(ctx, rect, light) {
+function drawRoomWindow(ctx, rect, light,weather,minute) {
   rect('#4a344a',62,11,68,45);
   rect('#ebb486',65,13,62,40);
   const sky = ctx.createLinearGradient(0,16,0,44);
@@ -95,6 +95,16 @@ function drawRoomWindow(ctx, rect, light) {
     rect(light.trees,x,y,5,7);
     rect(light.trees,x+1,y-1,3,1);
     rect(light.night ? '#ffd388' : light.horizon,x+1,y+2,1,2);
+  }
+  if(weather==='snow' || weather==='rain') {
+    const snow=weather==='snow';
+    rect('rgba(83,99,146,.23)',68,16,56,34);
+    for(let i=0;i<26;i++) {
+      const x=70+(i*17+minute*3)%51,y=17+(i*i*7+i*5+minute*7)%29;
+      rect(snow?'#fffde9':'#a6d5ed',x,y,1,snow?1:3);
+      if(i%3===0) rect(snow?'#e8ebfa':'#92bddf',x-1,y+(snow?0:2),1,1);
+    }
+    if(snow) rect('#f7efef',68,48,56,2);
   }
   rect('#e7b68b',94,16,3,34);
   rect('#f1c697',68,33,56,2);

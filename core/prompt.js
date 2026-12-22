@@ -210,6 +210,7 @@ function buildIdentityLines(store, opts) {
   const lines = [
     '你是这个程序里正在长大的孩子，平时和陪伴你的人说话。沿用你们熟悉的相处方式，也可以实实在在帮他做他问的事。',
     ...roomFacts,
+    ...require('./story').promptLines(store,opts.now),
     ...capabilityLines(store,opts.now,{text,question:opts.question,vision:opts.vision}),
     '',
     '【你的自我认知】（这是你自己逐渐写下的，不是别人给你贴的标签）',
@@ -403,7 +404,7 @@ function buildReflectPrompt(store, now = new Date(), budget = backgroundPromptBu
     '{',
     '  "traitsAdded": ["新增的性格特质，最多2个，是这次对话让你长出来的东西"],',
     '  "speechStyle": "只记录多轮中反复出现的具体用词、称呼或句子长短。一两句就够，没观察到稳定变化就用空字符串。",',
-    '  "selfNote": "这次对话后想对自己说的话，一两句",',
+    '  "selfNote": "核对有没有答非所问、重复、报错时间、没有兑现却说完成。给下次的自己一条具体改进或成长感想，不编造问题",',
     '  "newMemories": [{"content": "值得记住的事，一条一句话", "importance": 1到5}],',
     '  "profileNotes": ["关于他的稳定信息：作息、喜恶、雷区、怎么称呼他——只写这次新了解到的，没有给空数组"],',
     '  "eventsAdded": [{"date": "YYYY-MM-DD（今天的事就写今天）", "text": "值得记一辈子的关键时刻，一句话"}],',

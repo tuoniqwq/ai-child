@@ -53,7 +53,17 @@ function createChatCommands(store, attachmentCharCap, workshop) {
     const activity=comfort.enabled(store,'room') && store.emotion.life?.room;
     if(comfort.fresh(activity,new Date(),8) && /^(?:(?:你|你自己|现在|刚才|这会儿|此刻|正在|又|都|正|呀|呢|[，,\s]){0,10})在(?:你的小屋|你的房间|小屋|房间)(?:里|中|现在|正|在|又|都|\s){0,5}(?:干嘛|做什么|干什么)/.test(clean))
       return {localReply:'我'+comfort.clean(activity.text)+'。',localProvider:'本机小屋'};
-    const room = localRoomAnswer(clean, store.workshopRoom, store.workshopPlant);
+    let room = localRoomAnswer(clean, store.workshopRoom, store.workshopPlant);
+    if(store.story && (room.includes('地板') || /^(?:你|你的)?(?:小屋|房间)(?:的|里)?窗外(?:是|在|什么|天气|下|有)/.test(clean))) {
+      const sky=require('./room-time').roomWeather(new Date(),store.story.weather);
+      room+='小屋窗外'+({snow:'飘着雪',rain:'下着雨',clear:'是晴天'}[sky])+'，是模拟的天气。';
+      if(store.story.frame) room+='墙上还挂着一幅收藏画。';
+    }
+    if(store.story && /^(?:你|你的|你有|有什么|最近的)?(?:长期计划|画画计划|行动计划)(?:是什么|有哪些|怎么样了|进度)?[呀呢？?。]*$/u.test(clean)) {
+      const labels={draw:'排队等画',research:'等着查资料',done:'已交付',failed:'上次没办成',cancelled:'已取消'};
+      const states=store.story.plans.slice(0,5).map(p=>'「'+p.subject+'」'+(p.paused?'已暂停':labels[p.stage]));
+      room=states.length?states.join('，')+'。':'还没安排。可以在「小屋 → 故事 → 计划」里一起选画题。';
+    }
     return room ? { localReply:room, localProvider:'本机小屋' } : {};
   }
 

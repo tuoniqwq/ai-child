@@ -112,7 +112,7 @@ function packForExport(store) {
     app: PACK_APP,
     version: PACK_VERSION,
     exportedAt: new Date().toISOString(),
-    note: 'AI 孩子的记忆包，请用 0.10.41 或更新版本导入。图片文件需要另行复制，服务商钥匙需要重新填写。',
+    note: 'AI 孩子的记忆包。含故事时请用 0.12.0 或更新版本导入。可能含未拆信件、暗号和读物，请妥善保管。图片文件需要另行复制，服务商钥匙需要重新填写。',
     files
   };
   const checked = validatePack(pack);
@@ -263,6 +263,15 @@ function preparePack(store, obj) {
     work = fs.mkdtempSync(path.join(store.dir, '.import-work-'));
     const files = [];
     const writes = new Map(checked.files.map(n => [n, obj.files[n]]));
+    if(writes.has(WORKSHOP_FILE)) {
+      const home=readPackEntry(obj,WORKSHOP_FILE);
+      if(home.story) {
+        const ids=new Set();
+        for(const p of home.story.plans) if(['research','draw'].includes(p.stage)) {p.paused=true;ids.add(p.id);}
+        for(const w of home.wishes) if(ids.has(w.id)) w.pausedUntil=8640000000000000;
+        writes.set(WORKSHOP_FILE,JSON.stringify(home));
+      }
+    }
     if (writes.has('diary.json')) {
       const voices = writes.has('monologue.json') ? readPackEntry(obj,'monologue.json') : store.monologue;
       for (const [name,text] of diaryFiles(readPackEntry(obj,'diary.json'),voices)) writes.set(name,text);

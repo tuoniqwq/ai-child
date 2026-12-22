@@ -48,7 +48,7 @@ function recoverList(items, valid, identity) {
 function validWorkshop(value) {
   if (!value || !Array.isArray(value.wishes) || !Array.isArray(value.editions)) return false;
   const { plant, wishes, editions, topics, room } = value;
-  return validPlant(plant) && validRoom(room) && (value.autoWater===undefined || typeof value.autoWater==='boolean') &&
+  return require('./story').valid(value.story) && validPlant(plant) && validRoom(room) && (value.autoWater===undefined || typeof value.autoWater==='boolean') &&
     recoverList(wishes, validWish, 'id').length === wishes.length &&
     recoverList(editions, validEdition, 'image').length === editions.length &&
     (topics === undefined || (Array.isArray(topics) && topics.length <= 50 &&
@@ -60,6 +60,7 @@ function loadWorkshop(store) {
   const source = { ...defaults, ...store._load(WORKSHOP_FILE, defaults) };
   if (validWorkshop(source)) return source;
   const repaired = { ...source, autoWater:source.autoWater===true,
+    story:require('./story').valid(source.story)?source.story:undefined,
     plant: validPlant(source.plant) ? source.plant : null, room: validRoom(source.room) ? source.room : null,
     wishes:recoverList(source.wishes, validWish, 'id'), editions:recoverList(source.editions, validEdition, 'image'),
     topics:recoverList(source.topics, validTopic, 'id').slice(0,50)
@@ -125,6 +126,7 @@ class Workshop {
   }
 
   publish() {
+    this.store.story=this.state.story;
     this.store.workshopRoom=this.state.room;
     this.store.workshopPlant=this.state.plant;
     this.store.workshopWishes=this.state.wishes;
@@ -229,7 +231,8 @@ class Workshop {
     };
     const queued=[this.store.emotion.undeliveredDrawing,...(Array.isArray(this.store.emotion.pausedDrawings)?this.store.emotion.pausedDrawings:[])];
     const wishes=this.state.wishes.filter(w=>w.status==='finished' || visible(w)).map(withPause).map(w=>({
-      ...w,awaitingDelivery:w.status!=='finished' && queued.some(d=>d && validDrawing(d.rel) &&
+      ...w,...(this.state.story?.plans.some(p=>p.id===w.id && p.stage==='draw')?{planActive:true}:{}),
+      awaitingDelivery:w.status!=='finished' && queued.some(d=>d && validDrawing(d.rel) &&
         (d.wishId===w.id || (Date.parse(d.started)>=Date.parse(w.time) && subjectKey(d.subject)===subjectKey(w.subject))))
     }));
     return { wishes,
@@ -251,6 +254,7 @@ class Workshop {
   }
 
   unpin(id) {
+    if(this.state.story?.plans.some(p=>p.id===id && p.stage==='draw')) throw Error('请先在「故事 → 计划」里取消这项计划');
     this.commit({ ...this.state, wishes:this.state.wishes.filter(w => w.id !== id) });
     return this.getWishes();
   }

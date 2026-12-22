@@ -283,6 +283,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
 
   // 它自己想画（每天有上限，且要空闲够久）
   function keepDrawingForDelivery(drawn, subject, started, wishId) {
+    if(wishId && store.workshopWishes?.some(w=>w.id===wishId && w.cancelledAt)) return null;
     if (drawingStopped(store, subject, started.toISOString(), new Date(), false)) return null;
     const text = drawn.caption || '我刚画了一张。';
     drawn.subject = subject;
@@ -304,6 +305,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     const queue = [emotion.undeliveredDrawing,...paused].filter(Boolean);
     const deferred = new Set();
     const kept = queue.filter(item=>{
+      if(item.wishId && store.workshopWishes?.some(w=>w.id===item.wishId && w.cancelledAt)) return false;
       if (drawingStopped(store,item.subject,item.started,now,false)) return false;
       try {
         const file = storedImagePath(path.join(store.dir,'图片'),item.rel);
@@ -316,7 +318,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
         return true;
       }
     });
-    const index = kept.findIndex(item=>!deferred.has(item) && !drawingStopped(store,item.subject,item.started,now));
+    const index = kept.findIndex(item=>!deferred.has(item) && !store.story?.plans.some(p=>p.id===item.wishId && p.paused) && !drawingStopped(store,item.subject,item.started,now));
     if (index>0) kept.unshift(...kept.splice(index,1));
     if (index>0 || kept.length!==queue.length || kept[0]!==emotion.undeliveredDrawing || emotion.pausedDrawings && !Array.isArray(emotion.pausedDrawings)) {
       emotion.undeliveredDrawing=kept[0];
@@ -351,6 +353,8 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     let attempted=false;
     const countAttempt = () => {
       const current = imageCfg();
+      if(wishId && store.workshopWishes?.some(w=>w.id===wishId && (w.cancelledAt || w.pausedUntil>Date.now() || w.status==='finished')))
+        throw new Error('这项绘画计划已暂停或结束');
       if (store.locked || !store.settings.proactive || !current.enabled || !current.autonomous ||
           inQuietHours(store.settings.quiet) || store.emotion.lastInteraction !== last) throw new Error('自主画图已取消');
       const date = localDateKey(new Date());

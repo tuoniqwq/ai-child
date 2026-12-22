@@ -297,6 +297,9 @@ function markSharedFile(store, key) {
 }
 
 function blockedCueReason(store,hooks,cue) {
+  const planId=cue?.planId || cue?.drawn?.wishId;
+  if(planId && (store.story?.plans.some(p=>p.id===planId && (p.paused || p.stage==='cancelled')) ||
+    store.workshopWishes?.some(w=>w.id===planId && w.cancelledAt))) return '这项计划已暂停或取消';
   if (cue?.type==='recollection' && (!canUse(store,'recall') || !canUse(store,'outreach'))) return '回忆或主动选题已关闭';
   if (cue?.type === 'file' && !hooks.fileStillAllowed?.(cue)) return '文件授权已变动';
   if (cue?.type === 'web' && (!(store.settings.web?.enabled && store.settings.web.autonomous) ||

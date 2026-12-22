@@ -59,7 +59,8 @@ function capabilityLines(store,now,{question=false,text='',vision=false,proactiv
   const lines=[
     '【当前能力】'+[draw,sight,internet,'主动联系'+contact,'日记'+(s.diary?.enabled?'已开':'已关')].join('、')+'。',
     '可查本机时间、记忆与承诺、待办和一次性提醒。可读手选附件'+(named?'、按文件名查双重授权范围。':'，未配置点名读取。'),
-    '小屋有想做的事、小花盆、一起画、续聊便签、房间和生活手记。「成长」可看本地相册。'
+    '小屋有想做的事、小花盆、一起画、续聊便签、房间和生活手记。「成长」可看本地相册。',
+    '小屋的「故事」可以查成长和纠错、启动或暂停画画计划、重画旧作、挂画、收藏、设暗号、封存信、分章读书和导出月册。操作需在故事页完成，不能声称已替对方执行。'
   ];
   const room=comfort.enabled(store,'room');
   const state=k=>comfort.enabled(store,k)?(comfort.canUse(store,k)?'开':'预算已用完'):'关';

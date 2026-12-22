@@ -24,6 +24,15 @@
     openModal('workshop-modal');
     activeTab = name;
     const turn = ++revision;
+    const story=name==='story';
+    $('workshop-title').textContent=story?'我们的故事':'小屋';
+    $('story-back').classList.toggle('hidden',!story);
+    modal.querySelector('.workshop-tabs').classList.toggle('hidden',story);
+    modal.querySelector('[data-room=story]').classList.toggle('hidden',story);
+    if(story) $('story-back').focus();
+    if(!story) api.story('notice').then(text=>{
+      if(turn===revision) modal.querySelector('[data-room=story]').textContent=text?'故事 · '+text:'我们的故事';
+    }).catch(()=>{});
     for (const tab of modal.querySelectorAll('[data-room]')) {
       tab.setAttribute('aria-pressed', String(tab.dataset.room === name));
       $('room-' + tab.dataset.room).classList.toggle('hidden', tab.dataset.room !== name);
@@ -33,6 +42,7 @@
     try {
       if (name === 'wishes') await refreshWishes(turn);
       if (name === 'living') await journal.showLife(()=>currentTab(turn,name));
+      if (name === 'story') await storyDesk.open(()=>currentTab(turn,name));
       if (name === 'plant') {
         const plant = await api.plant();
         if (turn === revision && visible()) renderPlant(plant);
@@ -61,6 +71,7 @@
     if (visible() && activeTab==='paint' && !$('paint-idea').value) $('paint-idea').value=idea;
   });
   $('workshop-close').addEventListener('click', hide);
+  $('story-back').addEventListener('click',()=>{show('wishes');modal.querySelector('[data-room=story]').focus();});
   modal.addEventListener('click', e => { if (e.target === modal) hide(); });
   for (const tab of modal.querySelectorAll('[data-room]')) tab.addEventListener('click', () => show(tab.dataset.room));
   document.addEventListener('keydown', e => {
@@ -92,7 +103,8 @@
     if (pinned || paused) {
       const label = document.createElement('span');
       label.className = 'wish-status';
-      label.textContent = paused ? '已暂停，到 ' + new Date(item.pausedUntil).toLocaleString('zh-CN') + ' 恢复' :
+      label.textContent = paused && item.pausedUntil===8640000000000000 ? '故事计划已暂停' :
+        paused ? '已暂停，到 ' + new Date(item.pausedUntil).toLocaleString('zh-CN') + ' 恢复' :
         item.awaitingDelivery ? '已画好，等待发送' : stateLabel[item.status];
       head.appendChild(label);
     }
@@ -115,14 +127,15 @@
     actions.className = 'workshop-row';
     if (!pinned) actions.append(control('钉住', async () => changePin(item.id,true)));
     else {
-      if (item.status !== 'finished' && !item.awaitingDelivery) actions.append(control('画这张', () => {
+      if (item.status !== 'finished' && !item.awaitingDelivery && !paused) actions.append(control('画这张', () => {
         if (sendBtn.disabled || readingAttachment || readingImage) { tell('请等当前聊天或附件准备结束。'); return; }
         if (!settings?.image?.enabled) { tell('请先在设置里开启画图。'); return; }
         hide();
         send('画图：' + item.subject);
       }));
       else if (isPixelDrawing(item.image)) actions.append(control('一起画', () => show('paint',item.image)));
-      actions.append(control('取消钉住', async () => changePin(item.id,false)));
+      if(item.planActive) actions.append(control('管理计划',()=>show('story')));
+      else actions.append(control('取消钉住', async () => changePin(item.id,false)));
     }
     row.append(actions);
     if (item.image) {
@@ -244,7 +257,7 @@
     clearTimeout(roomTimer);
     if (!confirmedRoom || !visible() || activeTab !== 'home' || document.hidden) return;
     const now = new Date();
-    drawRoom(confirmedRoom.room.items, now);
+    drawRoom(confirmedRoom.room.items, now, confirmedRoom.weather, confirmedRoom.art);
     roomTimer = setTimeout(refreshRoomScene, 60000 - (now.getSeconds()*1000 + now.getMilliseconds()));
   }
   document.addEventListener('visibilitychange', refreshRoomScene);
@@ -330,6 +343,15 @@
     try {
       const result = await task;
       confirmedRoom = result;
+      if(result.frame) {
+        window.child.readImage(result.frame,{thumb:true}).then(async pic=>{
+          if(!pic.ok || confirmedRoom!==result) return;
+          const art=new Image();
+          art.src=pic.dataUrl;
+          await art.decode();
+          if(confirmedRoom===result) { result.art=art;refreshRoomScene(); }
+        }).catch(()=>{});
+      }
       if (!currentTab(turn,'home')) return;
       renderFurniture(result);
       tell(result.message || '每天来房间看看，会添 8 个房间零钱。');

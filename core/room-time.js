@@ -5,4 +5,10 @@ function roomTime(now) {
   return {hour, night, label:night ? '星夜' : hour < 8 ? '晨光' : hour < 17 ? '白昼' : '晚霞'};
 }
 
-if (typeof module !== 'undefined') module.exports = {roomTime};
+function roomWeather(now,mode='season') {
+  if(mode!=='season') return mode;
+  const day=Math.floor(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())/86400000);
+  return (day*17+Math.floor(now.getHours()/6))%7<2 ?
+    ([11,0,1].includes(now.getMonth())?'snow':'rain'):'clear';
+}
+if (typeof module !== 'undefined') module.exports = {roomTime,roomWeather};

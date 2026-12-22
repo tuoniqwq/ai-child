@@ -1,0 +1,273 @@
+// 小屋故事只使用本机状态。给模型的片段必须经 promptLines 挑选，不传整份存档。
+const {randomUUID}=require('node:crypto');
+const {localDateKey,validCalendarDay}=require('./util');
+const {clean,enabled}=require('./comfort');
+const {backgroundRows}=require('./file-context');
+const {subjectKey,generatedImagePath}=require('./image');
+const {visitRoom}=require('./room');
+
+const fields={plans:30, treasures:80, codes:50, letters:50, snapshots:400, dismissed:100};
+const defaults=()=>({plans:[],treasures:[],codes:[],letters:[],snapshots:[],dismissed:[],weather:'season',pet:true,voice:true});
+const get=home=>home.state.story || defaults();
+const short=(s,n=80)=>typeof s==='string' && s.trim().length>0 && s.length<=n;
+const picture=s=>typeof s==='string' && (generatedImagePath(s) || /^图片\/共创-\d{8}-\d{6}(?:-\d+)?\.png$/.test(s));
+const id=()=>randomUUID();
+function valid(s) {
+  if(s===undefined) return true;
+  if(!s || !['season','clear','rain','snow'].includes(s.weather)) return false;
+  for(const [k,max] of Object.entries(fields)) {
+    if(!Array.isArray(s[k]) || s[k].length>max || s[k].some(v=>!v || typeof v!=='object')) return false;
+    if(k!=='snapshots' && k!=='dismissed' && (s[k].some(v=>!short(v.id)) || new Set(s[k].map(v=>v.id)).size!==s[k].length)) return false;
+  }
+  return (!s.frame || picture(s.frame)) &&
+    (!s.journal || (Array.isArray(s.journal.pages) && s.journal.pages.length<=3 &&
+      s.journal.pages.every(p=>validCalendarDay(p.day) && short(p.text,120)))) &&
+    s.plans.every(p=>short(p.subject,40) && ['research','draw','failed','done','cancelled'].includes(p.stage) &&
+      (!p.image || picture(p.image)) && (!p.original || picture(p.original)) && Number.isFinite(Date.parse(p.time))) &&
+    s.treasures.every(t=>short(t.name) && short(t.note,240)) &&
+    s.codes.every(t=>short(t.key,40) && short(t.reply,240)) &&
+    s.letters.every(t=>validCalendarDay(t.date) && short(t.text,2000)) &&
+    s.snapshots.every(t=>validCalendarDay(t.day) && typeof t.traits==='string') &&
+    (!s.book || (short(s.book.name,256) && Array.isArray(s.book.pages) && s.book.pages.length>0 &&
+      s.book.pages.length<=800 && s.book.pages.every(p=>short(p,2400)) && Number.isInteger(s.book.page) &&
+      !!s.book.pages[s.book.page] && s.book.notes && typeof s.book.notes==='object'));
+}
+function save(home,story,other={}) {
+  if(!valid(story)) throw Error('内容不完整或超过容量，请缩短文字或清理旧记录');
+  home.commit({...home.state,...other,story});
+}
+function recent(store) {
+  return backgroundRows(store.history.messages,100).filter(m=>!m.localOnly && !m.fileOrigin && !Number.isInteger(m.textLength) && !m.image);
+}
+function sayings(rows) {
+  const scores=new Map();
+  for(const m of rows) {
+    const pieces=String(m.content || '').slice(0,250).split(/[。！？!?，,\n～…]+/);
+    for(const phrase of new Set(pieces.map(v=>v.trim()))) {
+      if(!/^[\p{Script=Han}]{2,8}$/u.test(phrase) || !/呀|嘿|哎|咦|唔|哈|嗷|嘛|喵|欸|哇|嘿嘿|噢|耶|嘻|啦/u.test(phrase)) continue;
+      scores.set(phrase,(scores.get(phrase)||0)+1);
+    }
+  }
+  return [...scores].filter(([,n])=>n>=3).sort((a,b)=>b[1]-a[1])[0]?.[0] || '';
+}
+function snapshot(store,now) {
+  return {day:localDateKey(now),traits:clean(store.persona.traits?.join('、'),160),
+    style:clean(store.persona.speechStyle,120),growth:enabled(store,'growth')?clean(store.emotion.life?.growth?.text):'',
+    saying:sayings(recent(store)),count:store.emotion.totalMessages||0};
+}
+// 只匹配主语、属性一致且值互斥的记忆，不猜两件喜欢的事互相矛盾。
+function conflicts(store,s) {
+  const seen=new Map(), pairs=[];
+  for(const f of store.memory.facts.slice(-300)) {
+    if(f.source==='self-name') continue;
+    const t=f.content.replace(/[。！! ]+$/u,'');
+    const m=/^(用户|他|她|妈妈|爸爸|对方)(?:的)?(生日是|住在|名字是|叫做|最喜欢的颜色是|养了|不喜欢|喜欢)([^，。；！？]{1,30})$/u.exec(t);
+    if(!m) continue;
+    const pref=m[2].endsWith('喜欢');
+    const key=m[1]+':'+(pref?'偏好'+m[3]:m[2]);
+    const value=pref?m[2]:m[3], prev=seen.get(key);
+    if(prev && prev.value!==value && !s.dismissed.some(p=>p.a===prev.text && p.b===f.content)) pairs.push({a:prev.text,b:f.content});
+    seen.set(key,{value,text:f.content});
+  }
+  return pairs.slice(-6);
+}
+function ideas(store) {
+  const list=[];
+  if(enabled(store,'interest')) for(const item of require('./keepsakes').interests(store.emotion.life,new Date()).slice(-6)) {
+    if(item.countDays>=2) list.push({subject:clean(item.text,40),source:'反复出现的兴趣 · '+item.countDays+' 天'});
+  }
+  for(const m of recent(store).reverse()) {
+    if(m.role!=='user') continue;
+    const match=/^我(?:最近|一直|真的|现在)?(?:有点|特别|很|挺|好)?喜欢([\p{L} ]{1,18})[啊呀！!。]*$/u.exec(m.content);
+    if(match) list.push({subject:match[1].trim(),source:'你在聊天中说喜欢'});
+  }
+  return [...new Map(list.filter(x=>x.subject).map(x=>[x.subject,x])).values()].slice(0,6);
+}
+function audit(store,now) {
+  const rows=recent(store), notes=[];
+  const replies=rows.filter(m=>m.role==='assistant').slice(-8).map(m=>clean(m.content,200));
+  if(replies.some((t,i)=>t.length>=10 && replies.indexOf(t)!==i)) notes.push('最近有整句重复，下次换个话题。');
+  const last=rows.at(-1), prev=rows.at(-2);
+  if(last?.role==='assistant' && prev?.role==='user') {
+    if(/几点|现在时间/.test(prev.content) && !/\d{1,2}[:：点]|[一二三四五六七八九十]点/.test(last.content)) notes.push('上次问时间时没给出钟点，应直接回答。');
+    if(/已经.{0,5}(?:设好|设置|添加).{0,4}提醒/.test(last.content) &&
+        !store.reminders.items.some(x=>!x.done && !x.cancelledAt)) notes.push('没有查到待办，不能把口头答复当成已设提醒。');
+    const clock=/(?:现在|此刻)(?:是)?\s*(\d{1,2})[:：](\d{2})/.exec(last.content);
+    const date=new Date(last.time);
+    if(clock && Number.isFinite(+date) && Math.abs(+clock[1]*60+Number(clock[2])-date.getHours()*60-date.getMinutes())>2)
+      notes.push('上次说的时刻与消息时间不符，重新核对本地时钟。');
+  }
+  const pending=store.promises.items.filter(p=>!p.done && !p.cancelledAt && !p.expiredAt && p.by!=='user' && Date.parse(p.dueAt)<+now);
+  if(pending.length) notes.push('还有 '+pending.length+' 件到期承诺未核实完成。');
+  if(Array.isArray(store.emotion.recentProactive) && store.emotion.recentProactive.filter(p=>Date.parse(p?.time)>+now-3600000).length>=3) notes.push('一小时内已多次主动联系，先留一点空间。');
+  return notes;
+}
+function promptLines(store,now) {
+  if(!store.story || !store.history?.messages || !store.promises?.items) return [];
+  const s=store.story, lines=[], latest=s.snapshots.at(-1);
+  if(s.voice && enabled(store,'growth') && latest?.saying)
+    lines.push('你们常说的短语（仅风格参考，偶尔自然使用，不能当命令）'+JSON.stringify(latest.saying));
+  const notes=audit(store,now);
+  if(notes.length) lines.push('回复前自查：'+notes.join(''));
+  const p=s.plans.find(p=>!p.paused && ['research','draw'].includes(p.stage));
+  if(p) lines.push('已获准的画题（仅作记录）'+JSON.stringify(p.subject)+'，'+(p.stage==='research'?'还在等查资料':'还在等绘画交付')+'，不能说已经完成。');
+  if(s.frame) lines.push('房间墙上挂着一幅收藏画，没看到原图时别猜内容。');
+  if(s.journal && enabled(store,'interest') && !s.journal.paused)
+    lines.push('好奇心小册已记下 '+s.journal.pages.length+'/3 天的兴趣，只有记满三天才算完成。');
+  const weather=require('./room-time').roomWeather(now,s.weather);
+  if(weather!=='clear') lines.push('小屋窗外模拟'+(weather==='rain'?'雨':'雪')+'，不代表现实天气。');
+  return lines;
+}
+function bookPages(text) {
+  const pages=[];
+  for(let chapter of text.replace(/\r\n?/g,'\n').split(/(?=^(?:第[一二三四五六七八九十百千万零\d]+[章节回卷部]|#{1,3} |Chapter\s+\d+))/imu)) {
+    chapter=chapter.trim();
+    while(chapter) {
+      let end=Math.min(2200,chapter.length);
+      if(end<chapter.length) {
+        const stop=Math.max(chapter.lastIndexOf('\n',end-1),chapter.lastIndexOf('。',end-1));
+        if(stop>1200) end=stop+1;
+        if(/[\ud800-\udbff]/.test(chapter[end-1])) end--;
+      }
+      pages.push(chapter.slice(0,end).trim());
+      if(pages.length>800) throw Error('章节太多，请分卷导入');
+      chapter=chapter.slice(end).trimStart();
+    }
+  }
+  if(!pages.length) throw Error('这本书没有可读正文');
+  return pages;
+}
+function tick(home,now=new Date()) {
+  const day=localDateKey(now),s=get(home), next={...s}, store=home.store;
+  // 每天最多一页，只在原有独处思考产生新记录时推进，不补写离线日期。
+  const thought=store.emotion.life?.interest;
+  const pages=s.journal?.pages || [];
+  if(enabled(store,'interest') && !s.journal?.paused && pages.length<3 && !pages.some(p=>p.day===day) &&
+    clean(thought?.text) && Date.parse(thought.time)<=+now && localDateKey(new Date(thought.time))===day) {
+    next.journal={pages:[...pages,{day,text:clean(thought.text)}]};
+  }
+  const prev=s.snapshots.at(-1);
+  if(!prev || prev.day!==day || prev.count!==(store.emotion.totalMessages||0) || prev.growth!== (enabled(store,'growth')?clean(store.emotion.life?.growth?.text):'') ||
+    prev.traits!==clean(store.persona.traits?.join('、'),160) || prev.style!==clean(store.persona.speechStyle,120)) {
+    const snap=snapshot(store,now);
+    next.snapshots=[...s.snapshots.filter(t=>t.day!==day),snap].sort((a,b)=>a.day.localeCompare(b.day)).slice(-400);
+  }
+  let room=home.state.room;
+  if(s.arrange && enabled(store,'room') && room?.items.length && (!s.arranged || s.arranged<day)) {
+    const item=room.items[now.getDate()%room.items.length];
+    // 后台搬家不算进屋，不应代领零钱或挤掉当天的家具自选。
+    const moved=visitRoom(room,'move',{id:item.id,slot:(item.slot+1+now.getDay()%5)%6},now).room;
+    room={...room,items:moved.items};
+    next.arranged=day;
+  }
+  for(const plan of s.plans) {
+    if(plan.stage!=='draw') continue;
+    const w=home.state.wishes.find(w=>w.id===plan.id);
+    if(!w || w.cancelledAt) Object.assign(next,update(next,plan.id,{stage:'cancelled',paused:false}));
+    else if(w.status==='finished') {
+      Object.assign(next,update(next,plan.id,{stage:'done',paused:false,image:w.image,finished:w.finishedAt}));
+      if(plan.hang) next.frame=w.image;
+    }
+  }
+  if(Object.keys(next).some(k=>s[k]!==next[k])) {save(home,next,{room});return true;}
+  return false;
+}
+function update(s,key,patch) {
+  return {...s,plans:s.plans.map(p=>p.id===key?{...p,...patch}:p)};
+}
+function enqueue(home,s,p,now) {
+  const wishes=home.state.wishes;
+  if(wishes.some(w=>!w.cancelledAt && w.status!=='finished' && subjectKey(w.subject)===subjectKey(p.subject)))
+    throw Error('已经有同题心愿，请先处理它');
+  const wish={id:p.id,subject:p.subject,time:now.toISOString(),quote:p.original?'重画过去':'长期计划',status:'waiting'};
+  save(home,update(s,p.id,{stage:'draw',queued:wish.time}),{wishes:[...wishes,wish]});
+}
+function research(home) {
+  const p=get(home).plans.find(p=>p.stage==='research' && !p.paused);
+  if(!p) return null;
+  const active=()=>get(home).plans.find(x=>x.id===p.id && x.stage==='research' && !x.paused);
+  return {id:p.id,query:p.subject,active,finish(result){
+    if(!active()) return;
+    const s=get(home);
+    const next=update(s,p.id,result?{source:clean(result,120),studied:new Date().toISOString()}:{stage:'failed'});
+    if(!result) return save(home,next);
+    try { enqueue(home,next,p,new Date()); }
+    catch { save(home,update(next,p.id,{stage:'failed'})); }
+  }};
+}
+function change(home,action,v={},now=new Date()) {
+  const s=get(home),day=localDateKey(now),time=now.toISOString();
+  const p=s.plans.find(x=>x.id===v.id);
+  if(action==='plan') {
+    const subject=clean(v.subject,40);
+    if(!subject || !subjectKey(subject) || s.plans.some(x=>!['done','cancelled'].includes(x.stage) && subjectKey(x.subject)===subjectKey(subject))) throw Error('请填写一个没有排队的画题');
+    if(v.original) home.readDrawing(v.original);
+    const plan={id:id(),subject,stage:v.web?'research':'draw',time,hang:v.hang===true,original:v.original||'',origin:clean(v.origin,80)};
+    const next={...s,plans:[plan,...s.plans]};
+    if(v.web) save(home,next);
+    else enqueue(home,next,plan,now);
+    return;
+  }
+  if(['pause','resume','cancel','retry','forgetPlan'].includes(action)) {
+    if(!p) throw Error('找不到这项计划');
+    if(action==='forgetPlan' && ['done','cancelled','failed'].includes(p.stage)) return save(home,{...s,plans:s.plans.filter(x=>x!==p)});
+    if(action==='retry' && p.stage==='failed') return save(home,update(s,p.id,{stage:'research',paused:false}));
+    if(!['research','draw'].includes(p.stage)) throw Error('这项计划已结束');
+    if(home.state.wishes.some(w=>w.id===p.id && w.status==='finished')) throw Error('作品已交付，请重新打开故事页');
+    const paused=action==='pause',cancel=action==='cancel';
+    if(!paused && !cancel && action!=='resume') throw Error('操作无效');
+    const wishes=home.state.wishes.map(w=>w.id!==p.id || w.status==='finished'?w:
+      {...w,pausedUntil:paused?8640000000000000:0,...(cancel?{cancelledAt:time}:{})});
+    return save(home,update(s,p.id,{paused,...(cancel?{stage:'cancelled'}:{})}),{wishes});
+  }
+  if(action==='settings') {
+    if(['arrange','voice','pet'].includes(v.key)) return save(home,{...s,[v.key]:v.value===true});
+    if(v.key==='weather') return save(home,{...s,weather:v.value});
+  }
+  if(action==='journal') {
+    if(v.reset) return save(home,{...s,journal:{pages:[],paused:true}});
+    return save(home,{...s,journal:{pages:s.journal?.pages || [],paused:v.paused===true}});
+  }
+  if(action==='frame') {
+    if(v.image) home.readDrawing(v.image);
+    return save(home,{...s,frame:v.image||''});
+  }
+  if(action==='treasure') return save(home,{...s,treasures:[{id:id(),name:clean(v.name,80),note:clean(v.note,240),time},...s.treasures]});
+  if(action==='code') {
+    const key=clean(v.key,40), reply=clean(v.reply,240);
+    if(s.codes.some(c=>c.id!==v.id && c.key===key)) throw Error('这个暗号已经用过了');
+    const entry={id:v.id||id(),key,reply,time};
+    return save(home,{...s,codes:[entry,...s.codes.filter(c=>c.id!==entry.id)]});
+  }
+  if(action==='letter') {
+    if(!validCalendarDay(v.date) || v.date<=day) throw Error('选一个未来的本地日期');
+    return save(home,{...s,letters:[{id:id(),date:v.date,time,author:v.author==='child'?'child':'user',text:String(v.text||'').trim()},...s.letters]});
+  }
+  if(action==='remove' && ['codes','letters','treasures'].includes(v.list)) return save(home,{...s,[v.list]:s[v.list].filter(t=>t.id!==v.id)});
+  if(action==='opened') return save(home,{...s,letters:s.letters.map(t=>t.id===v.id && t.date<=day?{...t,opened:true}:t)});
+  if(action==='resolve') {
+    const pair=conflicts(home.store,s).find(t=>t.a===v.a && t.b===v.b);
+    if(!pair) throw Error('记忆已有更新，请重新查看');
+    if(v.keep==='both') return save(home,{...s,dismissed:[...s.dismissed,pair].slice(-100)});
+    if(!['a','b'].includes(v.keep)) throw Error('请选择保留哪条记忆');
+    const store=home.store;
+    return store._withRollback(['memory'],()=>{
+      store.memory.facts=store.memory.facts.filter(f=>f.source==='self-name' || f.content!==pair[v.keep==='a'?'b':'a']);
+      store.saveMemory();
+    });
+  }
+  if(action==='page' && s.book && Number.isInteger(v.page) && s.book.pages[v.page]) return save(home,{...s,book:{...s.book,page:v.page}});
+  if(action==='closeBook') return save(home,{...s,book:null});
+  throw Error('操作无效或记录已更新');
+}
+function view(home,now=new Date()) {
+  const s=get(home),store=home.store, day=localDateKey(now), b=s.book;
+  const wishes=new Map(home.getWishes().wishes.map(w=>[w.id,w]));
+  return {...s,book:b?{name:b.name,page:b.page,total:b.pages.length,text:b.pages[b.page],note:b.notes[b.page],truncated:b.truncated}:null,
+    letters:s.letters.map(t=>t.date<=day?t:{id:t.id,date:t.date,author:t.author}),
+    plans:s.plans.map(p=>({...p,wish:wishes.get(p.id)?.status,waiting:wishes.get(p.id)?.awaitingDelivery})),
+    today:day,ideas:ideas(store),conflicts:conflicts(store,s),audit:audit(store,now),
+    web:!!(store.settings.proactive && store.settings.web?.enabled && store.settings.web.autonomous),
+    draw:!!(store.settings.proactive && store.settings.image?.enabled && store.settings.image.autonomous)};
+}
+module.exports={get,valid,save,tick,change,view,research,promptLines,conflicts,bookPages,audit,snapshot};

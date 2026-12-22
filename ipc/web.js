@@ -172,7 +172,7 @@ function createWeb({ store, brain, askBox, notifyNote }) {
 
   // 它自己上网：只在长时间没人理、且它有一件具体想知道的事时才出去
   // 每天的次数把"选题"也算进去——不然每小时空想一次，一天能白花十几次请求
-  async function askWebTopic(now, canContinue) {
+  async function askWebTopic(now, canContinue, planned) {
     const today = localDateKey(now);
     const st = store.emotion.webAutonomous || { date: '', count: 0 };
     const used = st.date === today ? Number(st.count) || 0 : 0;
@@ -184,6 +184,7 @@ function createWeb({ store, brain, askBox, notifyNote }) {
     store.emotion.lastWebTry = now.toISOString();
     store.emotion.webAutonomous = { date: today, count: used + 1 };
     store.saveEmotion();
+    if(planned) return planned.query;
 
     let idea = null;
     try {
@@ -199,7 +200,7 @@ function createWeb({ store, brain, askBox, notifyNote }) {
   }
 
   let autonomousWebRequest = null;
-  async function tryAutonomousWeb(now) {
+  async function tryAutonomousWeb(now, planned) {
     const cfg = webRuntimeCfg();
     const revision = webPermissionRevision;
     if (!cfg.enabled || !cfg.autonomous) { console.log('[联网] 自己上网跳过：没开或没允许自主联网'); return null; }
@@ -210,14 +211,16 @@ function createWeb({ store, brain, askBox, notifyNote }) {
 
     const request = autonomousWebRequest = new AbortController();
     const timeout = setTimeout(()=>request.abort(),20000);
-    const canContinue = () => !request.signal.aborted && !store.locked && store.settings.proactive &&
+    const canContinue = () => (!planned || !!planned.active()) && !request.signal.aborted && !store.locked && store.settings.proactive &&
       store.settings.web.enabled && store.settings.web.autonomous && !inQuietHours(store.settings.quiet) &&
       store.emotion.lastInteraction === last;
     const options = { ...cfg, signal: request.signal };
+    let attempted=false;
     try {
-      const query = await askWebTopic(now, canContinue);
+      const query = await askWebTopic(now, canContinue,planned);
       if (!canContinue()) return null;
       if (!query) { console.log('[联网] 自己上网跳过：今天次数用完，或模型这次没有想到要查什么'); return null; }
+      attempted=true;
       const s = await searchWeb(query, options, console.log);
       if (!canContinue()) return null;
       if (!s.ok) { notifyNote('它想上网看看，但没查成：' + s.reason); return null; }
@@ -228,11 +231,17 @@ function createWeb({ store, brain, askBox, notifyNote }) {
       const sec = buildWebSection({ query, items: s.items, pages });
       if (!sec) return null;
       const cue={ type:'web', text:query, revision, lines:capWebItems(sec.items, WEB_CAPS.autonomous).concat(sec.footer ? [sec.footer] : []) };
+      if(planned) {
+        planned.finish(s.items[0]?.title || query);
+        attempted=false;
+        cue.planId=planned.id;
+      }
       try { life.collect(store,cue,now); } catch { /* 收藏失败不影响已查到的资料。 */ }
       return cue;
     } finally {
       clearTimeout(timeout);
       if (autonomousWebRequest === request) autonomousWebRequest = null;
+      if(attempted && planned?.active()) planned.finish(null);
     }
   }
 

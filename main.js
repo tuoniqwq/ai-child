@@ -31,6 +31,7 @@ const { writeExport } = require('./core/export-target');
 const { buildTimeline, dayLabel } = require('./core/timeline');
 const { chatHeader, chatImage, archiveName, archiveExportBlocks } = require('./core/archive-text');
 const { Workshop } = require('./core/workshop');
+const story = require('./core/story');
 const comfort = require('./core/comfort');
 const life = require('./core/life');
 const keepsakes = require('./core/keepsakes');
@@ -897,6 +898,7 @@ function registerAvatarIPC() {
   // 形象状态（不消费 pending，供形象轮询）
   // assetsSig：素材签名。界面每 30 秒本来就会问一次，签名没变就不必再拉那 8MB 的 dataUrl
   handleIPC('avatar-state', () => ({
+    gestures:store.story?.pet!==false,
     expression: expressionForMood(store.emotion.mood),
     mood: store.emotion.mood,
     intimacy: store.emotion.intimacy,
@@ -1067,6 +1069,7 @@ function registerImageIPC() {
 }
 
 function registerWorkshopIPC(paintTogether) {
+  require('./ipc/story')({handleIPC,workshop,store,brain,showOpen,showSave,askBox,fileReadSettings,nativeImage});
   handleIPC('workshop-wishes', () => workshop.getWishes());
   handleIPC('workshop-pin', (_event, id) => workshop.pin(id));
   handleIPC('workshop-unpin', (_event, id) => workshop.unpin(id));
@@ -1089,6 +1092,8 @@ function registerWorkshopIPC(paintTogether) {
   });
   handleIPC('workshop-room', (_event, action, value) => {
     const result=workshop.furnishRoom(action,value);
+    result.frame=store.story?.frame;
+    result.weather=store.story?.weather || 'season';
     try { result.activity=life.roomActivity(store,result.room); } catch { /* 房间本身仍可使用。 */ }
     return result;
   });
@@ -1259,9 +1264,11 @@ app.whenReady().then(() => {
 
   // 小屋在本地运行。关闭主动联系、勿扰或离线不影响活动，也不会因此调用模型。
   function updateRoom() {
-    if (store.locked || chatQueue.importing || !comfort.enabled(store,'room')) return;
+    if (store.locked || chatQueue.importing) return;
     try {
       const now = new Date();
+      if(story.tick(workshop,now) && windowOpen()) win.webContents.send('child-living-changed');
+      if(!comfort.enabled(store,'room')) return;
       const old = store.emotion.life?.room;
       const room = workshop.state.room || {items:[],lastVisit:localDateKey(now)};
       const home = room.autoBuy && room.lastVisit<localDateKey(now) ? workshop.furnishRoom('visit',undefined,now).room : room;
@@ -1287,6 +1294,12 @@ app.whenReady().then(() => {
     else broadcastExpression(msg, {hasAttachment:cue?.type === 'file'});
     pushTextOrQueue(item, store.persona.name || '你的孩子');
     rememberPetNote(item);
+    if(drawn && store.story?.pet!==false && petWin && !petWin.isDestroyed()) {
+      try {
+        const thumb=readImageAsDataUrl(storedImagePath(path.join(store.dir,'图片'),drawn.rel),{nativeImage,thumb:true});
+        if(thumb.ok) petWin.webContents.send('child-pet-art',thumb.dataUrl);
+      } catch { /* 聊天里的交付已完成，桌面预览失败不重发 */ }
+    }
     if (cue?.type === 'topic') {
       try {
         workshop.changeTopic('offer', cue.id);
@@ -1300,7 +1313,7 @@ app.whenReady().then(() => {
       if(interest!==store.emotion.life?.interest && windowOpen()) win.webContents.send('child-living-changed');
     },
     planContact:life.planContact,
-    tryDrawCue: drawing.tryAutonomousDraw, tryWebCue: web.tryAutonomousWeb,
+    tryDrawCue: drawing.tryAutonomousDraw, tryWebCue: now=>web.tryAutonomousWeb(now,story.research(workshop)),
     nextDrawingWish: now => workshop.nextWish(now),
     topicCues: () => workshop.topicCues(), topicStillAllowed: id => workshop.topicStillAllowed(id),
     webStillAllowed: web.webStillAllowed,

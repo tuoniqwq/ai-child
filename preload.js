@@ -46,6 +46,7 @@ contextBridge.exposeInMainWorld('child', {
   petMenu: () => ipcRenderer.invoke('pet-menu'),
   petNoteAction: (action, id) => ipcRenderer.invoke('pet-note-action', action, id),
   onPetNote: (cb) => ipcRenderer.on('child-pet-note', (_e, note) => cb(note)),
+  onPetArt: cb => ipcRenderer.on('child-pet-art',(_e,src)=>cb(src)),
   onPaperFocus: (cb) => ipcRenderer.on('child-paper-focus', (_e, note) => cb(note)),
   paperHistoryLocation: note => ipcRenderer.invoke('paper-history-location', note),
   webSearch: (query) => ipcRenderer.invoke('web-search', query),
@@ -53,6 +54,7 @@ contextBridge.exposeInMainWorld('child', {
   pickImage: () => ipcRenderer.invoke('pick-image'),
   readImage: (rel, opts) => ipcRenderer.invoke('read-image', rel, opts),
   workshop: {
+    story: (action,value) => ipcRenderer.invoke('workshop-story',action,value),
     living: () => ipcRenderer.invoke('workshop-living'),
     autoWater: value => ipcRenderer.invoke('workshop-auto-water', value),
     onLivingChanged: cb => ipcRenderer.on('child-living-changed',()=>cb()),
