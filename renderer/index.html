@@ -9,19 +9,39 @@
 </head>
 <body>
   <header>
-    <div class="name-area">
-      <span id="child-name">它还没有名字</span>
-      <button id="btn-rename" class="mini" title="给它取个名字">取名</button>
-        <button id="btn-workshop" class="mini" title="房间、想做的事、小花盆、一起画和续聊便签">小屋</button>
-    </div>
-    <div class="status-area">
+    <div class="identity">
+      <div class="name-area">
+        <span id="status-dot" class="dot idle"></span>
+        <span id="child-name">它还没有名字</span>
+      </div>
       <span id="prompt-size" class="prompt-size"></span>
-      <span id="status-dot" class="dot idle"></span>
-      <button id="btn-history" class="mini" title="浏览最近和已归档的聊天">聊天记录</button>
-      <button id="btn-todos" class="mini" title="待办 / 提醒">📋</button>
-      <button id="btn-timeline" class="mini" title="成长时间轴">🕒</button>
-      <button id="btn-settings" class="mini" title="设置">⚙</button>
     </div>
+    <nav class="chat-nav" aria-label="聊天与管理">
+      <button id="btn-rename" class="tool" title="给它取个名字">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5l4 4M4 20l4.9-1L20 7.9a2 2 0 0 0 0-2.8L18.9 4a2 2 0 0 0-2.8 0L5 15.1 4 20ZM13 20h7"/></svg>
+        <span>取名</span>
+      </button>
+      <button id="btn-workshop" class="tool" title="房间、想做的事、小花盆、一起画和续聊便签">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2h-4v-7H9v7H5a2 2 0 0 1-2-2Z"/></svg>
+        <span>小屋</span>
+      </button>
+      <button id="btn-history" class="tool" title="聊天记录 · 浏览最近和已归档的聊天">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H9l-6 3V6Zm5 3h8m-8 4h5"/></svg>
+        <span>记录</span>
+      </button>
+      <button id="btn-todos" class="tool" title="待办与提醒">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0c0 4 2 4.5 2 7H3c0-2.5 2-3 2-7ZM10 20a2.4 2.4 0 0 0 4 0M12 3V2"/></svg>
+        <span>待办</span>
+      </button>
+      <button id="btn-timeline" class="tool" title="成长时间轴">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21v-7C12 6 19 4 22 4c0 7-4 10-10 10ZM12 17C5 17 2 13 2 8c5 0 10 2 10 9Z"/></svg>
+        <span>成长</span>
+      </button>
+      <button id="btn-settings" class="tool" title="设置">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l.6 2.5 2.6 1.6 2.5-.7 2 3.4-1.9 1.8v2.8l1.9 1.8-2 3.4-2.5-.7-2.6 1.6L14 22h-4l-.6-2.5-2.6-1.6-2.5.7-2-3.4 1.9-1.8v-2.8L2.3 8.8l2-3.4 2.5.7 2.6-1.6Z"/><circle cx="12" cy="12" r="3.4"/></svg>
+        <span>设置</span>
+      </button>
+    </nav>
   </header>
 
   <div id="rename-bar" class="rename-bar hidden">
@@ -137,7 +157,7 @@
   </div>
 
   <div id="banner" class="banner hidden">
-    还没有可用的服务商，它暂时说不了话。点右上角 ⚙ 添加一家并填入钥匙（例如免费的 <a href="#" id="banner-link">Agnes</a>）
+    还没有可用的服务商，它暂时说不了话。点右上角「设置」添加一家并填入钥匙（例如免费的 <a href="#" id="banner-link">Agnes</a>）
   </div>
 
   <div id="avatar-panel" class="avatar-panel right hidden">
@@ -184,13 +204,35 @@
   </div>
 
   <footer>
-    <button id="btn-draw" class="mini" title="把输入框里的描述画成图片">画图</button>
-    <button id="btn-pick-image" class="mini" title="给它看一张图（也可以直接粘贴截图，或把图片拖进窗口）">🖼</button>
-    <button id="btn-read-file" class="mini" title="添加文件或图片，也可以直接拖进窗口">📎</button>
-    <button id="btn-sound" class="mini" aria-pressed="false" title="电脑声音 · 已关闭">声音</button>
-    <button id="btn-teach" class="mini" title="教它一件事（直接写进长期记忆）">✎</button>
-    <input id="input" type="text" placeholder="说点什么…" autocomplete="off">
-    <button id="btn-send">送出</button>
+    <div class="chat-tools" role="group" aria-label="聊天工具">
+      <button id="btn-draw" class="tool" title="把输入框里的描述画成图片">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 18.3 3.7a1.8 1.8 0 0 1 2.5 2.5L11 17M3 21c3-2 1-6.5 5.5-6.5A3.5 3.5 0 0 1 12 18c0 3-4 4-9 3Z"/></svg>
+        <span>画图</span>
+      </button>
+      <button id="btn-pick-image" class="tool" title="给它看一张图，也可以粘贴截图或拖入图片">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.6"/><path d="m3 17 4-4 3 3 6-6 5 5"/></svg>
+        <span>图片</span>
+      </button>
+      <button id="btn-read-file" class="tool" title="添加文件或图片，也可以直接拖进窗口">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20 11-8.8 8.8a5.3 5.3 0 0 1-7.5-7.5l9.2-9.2a3.7 3.7 0 0 1 5.2 5.2l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.1-8.1"/></svg>
+        <span>文件</span>
+      </button>
+      <button id="btn-sound" class="tool" title="电脑声音 · 已关闭" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3Zm13-.5a5 5 0 0 1 0 7m3-10a9.2 9.2 0 0 1 0 13"/></svg>
+        <span>声音</span>
+      </button>
+      <button id="btn-teach" class="tool" title="教它一件事，直接写进长期记忆">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18V5a2 2 0 0 1 2-2h12v18H7a2.5 2.5 0 0 1 0-5h12M9 8h6m-6 4h4"/></svg>
+        <span>记忆</span>
+      </button>
+    </div>
+    <div class="composer">
+      <input id="input" type="text" aria-label="聊天输入框" placeholder="说点什么…" autocomplete="off">
+      <button id="btn-send" class="tool" title="送出消息（Enter）">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4l18 8-18 8 2-8-2-8Zm2 8h9"/></svg>
+        <span>送出</span>
+      </button>
+    </div>
   </footer>
 
   <div id="sound-modal" class="modal hidden" role="dialog" aria-labelledby="sound-title">
@@ -254,10 +296,10 @@
   <div id="welcome-modal" class="modal hidden">
     <div class="modal-box">
       <h2>先做三件事</h2>
-      <p class="welcome-step">1）在 <b>⚙ 设置</b> 里添加一家能用的服务商，填上钥匙——没有它，孩子说不了话。</p>
+      <p class="welcome-step">1）在 <b>「设置」</b> 里添加一家能用的服务商，填上钥匙——没有它，孩子说不了话。</p>
       <p class="welcome-step">2）点右上角 <b>取名</b>，给它一个名字，它会回应你。</p>
       <p class="welcome-step">3）随便说一句话。它是从一张白纸开始的，性格会慢慢长出来。</p>
-      <p class="hint">上网和朗读默认关闭。你可以自己选文件发送。默认没有授权目录，主动阅读需要在 ⚙ 里单独设置。</p>
+      <p class="hint">上网和朗读默认关闭。你可以自己选文件发送。默认没有授权目录，主动阅读需要在「设置」里单独设置。</p>
       <div class="modal-actions">
         <button id="welcome-settings" class="primary">去设置</button>
         <button id="welcome-ok">知道了</button>
@@ -410,7 +452,7 @@
         <label>单个文件最大（KB）</label>
         <input type="number" id="set-file-maxkb" min="1" max="1024">
       </div>
-      <p class="hint">点 📎 或拖入文件，只授权这一个附件。支持文本、代码、PDF、Word、Excel、PowerPoint 等常见文档，也可以选图片。文件正文只交给当前选定的对话服务商，失败时不会自动换一家。手动文档上限 16 MB，每次最多发送 8000 字，可先预览并附上问题。</p>
+      <p class="hint">点「文件」或拖入文件，只授权这一个附件。支持文本、代码、PDF、Word、Excel、PowerPoint 等常见文档，也可以选图片。文件正文只交给当前选定的对话服务商，失败时不会自动换一家。手动文档上限 16 MB，每次最多发送 8000 字，可先预览并附上问题。</p>
 
       <div id="auto-dir-list"></div>
       <button id="btn-add-auto-dir" class="mini">添加主动阅读文件夹</button>
@@ -462,7 +504,7 @@
         <label>看图模型（空=该服务商默认）</label>
         <input type="text" id="set-image-vision-model" placeholder="例如 glm-4.6v-flash / Qwen/Qwen2.5-VL-72B-Instruct">
       </div>
-      <p class="hint" id="image-hint">画图和看图默认关闭。打开后：你说"画一只猫"它就去画；你点 🖼 / 粘贴截图 / 拖图片进来，它就能看见。关闭看图时，单发图片只保存到本机；开启看图才把图片交给模型。图片存在 data\图片 里，会跟着备份；聊天记录只存路径，不存图片本身。</p>
+      <p class="hint" id="image-hint">画图和看图默认关闭。打开后：你说"画一只猫"它就去画；你可以点「图片」、粘贴截图或拖入图片给它看。关闭看图时，单发图片只保存到本机；开启看图才把图片交给模型。图片存在 data\图片 里，会跟着备份；聊天记录只存路径，不存图片本身。</p>
 
       </details>
 

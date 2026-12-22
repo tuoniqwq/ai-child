@@ -321,6 +321,11 @@ server.listen(0,'127.0.0.1',async()=>{try {
     settings.onboarded=true;
     save('reminders.json',{items:[{id:'old',text:'旧待办',dueAt:new Date(now-86400000).toISOString(),done:true}]});
   }
+  if (auditMode==='review-071') {
+    settings.onboarded=true;
+    settings.proactive=false;
+    settings.image.autonomous=false;
+  }
   if (auditMode==='review-070') {
     settings.onboarded=true;
     save('reminders.json',{items:[]});
@@ -361,6 +366,42 @@ server.listen(0,'127.0.0.1',async()=>{try {
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if (auditMode==='review-071') {
+    w.showInactive();
+    await js("showChildName('小满');$('input').value='今天的风很舒服';$('btn-send').click();true");
+    await wait(()=>js("!sendBtn.disabled && !!$('prompt-size').dataset.compact"));
+    const labels=['改名','小屋','记录','待办','成长','设置','画图','图片','文件','声音','记忆','送出'];
+    assert.deepEqual(await js("Array.from(document.querySelectorAll('header button,footer button'),b=>b.textContent.trim())"),labels);
+    for (const width of [348,425,426,464,476,490,526,710,760]) {
+      w.setContentSize(width,560);
+      await wait(()=>js('Math.abs(innerWidth-'+width+')<2'));
+      const layout=await js(`(()=>{
+        const tools=Array.from(document.querySelectorAll('header button,footer button'));
+        const clipped=tools.filter(b=>{
+          const r=b.getBoundingClientRect(),icon=b.querySelector('svg[aria-hidden="true"]');
+          return !icon || !icon.getBBox().width || !b.title || b.scrollWidth>b.clientWidth+1 ||
+            r.left<0 || r.right>innerWidth+1 || !b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+        });
+        return {clipped:clipped.map(b=>b.id),name:$('child-name').clientWidth >= $('child-name').scrollWidth,
+          input:$('input').clientWidth>innerWidth*.6};
+      })()`);
+      assert.deepEqual(layout,{clipped:[],name:true,input:true},String(width)+' '+JSON.stringify(layout));
+    }
+    report.toolLayout=true;
+    w.setContentSize(350,530);
+    await js("showChildName('这是一个很长很长很长很长的名字');true");
+    assert.ok(await js("$('btn-settings').getBoundingClientRect().right<=innerWidth && $('child-name').title===$('child-name').textContent"));
+    for(const [name,panel,close] of [['rename','rename-bar','rename-cancel'],['workshop','workshop-modal','workshop-close'],
+      ['history','history-modal','history-close'],['todos','todos-modal','todos-close'],['timeline','timeline-modal','timeline-close'],
+      ['settings','settings-modal','btn-close-settings'],['sound','sound-modal','sound-close'],['teach','teach-bar','teach-cancel']]) {
+      await js("$('btn-"+name+"').querySelector('span').click();true");
+      await wait(()=>js("!$('"+panel+"').classList.contains('hidden')"));
+      await js("$('"+close+"').click();true");
+      await wait(()=>js("$('"+panel+"').classList.contains('hidden')"));
+    }
+    report.toolClicks=true;
+    server.close();return finish();
+  }
   if (auditMode==='review-070') {
     w.showInactive();
     const dialogs=[];
@@ -975,6 +1016,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     // 仅在测试页生成正弦波，不读取真实播放设备。
     await js("(async()=>{const ctx=new AudioContext(),osc=ctx.createOscillator(),out=ctx.createMediaStreamDestination();osc.connect(out);osc.start();await ctx.resume();window.fakeTrack=out.stream.getAudioTracks()[0];navigator.mediaDevices.getDisplayMedia=async()=>out.stream;$('btn-sound').click();$('sound-toggle').click();return true;})()");
     await wait(()=>js("$('sound-meter').value>0"));
+    assert.ok(await js("$('btn-sound').getAttribute('aria-pressed')==='true' && !!$('btn-sound').querySelector('svg') && $('btn-sound').textContent.includes('开')"));
     assert.equal(calls.length,0);
     await sent('你能感受到电脑声音吗');
     assert.match(lastRequest.messages[0].content,/电脑播放音量：/);

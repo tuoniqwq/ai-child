@@ -18,13 +18,13 @@ function friendlyError(e) {
   // 明明是主家没出声，界面上却显示"对方说太快了"，看不出该等还是该重发。
   const first = full.split('；')[0] || full;
   const rules = [
-    [/HTTP 40[13]/, '钥匙（API Key）不对，去 ⚙ 设置里重新粘贴'],
-    [/HTTP 400/, '对方说请求写得不对，多半是模型名填错了，去 ⚙ 设置里核对'],
-    [/HTTP 404/, '接口地址或模型名不对（对方说找不到），去 ⚙ 设置里核对'],
+    [/HTTP 40[13]/, '钥匙（API Key）不对，去「设置」里重新粘贴'],
+    [/HTTP 400/, '对方说请求写得不对，多半是模型名填错了，去「设置」里核对'],
+    [/HTTP 404/, '接口地址或模型名不对（对方说找不到），去「设置」里核对'],
     [/HTTP 429/, '对方说太快了，等一分钟再发'],
     [/HTTP 5\d\d/, '对方服务器出毛病了，过会儿再试'],
     [/ENOTFOUND|ECONNREFUSED|EAI_AGAIN|fetch failed|aborted/i, '网络连不上，看看网是不是断了'],
-    [/没有可用的服务商|没有配置/, '还没有能用的服务商，点右上角 ⚙ 添加一家并填钥匙'],
+    [/没有可用的服务商|没有配置/, '还没有能用的服务商，点右上角「设置」添加一家并填钥匙'],
     [/为空|没有 content|白纸/, '它没接上话——模型这次没出声（回了张白纸），已经自动重试过，再发一次通常就好']
   ];
   // 先只看主家那一段；主家认不出来才退回去看整串
@@ -434,8 +434,7 @@ async function init() {
     presets = state.presets || [];
 
     if (state.persona.name) {
-      $('child-name').textContent = state.persona.name;
-      $('btn-rename').textContent = '改名';
+      showChildName(state.persona.name);
     }
     if (!state.ready) $('banner').classList.remove('hidden');
 
@@ -1297,8 +1296,10 @@ async function send(textOverride, previousTurn, draw = false) {
       const st = r.stats;
       const usage = st.contextTokens ? `（${st.contextPct}% 上下文）` : '';
       const tokenText = st.tokens ? ` · ${st.estimatedTokens ? '约 ' : ''}${st.tokens} tokens${usage}` : '';
-      $('prompt-size').textContent = `本次 ${st.totalChars} 字${tokenText}`;
-      $('prompt-size').title = `${st.model || provider} · 发出的对话 ${st.windowMessages} 条`
+      const stats = $('prompt-size');
+      stats.textContent = `本次 ${st.totalChars} 字${tokenText}`;
+      stats.dataset.compact = st.tokens ? `${st.estimatedTokens ? '≈' : ''}${st.tokens} tokens` : `${st.totalChars} 字`;
+      stats.title = stats.textContent + '\n' + `${st.model || provider} · 发出的对话 ${st.windowMessages} 条`
         + (st.estimatedTokens ? ' · 输入 token 为估算值' : ' · 输入 token 由服务商返回');
     }
     if (r?.imageOnly || (r?.ok && !provider && imageToSend && !text)) {
@@ -1446,6 +1447,13 @@ window.child.onProactive((msg) => {
 
 // ============ 取名（内联输入，替代 Electron 不支持的 prompt） ============
 
+function showChildName(name) {
+  $('child-name').textContent = name;
+  $('child-name').title = name;
+  $('btn-rename').querySelector('span').textContent = '改名';
+  $('btn-rename').title = '修改名字';
+}
+
 function openRenameBar() {
   const bar = $('rename-bar');
   const cur = $('child-name').textContent;
@@ -1469,8 +1477,7 @@ async function submitRename() {
   try {
     const r = await window.child.setName(name);
     if (r.ok) {
-      $('child-name').textContent = name;
-      $('btn-rename').textContent = '改名';
+      showChildName(name);
       if (r.reaction) addBubble('assistant', r.reaction, '它记住了自己的名字');
     }
   } catch (e) {

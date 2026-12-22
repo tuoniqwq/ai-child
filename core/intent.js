@@ -159,7 +159,7 @@ function propose(store,p,source,route,now=new Date()) {
       }
       const attachment=lastAttachment(store,route);
       return attachment ? {confirm:'把聊天中保存的「'+attachment.name+'」节选再次发给 '+target,attachment}
-        : {reply:'没有找到可安全重用的近期附件，请点 📎 重新选择。'};
+        : {reply:'没有找到可安全重用的近期附件，请点「文件」重新选择。'};
     }
     case 'remember': return text && source.includes(text) ? {confirm:'记为长期记忆「'+text+'」'} : missing;
     case 'promise':

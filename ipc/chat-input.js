@@ -115,7 +115,7 @@ function createChatInput({
       const found=await readMentionedAttachment('读取《'+plan.filename+'》',fileReadSettings(),attachmentCharCap());
       if (changed()) return stale;
       if (!found?.ok || found.name.toLowerCase()!==plan.filename.toLowerCase())
-        return {reply:found?.reason || '没有精确匹配这份文件。请点 📎 重新选择。'};
+        return {reply:found?.reason || '没有精确匹配这份文件。请点「文件」重新选择。'};
       plan.attachment=found;
     }
     if (plan.attachment && !brain.isUsable(settings.active)) return {reply:'原来的文件接收方不可用，这次没有发送。'};

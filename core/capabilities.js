@@ -70,7 +70,7 @@ function capabilityLines(store,now,{question=false,text='',vision=false,proactiv
   }
   if (/提醒|待办/.test(text)) lines.push('说“提醒我喝水”可先记待办再补时间。需保持运行，勿扰时延后。');
   if (/文件|文档|pdf|word|excel|ppt/i.test(text)) {
-    lines.push('点📎或拖入可预览文本、PDF和常见办公文档，送出才读正文。点名查找需同时授权允许读取和主动阅读。');
+    lines.push('点「文件」或拖入可预览文本、PDF和常见办公文档，送出才读正文。点名查找需同时授权允许读取和主动阅读。');
   }
   if (web.enabled && /上网|联网|搜索/.test(text)) lines.push('可请求搜索或读公开网页，'+(web.allowedDomains.length?'有域名限制，':'')+'有本轮网页结果才能说查到。');
   if (/看图|识图|画画|自己画|一起画|共创/.test(text)) {

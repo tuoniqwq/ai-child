@@ -11,7 +11,7 @@
     toggle.disabled=starting || sending;
     toggle.textContent=starting?'正在开启…':on?'关闭音量感知':'开启音量感知';
     $('btn-sound').setAttribute('aria-pressed',String(on));
-    $('btn-sound').textContent=on?'声音·开':'声音';
+    $('btn-sound').querySelector('span').textContent=on?'声音·开':'声音';
     $('btn-sound').title=on?'正在感知电脑音量，点击管理':'电脑声音 · 已关闭';
     record.disabled=!on || !!recorder || sending || !!player;
     play.disabled=share.disabled=!clip || sending || !!player;

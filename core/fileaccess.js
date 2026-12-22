@@ -174,7 +174,7 @@ function localOnlyRequest(text) {
   // “不上传”“这份文件不发给模型”等简短写法。
   return /不(?:再|把|将|给|向|让|这个|这份|这张|该|我的|报告|资料|材料|数据|表格|文件|文档|附件|照片|图片|内容|正文|它|任何|直接|自动|主动|帮我|往|交给|交由|把它|为我){0,10}(?:上传|外发|发送|[发传](?:出|给|到|往|至)|分享|提交|联网|上网|交给|给模型|让模型|调用模型|转发)/u.test(line);
 }
-const LOCAL_ONLY_NOTICE = '按你的要求，没有把附件正文交给模型，也没有写入聊天记录。可以点 📎 在本机预览，分析正文需要允许发送。';
+const LOCAL_ONLY_NOTICE = '按你的要求，没有把附件正文交给模型，也没有写入聊天记录。可以点「文件」在本机预览，分析正文需要允许发送。';
 
 function requestedFileNames(text) {
   const names = new Set();
@@ -209,8 +209,8 @@ async function readMentionedAttachment(text, cfg, limit) {
   if (localOnlyRequest(text)) return {reason:LOCAL_ONLY_NOTICE};
   if (!cfg.enabled) return { reason:'读取本机文件的功能没有打开。' };
   const dirs = activeReadDirs(cfg);
-  if (!dirs.length) return { reason:'点名读文件需要同时设置「允许读取」和「主动阅读」。还没有可查找的主动阅读目录，也可以点 📎 选文件。' };
-  if (requested.length > 1) return {reason:'检测到多份文件（' + requested.slice(0,3).join('、') + '），这次没有读取。请一次点名一份，或点 📎 单独选择。'};
+  if (!dirs.length) return { reason:'点名读文件需要同时设置「允许读取」和「主动阅读」。还没有可查找的主动阅读目录，也可以点「文件」选文件。' };
+  if (requested.length > 1) return {reason:'检测到多份文件（' + requested.slice(0,3).join('、') + '），这次没有读取。请一次点名一份，或点「文件」单独选择。'};
   const exact = new Set(names), matches = new Set();
   const partial = new Set();
   const terms = names.map(name => ({ ext:path.extname(name), stem:path.basename(name, path.extname(name)) }));
@@ -245,10 +245,10 @@ async function readMentionedAttachment(text, cfg, limit) {
       if (matches.size > 1) break directories;
     }
   }
-  if (incomplete) return {reason:'子目录超过 12 个，没能全部检查，无法确认文件名是否唯一。请点 📎 手动选文件。'};
-  if (matches.size > 1) return {reason:'发现至少 2 份同名文件「' + path.basename(matches.values().next().value) + '」。请点 📎 选择要读的那份。'};
+  if (incomplete) return {reason:'子目录超过 12 个，没能全部检查，无法确认文件名是否唯一。请点「文件」手动选文件。'};
+  if (matches.size > 1) return {reason:'发现至少 2 份同名文件「' + path.basename(matches.values().next().value) + '」。请点「文件」选择要读的那份。'};
   if (matches.size === 1) {
-    if (unreadable) return {reason:'找到了同名文件，但部分目录读不到，无法确认是否唯一。请点 📎 手动选文件。'};
+    if (unreadable) return {reason:'找到了同名文件，但部分目录读不到，无法确认是否唯一。请点「文件」手动选文件。'};
     const file = matches.values().next().value;
     const result = await readAttachment(file, cfg, { limit });
     if (!result.ok) return { ...result, reason:'找到了「' + path.basename(file) + '」，但没能读取。' + result.reason };
@@ -257,9 +257,9 @@ async function readMentionedAttachment(text, cfg, limit) {
   }
   return {
     reason: partial.size
-      ? '没有找到全名匹配。近似文件有「' + [...partial].join('」「') + '」。请说出全名，或点 📎 选文件。'
+      ? '没有找到全名匹配。近似文件有「' + [...partial].join('」「') + '」。请说出全名，或点「文件」选文件。'
       : (unreadable ? '部分主动阅读目录没能打开，已读目录里找不到「' : '在主动阅读目录里找不到「') +
-        names[0] + '」。可以点 📎 手动选文件。'
+        names[0] + '」。可以点「文件」手动选文件。'
   };
 }
 
