@@ -124,19 +124,19 @@ function plantView(plant, now) {
   return { ...plant, days, stage, label:STAGES[stage], wateredToday:plant.watered === today };
 }
 
-function roomScene(now, plant) {
+function roomScene(now, plant, speaking=false) {
   const {label,night}=roomTime(now);
   const view=plantView(plant,now);
   const pot=view ? '小花盆'+view.label+'，今天'+(view.wateredToday?'浇过水':'还没浇水')+'。'+
-    (view.wateredToday && view.wateredBy==='child'?'是你在小屋浇的。':'') : '小花盆还没种。';
+    (view.wateredToday && view.wateredBy==='child'?(speaking?'是我浇的。':'是你在小屋浇的。'):'') : '小花盆还没种。';
   return '挂钟跟着电脑时间走，窗外是'+label+'，窗台的小鸟'+(night?'睡着了':'醒着')+'。'+pot;
 }
 
-function roomViewFacts(room, now=new Date(), plant) {
+function roomViewFacts(room, now=new Date(), plant, speaking=false) {
   return [
     roomLayout(room),
     FIXED_DECOR,
-    roomScene(now,plant)
+    roomScene(now,plant,speaking)
   ];
 }
 
@@ -160,7 +160,7 @@ function localRoomAnswer(text, room, plant) {
   const look = /^(?:(?:我|再)?看看)?你?(?:现在|这会儿|这边|这回|这下|这儿|这|还|已经){0,3}(?:能不能|能|可不可以|可以)?(?:自己)?(?:去)?(?:看到|看见|看得见|看得到|看不到|看不见|看一下|看一看|看看)(?:你(?:自己的|的)?|自己的|这个|那个)?(?:小屋子?|房间)(?:里|里面)?$/;
   const contents = /^(?:看看|说说|告诉我)?(?:你(?:自己的|的)?|自己的)?(?:小屋子?|房间)(?:里|里面)?(?:现在)?(?:都)?(?:(?:摆了|放了|有)(?:什么|哪些|啥)(?:家具)?|什么样|长什么样|是什么样子)$/;
   if (!look.test(query) && !contents.test(query)) return '';
-  return (query.includes('啥') ? '' : '我能看小屋里的布置。') + roomViewFacts(room,new Date(),plant).join('');
+  return (query.includes('啥') ? '' : '我能看小屋里的布置。') + roomViewFacts(room,new Date(),plant,true).join('');
 }
 
 function furniturePrices() {

@@ -3,7 +3,7 @@
 const {backgroundRows} = require('./file-context');
 const {reminisce}=require('./life-links');
 const {canUse}=require('./comfort');
-const { subjectKey, drawingStopped } = require('./image');
+const { subjectKey, drawingStopped, mayScheduleDrawing } = require('./image');
 const { Brain } = require('./brain');
 const { buildProactivePrompt, collectCues } = require('./prompt');
 const { localDateKey, recordedDate, inQuietHours, proactiveInterval } = require('./util');
@@ -139,7 +139,8 @@ function pendingDrawing(store, now, includePaused = false, wantedKey) {
     const subject = drawingSubject(p.text, true);
     if (!subject) continue;
     const key = subjectKey(subject), time = Date.parse(p.saidAt) || 0;
-    if ((!wantedKey || key === wantedKey) && due.has(p) && !drawingStopped(store, subject, p.saidAt, now, !includePaused) &&
+    if ((!wantedKey || key === wantedKey) && due.has(p) &&
+        (includePaused ? !drawingStopped(store,subject,p.saidAt,now,false) : mayScheduleDrawing(store,subject,p.saidAt,now)) &&
         !(completed.get(key)?.time >= time) && !legacy.some(pic => pic.time >= time && pic.text.includes(subject))) {
       return {subject, time:p.saidAt, promise:p};
     }
@@ -149,7 +150,7 @@ function pendingDrawing(store, now, includePaused = false, wantedKey) {
     const m = history[i];
     if (m?.role !== 'assistant' || m.image || m.drawingCancelledAt) continue;
     const subject = drawingSubject(m.content);
-    if (!subject || drawingStopped(store, subject, m.time, now, !includePaused)) continue;
+    if (!subject || (includePaused ? drawingStopped(store,subject,m.time,now,false) : !mayScheduleDrawing(store,subject,m.time,now))) continue;
     const key = subjectKey(subject);
     if (wantedKey && key !== wantedKey) continue;
     if (completed.get(key)?.index > i || legacy.some(pic => pic.index > i && pic.text.includes(subject))) continue;
@@ -257,6 +258,10 @@ function updateLocalMood(store, now) {
 function repairClock(store, now) {
   let changed = false;
   const emotion = store.emotion;
+  if (Date.parse(emotion.lastRecollection?.time)>+now) {
+    emotion.lastRecollection={...emotion.lastRecollection,time:now.toISOString()};
+    changed=true;
+  }
   for (const field of ['lastInteraction','lastProactiveTry','lastWebTry','lastDrawTry']) {
     if (Date.parse(emotion[field]) > now.getTime() + 60000) {
       emotion[field] = now.toISOString();

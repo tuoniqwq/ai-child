@@ -4,7 +4,7 @@ const { randomUUID } = require('crypto');
 const { digest } = require('./archive-text');
 const { drawingSubject } = require('./proactive');
 const { localDateKey, validCalendarDay } = require('./util');
-const { subjectKey, drawingStopped, generatedImagePath, saveImage, toDataUrl, IMAGE_DIR_NAME, EDITABLE_PIXEL_SIZES, storedImageRoot } = require('./image');
+const { subjectKey, drawingStopped, mayScheduleDrawing, generatedImagePath, saveImage, toDataUrl, IMAGE_DIR_NAME, EDITABLE_PIXEL_SIZES, storedImageRoot } = require('./image');
 const { storedImagePath } = require('./imagefs');
 const {backgroundRows} = require('./file-context');
 const { validRoom, visitRoom, plantView } = require('./room');
@@ -135,7 +135,7 @@ class Workshop {
     if(!this.state.wishes.some(w=>w.status!=='finished' && !w.cancelledAt)) return;
     const completed=new Set(this.state.wishes.map(w=>w.image).filter(Boolean));
     const latest=new Map();
-    for(const m of this.store.history.messages) {
+    for(const m of backgroundRows(this.store.history.messages)) {
       if(m?.role!=='assistant' || m.fileOrigin || !validDrawing(m.image) || !m.drawingSubject || completed.has(m.image)) continue;
       latest.set(subjectKey(m.drawingSubject),m);
     }
@@ -216,7 +216,7 @@ class Workshop {
     if (changed) this.commit({...this.state,wishes});
   }
 
-  getWishes() {
+  getWishes(limit=12) {
     this.syncDelivery();
     const now = new Date();
     const pinned = new Set(this.state.wishes.map(w => w.id));
@@ -233,14 +233,14 @@ class Workshop {
         (d.wishId===w.id || (Date.parse(d.started)>=Date.parse(w.time) && subjectKey(d.subject)===subjectKey(w.subject))))
     }));
     return { wishes,
-      suggestions:candidateWishes(this.store.history.messages).filter(w => !pinned.has(w.id) && visible(w)).slice(0,12).map(withPause) };
+      suggestions:candidateWishes(this.store.history.messages).filter(w => !pinned.has(w.id) && visible(w)).slice(0,limit).map(withPause) };
   }
 
   pin(id) {
     if (this.state.wishes.some(w => w.id === id)) return this.getWishes();
     const source = candidateWishes(this.store.history.messages).find(item => item.id === id);
     if (!source || drawingStopped(this.store, source.subject, source.time, new Date(), false)) throw new Error('这条想法已离开近期聊天，请刷新想法列表');
-    const alreadyDrawn = this.store.history.messages.findLast(m =>
+    const alreadyDrawn = backgroundRows(this.store.history.messages).findLast(m =>
       m?.role === 'assistant' && !m.fileOrigin && validDrawing(m.image) && Date.parse(m.time) >= Date.parse(source.time) &&
       m.drawingSubject && subjectKey(m.drawingSubject) === subjectKey(source.subject));
     const wish = alreadyDrawn
@@ -281,12 +281,8 @@ class Workshop {
     const scheduled = new Set((this.store.promises?.items || []).filter(p =>
       p && !p.done && !p.expiredAt && !p.cancelledAt && (p.by || 'child') === 'child' && Date.parse(p.dueAt) > now.getTime()
     ).map(p => subjectKey(drawingSubject(p.text, true))));
-    const retry=subjectKey(this.store.emotion.drawFormatRetry);
-    // 原有一次格式重试也覆盖已离开近期聊天的心愿，间隔和额度由绘图入口再次检查。
-    const mayRetry=w=>w.status==='failed' && retry && retry===subjectKey(w.subject) &&
-      Date.parse(w.failedAt)>=Date.parse(this.store.emotion.lastDrawTry) && +now-Date.parse(w.failedAt)>=30*60000;
-    return this.state.wishes.find(w => (w.status === 'waiting' || mayRetry(w)) && !w.cancelledAt && !(w.pausedUntil > now.getTime()) && !scheduled.has(subjectKey(w.subject)) &&
-      !drawingStopped(this.store, w.subject, w.time, now)) || null;
+    return this.state.wishes.find(w => w.status!=='finished' && !scheduled.has(subjectKey(w.subject)) &&
+      mayScheduleDrawing(this.store,w.subject,w.time,now)) || null;
   }
 
   getPlant(now = new Date()) {

@@ -14,7 +14,7 @@ const { localDateKey } = require('../core/diary');
 const { storedImagePath } = require('../core/imagefs');
 const { imageDimensions, checkPixels } = require('../core/image-size');
 const {
-  IMAGE_MAX_BYTES, EDITABLE_PIXEL_SIZES, subjectKey, drawingStopped, generatedImagePath, buildGenBody,
+  IMAGE_MAX_BYTES, EDITABLE_PIXEL_SIZES, subjectKey, drawingStopped, mayScheduleDrawing, generatedImagePath, buildGenBody,
   extractImage, decodeDataUrl, extForMime, toDataUrl, saveImage, attachImage
 } = require('../core/image');
 const comfort = require('../core/comfort');
@@ -332,6 +332,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     if (inQuietHours(store.settings.quiet, now)) return null;
     const pending = pendingArtwork(now);
     if (pending) return {type:'draw',text:pending.caption,drawn:pending};
+    if(subject && !mayScheduleDrawing(store,subject,wishTime,now)) return null;
     // 暂停之前的成稿不能挡住之后新产生的同名愿望。
     if (!subject && store.emotion.undeliveredDrawing && !drawingStopped(store,store.emotion.undeliveredDrawing.subject,store.emotion.undeliveredDrawing.started,now)) return null;
     const wishId = wishTime && workshop.state.wishes.find(w => w.time === wishTime && subjectKey(w.subject) === subjectKey(subject))?.id;
@@ -347,6 +348,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     const st = store.emotion.drawAutonomous || { date: '', count: 0 };
     const used = st.date === today ? Number(st.count) || 0 : 0;
     if (used >= cfg.maxPerDay) return null;
+    let attempted=false;
     const countAttempt = () => {
       const current = imageCfg();
       if (store.locked || !store.settings.proactive || !current.enabled || !current.autonomous ||
@@ -357,9 +359,24 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
       store.emotion.drawAutonomous = { date, count: count + 1 };
       try { store.saveEmotion(); }
       catch (err) { store.emotion.drawAutonomous = st; throw err; }
+      attempted=true;
     };
     const lastTry = store.emotion.lastDrawTry ? new Date(store.emotion.lastDrawTry).getTime() : 0;
-    const retryingWish = promptPixel && subjectKey(store.emotion.drawFormatRetry) === subjectKey(subject);
+    const retryingWish = promptPixel && subjectKey(store.emotion.drawFormatRetry) === subjectKey(subject) &&
+      (!store.emotion.drawRetrySource || store.emotion.drawRetrySource===wishTime);
+    function rememberFailure(error) {
+      if(!attempted || !subject || !wishTime) return;
+      const key=subjectKey(subject),e=store.emotion;
+      const previous=Array.isArray(e.drawingFailures)?e.drawingFailures:[];
+      const record={key,time:wishTime,failedAt:new Date().toISOString(),failures:retryingWish?2:1};
+      e.drawingFailures=[...previous.filter(f=>f?.key!==key),record].slice(-100);
+      if(promptPixel && !retryingWish && error instanceof PixelPlanError) {
+        e.drawFormatRetry=subject;
+        e.drawRetrySource=wishTime;
+      }
+      recordWishDrawing(subject, undefined, wishId);
+      store.saveEmotion();
+    }
     const retryInterval = retryingWish ? 30 * 60000 : 4 * 3600000;
     const afterPause = newWish && drawingStopped(store,subject,store.emotion.lastDrawTry,now);
     if (!afterPause && lastTry && now.getTime() - lastTry < retryInterval &&
@@ -369,18 +386,15 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
       store.emotion.lastDrawTry = now.toISOString();
       store.emotion.lastDrawSubject = subject;
       delete store.emotion.drawFormatRetry;
+      delete store.emotion.drawRetrySource;
       store.saveEmotion();
       try {
         const drawn = await makePixelDrawing(subject, null, 1, countAttempt);
         if (!drawn) return null;
         return keepDrawingForDelivery(drawn, subject, now, wishId);
       } catch (e) {
-        if (promptPixel && !retryingWish && e instanceof PixelPlanError) {
-          store.emotion.drawFormatRetry = subject;
-          store.saveEmotion();
-        }
         console.log('[画图] 自画像素画失败：' + e.message);
-        recordWishDrawing(subject, undefined, wishId);
+        rememberFailure(e);
         return null;
       }
     }
@@ -408,7 +422,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
       return keepDrawingForDelivery(drawn, subject, now, wishId);
     } catch (e) {
       console.log('[画图] 自己画失败：' + e.message);
-      recordWishDrawing(subject, undefined, wishId);
+      rememberFailure(e);
       return null;
     }
   }

@@ -856,6 +856,7 @@ class MemoryStore {
       catch (err) { for (const m of missing) delete m.archiveId; throw err; }
     }
     const item = { role, content, time: new Date().toISOString(), archiveId: randomUUID() };
+    if (meta?.localOnly===true) item.localOnly=true;
     if (role === 'assistant' && meta?.fileOrigin) item.fileOrigin = meta.fileOrigin;
     if (role === 'assistant' && meta?.pendingTodoId) item.pendingTodoId = meta.pendingTodoId;
     if (role === 'user' && Number.isSafeInteger(meta?.textLength)) {
@@ -983,6 +984,7 @@ class MemoryStore {
     let tokens = 0;
     for (let i = this.history.messages.length - 1; i >= 0 && tail.length < 40; i--) {
       const m = this.history.messages[i];
+      if (m.localOnly) continue;
       // 极短的助手回复（"好""可以""是吗"）多半是功能测试时的一问一答。留在窗口里，
       // 模型会把它当成"我平时就这么说话"的范例，越学越短——这是自我强化的循环。
       // 只影响这次喂给模型的内容，不改历史，用户翻记录仍能看到原文。

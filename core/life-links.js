@@ -31,7 +31,7 @@ function reminisce(store,now) {
   if(!canUse(store,'recall') || !canUse(store,'outreach')) return null;
   const last=store.emotion.lastRecollection;
   const elapsed=+now-Date.parse(last?.time);
-  if(elapsed>=0 && elapsed<3*86400000) return null;
+  if(elapsed<3*86400000) return null;
   const cutoff=new Date(now);
   cutoff.setDate(now.getDate()-3);
   const before=localDateKey(cutoff);

@@ -5,6 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const { localDateKey } = require('./util');
+const {fromFile}=require('./file-context');
 
 // 128 用于继续编辑旧画，新画默认 256。
 const EDITABLE_PIXEL_SIZES = Object.freeze([128, 256, 512]);
@@ -81,12 +82,60 @@ function drawingStopped(store, subject, time, now = new Date(), includePause = t
     (Date.parse(time) || 0) <= stop.before && (!stop.until || (includePause && now.getTime() < stop.until)));
 }
 
+// 近期聊天、到期承诺和钉住的心愿共用重试资格。新提出的同题请求独立计算。
+function mayScheduleDrawing(store,subject,time,now) {
+  const key=subjectKey(subject), start=Date.parse(time);
+  if(!key || drawingStopped(store,subject,time,now)) return false;
+  const e=store.emotion;
+  const failed=Array.isArray(e.drawingFailures)?e.drawingFailures:[];
+  const retry=subjectKey(e.drawFormatRetry)===key && (!e.drawRetrySource || e.drawRetrySource===time);
+  const eligible=w=>retry && !(w.failures>=2) && Date.parse(w.failedAt)>=Date.parse(e.lastDrawTry) &&
+    +now-Date.parse(w.failedAt)>=30*60000;
+  for(const w of store.workshopWishes || []) {
+    if(subjectKey(w.subject)!==key || Date.parse(w.time)<start) continue;
+    if(w.cancelledAt || w.pausedUntil>+now || w.status==='finished' || (w.status==='failed' && !eligible(w))) return false;
+  }
+  const failure=failed.findLast(f=>f?.key===key && Date.parse(f.time)>=start);
+  return !failure || eligible(failure);
+}
+
 function simpleDrawCancellation(text) {
   const s = String(text || '').trim().replace(/[。！!]+$/, '');
   return s.length <= 50 && !/[，,；;？?\n]|但|不过|而是|告诉|解释|回答|聊聊|讲个/.test(s) && /^(?:我(?:说了|说过)?|请你?|这次|现在|以后|今后|先|暂时|你){0,6}\s*(?:不要|不用|不需要|不必|不许|不准|别|停止|取消|暂停|不画了)/.test(s) && cancelsDrawing(s);
 }
 
+// 把对已有画作的追问放在“要画一张”的动词匹配之前。疑问句不能仅凭出现“画一只”就生成。
+function drawingInquiry(text) {
+  const raw=String(text || '').trim();
+  if(!/画|绘/.test(raw) || /^(?:画图|绘图)\s*[:：]/.test(raw) || /提醒我|叫我|喊我/.test(raw)) return null;
+  const q=raw.replace(/[呀呢啊吗啦吧哦？?。！!\s]+$/u,'');
+  const evaluation=/(?:画得(?:怎么样|好不好|如何|好吗|好看|像不像)|画得好|画得像|画得漂亮|画得不错|画得好看)$/.exec(q);
+  const done=/(?:进度(?:到哪(?:里|儿)?|怎么样|如何|怎样)?|画到哪(?:里|儿)?|画没画好|画完|画好|画出来|画完了没|画好了没|完成)(?:了?没(?:有)?|了)?$/.exec(q);
+  const suffix=evaluation || done;
+  if(!suffix) return null;
+  if(evaluation ? !/[?？吗呢]|怎么样|如何|好不好|像不像/.test(raw) : !/[?？吗呢呀]|没|进度|到哪|如何|怎样/.test(raw)) return null;
+  let topic=q.slice(0,suffix.index).replace(/(?:[，,、\s]|你|现在|已经|到底|有没有|还|都|的)+$/u,'');
+  if(!topic && !/画/.test(suffix[0])) return null;
+  topic=topic.replace(/^(?:(?:上次|之前|刚才|昨天|今天|前几天|那天|前天|我|你|曾经|说过|说好|说|想|要|答应|让你|叫你|请你|准备|打算|帮我|给我|替我|为我)\s*){0,12}(?:画(?:了|的)?|绘制的?)/u,'')
+    .replace(/^(?:上次|之前|昨天|今天|那天|刚才)/u,'').replace(/^(?:你)?答应我的/u,'').replace(/^(?:那|这|一)一?[幅张只朵个条棵]/u,'').trim();
+  if(!topic && /^(?:我|今天我|昨天我)画/.test(raw)) return null;
+  if(!/^[\p{L}\d ·《》“”]{0,80}$/u.test(topic) || /提醒|假如|如果|别|不要|不需要|等你|什么时候|能不能|能否/.test(topic)) return {kind:'unclear'};
+  return {kind:evaluation?'review':'progress',topic:subjectKey(topic)};
+}
+
 function recentArtwork(text, messages, now = new Date()) {
+  const inquiry=drawingInquiry(text);
+  if(inquiry?.kind==='review') {
+    const topic=inquiry.topic;
+    const matches=new Map();
+    for(let i=0;i<messages.length;i++) {
+      const m=messages[i];
+      if(m.role!=='assistant' || !generatedImagePath(m.image) || m.localOnly || fromFile(m,messages[i-1])) continue;
+      if(!topic || /^(?:画|图|作品|它)$/.test(topic) || subjectKey(m.drawingSubject).includes(topic)) matches.set(m.image,m);
+    }
+    if(matches.size===1) return matches.values().next().value;
+    return {reason:'我还不能确定你想评价哪张画。点开原画选「就这张画提问」，我再看具体细节。'};
+  }
   let kind = artworkQuestion(text);
   if (!kind && /(?:昨天|前天|今天|上次|之前).{0,6}画(?:的|过的)/.test(text) && /[？?]|什么|哪|颜色|描述|说说/.test(text)) kind = 'own';
   if (!kind && messages.at(-1)?.role === 'assistant' && generatedImagePath(messages.at(-1)?.image) &&
@@ -133,6 +182,7 @@ function looksLikeDrawAsk(text) {
   const s = String(text || '');
   if (!s) return false;
   if (cancelsDrawing(s)) return false;
+  if (drawingInquiry(s)) return false;
   if (/^(?:请)?画[\p{Script=Han}][！!。]?$/u.test(s.trim()) && !/画[家质展册板布廊室法风笔作面图了过完好画吧呢的得师]/u.test(s)) return true;
   if (DRAW_COMMAND.test(s.trim()) || GENERATE_SUBJECT.test(s.trim())) return true;
   // 咨询画法和回忆以前的请求都不应启动生成。
@@ -140,6 +190,8 @@ function looksLikeDrawAsk(text) {
   if (/^(?:谢谢|多谢|感谢).{0,40}(?:画的|画了|画过)|^(?:(?:昨天|前天|今天|刚才|刚刚|上次|之前)你|你(?:昨天|前天|今天|刚才|刚刚|上次|之前)?)(?:(?:给|帮|为)我)?(?:画了|画过|已经画|画的)/u.test(s.trim())) return false;
   if (artworkQuestion(s)) return false;
   if (!DRAW_WORDS.test(s)) return false;
+  // 叙述、转述或混合请求交给意图判断，只有明确的新绘图要求才走直达路径。
+  if (!/^(?:(?:麻烦你?|请你?|能不能|可以|可不可以|能|你|现在|那就|那|就|再|重新|给我|帮我|替我|为我|我想让你|我想请你|来|继续|快|先)\s*){0,10}(?:画|绘)/u.test(s.trim())) return false;
   // 排除"画风怎么样""这句话怎么画"这类不是要图的问法
   if (/画风|画法|怎么画|画得|画家|动画|漫画|画画课/.test(s) && !/(一张|一幅|画只|画个|画张|给我画|帮我画)/.test(s)) return false;
   // "画个圈/画条线/画个表格"通常是要文字示意，不该去调按张计费的接口
@@ -281,7 +333,7 @@ function attachImage(messages, dataUrl) {
 
 module.exports = {
   DEFAULT_IMAGE_CFG, EDITABLE_PIXEL_SIZES, DRAW_SIZES, IMAGE_MAX_BYTES, cfgOf,
-  subjectKey, drawingStopped, looksLikeDrawAsk, simpleDrawCancellation, drawSubject, recentArtwork, artworkMemoryReply, generatedImagePath, artworkQuestion, buildGenBody, extractImage,
+  subjectKey, drawingStopped, mayScheduleDrawing, drawingInquiry, looksLikeDrawAsk, simpleDrawCancellation, drawSubject, recentArtwork, artworkMemoryReply, generatedImagePath, artworkQuestion, buildGenBody, extractImage,
   decodeDataUrl, extForMime, toDataUrl, saveImage, isInsideDir, attachImage,
   IMAGE_DIR_NAME, relFor, storedImageRoot
 };

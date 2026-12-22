@@ -111,7 +111,8 @@ async function* records(handle, start, end, modern, indexOnly, previews = false)
       current.meta = archiveMeta(line.text);
       if (current.meta) continue;
     }
-    if (previews && !current.previewDone) {
+    if (indexOnly && /^(?:附件《[^\n]*》(?:（节选）)?\s*$)/u.test(line.text)) current.attachment=true;
+    if (previews && !current.previewDone && !current.meta?.localOnly) {
       const head = !current.body.length ? HEADER.exec(line.text) : null;
       if (!current.body.length && head?.[2] !== '他') current.previewDone = true;
       else {
@@ -140,6 +141,8 @@ function decodeRecord(record) {
   const body = record.body.slice(1);
   const item = { role: header[2] === '他' ? 'user' : 'assistant', time: '', content: '' };
   if (record.meta) {
+    if (record.meta.localOnly) item.localOnly=true;
+    if (record.meta.fromFile) item.fileOrigin='unknown';
     if (typeof record.meta.archiveId === 'string' && record.meta.archiveId.length <= 100) item.archiveId = record.meta.archiveId;
     if (record.meta.time && Number.isFinite(Date.parse(record.meta.time))) item.time = record.meta.time;
     else if (header[1]) item.timeLabel = header[1];
@@ -175,6 +178,7 @@ async function readIndexPage(store, name, dir, request) {
     request.started = true;
     const {previews} = request;
     const rows = [], byMonth = new Map(), artworks = [], users = previews ? [] : null;
+    let afterAttachment=false;
     for await (const r of records(file.handle, 0, file.stat.size, false, true, previews)) {
       const header = HEADER.exec(r.body[0] || '');
       const time = r.meta ? r.meta.time : header?.[1] || '';
@@ -187,8 +191,10 @@ async function readIndexPage(store, name, dir, request) {
       if (header?.[2] === '我' && (r.meta?.image || r.last?.startsWith('  图片：'))) {
         const body = r.meta ? r.body : [...r.body, ...(r.penultimate?.startsWith('  画题：') ? [r.penultimate] : []), r.last];
         const art = decodeRecord({ ...r, body });
+        if(afterAttachment) art.fileOrigin='unknown';
         if (art.image) artworks.push(art);
       }
+      afterAttachment=header?.[2]==='他' && (r.attachment || /^附件《[^]*》(?:（节选）)?$/.test(header[3]));
       rows.push(row);
       // 旧月档可能跨本地月份，按消息时间分组一次，翻页时复用。
       if (!byMonth.has(row.month)) byMonth.set(row.month, []);
@@ -394,13 +400,15 @@ async function readHistoryPage(store, month, cursor = null, limit = 50, includeI
   } finally { await Promise.all([...files.values()].map(file => file.handle.close())); }
 }
 
-async function archivedArtworks(store) {
-  const pages = await archiveIndex(store);
+async function archivedArtworks(store,errors,ordered=true) {
+  const pages = await archiveIndex(store,null,errors);
   const previous = artworkLists.get(store);
   if (previous && pages.length === previous.pages.length && pages.every((p,i)=>p === previous.pages[i])) {
     return previous.list;
   }
-  const list = pages.flatMap(p=>p.artworks).sort((a,b) => Date.parse(a.time) - Date.parse(b.time));
+  const list = pages.flatMap(p=>p.artworks);
+  if(!ordered) return list;
+  list.sort((a,b) => Date.parse(a.time) - Date.parse(b.time));
   artworkLists.set(store,{pages,list});
   return list;
 }
@@ -485,7 +493,7 @@ async function recallArchive(store, query, included = store._chatWindow?.('')?.i
   const full = () => best.length === 4 && best[3].score === words.length;
   for (let i=store.history.messages.length-1; i>=0 && !full(); i--) {
     const item = store.history.messages[i];
-    if (item.role==='user' && !included.has(item)) {
+    if (item.role==='user' && !item.localOnly && !included.has(item)) {
       const text = String(item.content || '').slice(0,PREVIEW_CHARS);
       const preview = Number.isSafeInteger(item.textLength) && item.textLength >= 0
         ? text.slice(0,item.textLength) : text.split('附件《',1)[0];

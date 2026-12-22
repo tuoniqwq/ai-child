@@ -177,6 +177,8 @@ function formatRecord(msg, occurrences) {
     subject: typeof msg.drawingSubject === 'string' ? msg.drawingSubject.replace(/[\r\n]/g, ' ').slice(0, 100) : ''
   };
   if (Number.isSafeInteger(msg.textLength) && msg.textLength >= 0) meta.textLength = msg.textLength;
+  if (msg.localOnly) meta.localOnly=true;
+  if (msg.fileOrigin) meta.fromFile=true;
   if (typeof msg.archiveId === 'string' && msg.archiveId.length <= 100) meta.archiveId = msg.archiveId;
   const body = String(msg.content ?? '').split('\n').map(escapeTextLine).join('\n');
   return { marker, text: marker + '\n<!-- ai-child-meta:' + encode(JSON.stringify(meta)) + ' -->\n- '

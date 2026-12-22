@@ -435,6 +435,18 @@ server.listen(0,'127.0.0.1',async()=>{try {
     };
     assert.match(await say('孩子，今天在小屋里做了什么呀？'),/08:30.*小鸟.*09:00.*翻书/);
     assert.match(await say('上次说要画的小鸟，画好了吗？'),/小鸟.*还没查到/);
+    for(const q of ['我让你画一只小鸟，画完了吗？','昨天让你画一只小鸟，画好了吗？','之前让你给我画一只小鸟，进度怎么样了？'])
+      assert.match(await say(q),/小鸟.*还没查到/);
+    assert.match(await say('那幅小鸟画得怎么样？'),/评价哪张画/);
+    assert.match(await say('只在本机查一下，成长相册里有什么？'),/1 张我的画.*1 篇日记/);
+    await js("send('打开成长相册，不要发给模型')");
+    await wait(()=>js("!$('timeline-modal').classList.contains('hidden') && !!$('album-list').querySelector('img')"));
+    await click('timeline-close');
+    assert.match(await say('只在本机，画图：临时隐私样本小熊'),/本机处理/);
+    assert.match(await say('只在本机，十分钟后提醒我临时隐私样本'),/本机处理/);
+    assert.ok(read('chat-history.json').messages.slice(-4).every(m=>m.localOnly));
+    assert.equal(calls.length,0);
+    report.privateQueries=true;
     assert.match(await say('你最近对什么感兴趣呀？'),/燕子/);
     assert.match(await say('成长相册里有什么？'),/1 张我的画.*1 篇日记/);
     await js("send('打开成长相册')");
@@ -452,11 +464,13 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.equal(read('workshop.json').plant.waters,0);
     assert.match(await say('帮我给花浇点水吧'),/浇好水/);
     assert.match(await say('帮我给花浇点水吧'),/已经浇过/);
+    assert.match(await say('看看你的小屋'),/是我浇的/);
     assert.equal(confirmations,2);
     assert.equal(read('workshop.json').plant.waters,1);
     assert.equal(read('workshop.json').autoWater,false);
     assert.equal(calls.length,0);
     report.offlineLife=true;
+    assert.match(await say('只在本机，临时隐私样本二'),/本机处理/);
     for(const [q,choice,pattern] of [
       ['你闲下来都在屋里折腾啥？',{action:'activity'},/翻书/],
       ['那只小鸟的事有下文了没？',{action:'progress',text:'小鸟'},/小鸟.*还没查到/],
@@ -469,6 +483,14 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.equal(calls.length,4);
     assert.equal(classifications.length,4);
     assert.ok(classifications.every(c=>!JSON.stringify(c).includes('窗边的常客')));
+    assert.ok(classifications.every(c=>!JSON.stringify(c).includes('临时隐私样本')));
+    const ambiguous='小鸟，还有那棵树，都画好了吗？';
+    decisions.set(ambiguous,{action:'draw',text:'小鸟'});
+    assert.match(await say(ambiguous),/先不画新的/);
+    assert.equal(classifications.length,5);
+    assert.match(await say('来聊聊窗外的天气吧'),/本机配文/);
+    assert.doesNotMatch(JSON.stringify(lastRequest),/临时隐私样本/);
+    assert.ok(!calls.some(c=>c.draw || c.pixel || c.image));
     report.routedLife=true;
     server.close();return finish();
   }
@@ -1369,7 +1391,11 @@ server.listen(0,'127.0.0.1',async()=>{try {
     report.fileIsolation=true;
     fail=false;
     await send('不需要联网，解释 https://example.invalid');
+    assert.equal(calls.length,before+1);
+    assert.match(read('chat-history.json').messages.at(-1).content,/没有把它发给模型/);
+    await send('不要打开链接，解释 https://example.invalid 这段文字');
     assert.equal(calls.length,before+2);
+    assert.doesNotMatch(JSON.stringify(lastRequest),/不需要联网，解释/);
     await send('润色原文\n附件《说明》\n桂花树在窗外');
     assert.ok(JSON.stringify(lastRequest).includes('桂花树在窗外'));
     report.literalAndWeb=true;

@@ -7,7 +7,7 @@ const { imageAbs, storedImagePath } = require('../core/imagefs');
 const { imageDimensions, checkPixels } = require('../core/image-size');
 const { archivedArtworks } = require('../core/historyview');
 const {
-  looksLikeDrawAsk, simpleDrawCancellation, recentArtwork, artworkMemoryReply, generatedImagePath,
+  looksLikeDrawAsk, drawingInquiry, simpleDrawCancellation, recentArtwork, artworkMemoryReply, generatedImagePath,
   artworkQuestion, decodeDataUrl, extForMime, saveImage
 } = require('../core/image');
 const intent = require('../core/intent');
@@ -17,6 +17,14 @@ const { looksLikeWebAsk } = require('../core/web');
 const { createChatCommands } = require('../core/chat-commands');
 const { isCapabilityQuestion } = require('../core/capabilities');
 const {matchQuery,queryLife,albumSummary}=require('../core/life-queries');
+
+// 限制语只从本机查找的副本中去掉，原话照常留在本地历史，禁止降级到联网聊天。
+function localQuestion(text) {
+  const parts=text.split(/[，,。；;\n]/u).map(s=>s.trim()).filter(Boolean);
+  const content=parts.filter(s=>!localOnlyRequest(s));
+  return (content.length?content.join('，'):text)
+    .replace(/^(?:请)?(?:只在|仅在|只用|仅限|只走|仅)(?:本机|本地|离线)(?:查一下|查查|查|看看|处理)?[：:\s]*/u,'').trim();
+}
 
 function createChatInput({
   store, brain, workshop, artworks, recipients, queue, web, sendVisible,
@@ -103,6 +111,8 @@ function createChatInput({
       return {reply:'聊天里的小屋互动还没开。可以去「小屋 → 小花盆」手动浇水。'};
     const decision=water?{action:'water'}:await intent.assess(store,brain,clean);
     if (changed()) return stale;
+    if(drawingInquiry(clean) && decision?.action!=='progress')
+      return {reply:'你是想查画画进度，还是想看看某幅画？可以告诉我画题，我先不画新的。'};
     if (!decision) return {};
     if(decision.action==='album') return {reply:await albumSummary(store,workshop)};
     if(['activity','results','interests','progress','plant'].includes(decision.action)) {
@@ -151,7 +161,7 @@ function createChatInput({
     const localOnly = localOnlyRequest(original);
     const initialVision = (imgCfg.vision || withImage || payload?.artworkRef) ? visionScope(imgCfg) : null;
     const initialFileRoute = fileRoute();
-    if (!withImage && !payload?.file && !payload?.artworkRef && isCapabilityQuestion(clean,store.persona.name)) {
+    if (!localOnly && !withImage && !payload?.file && !payload?.artworkRef && isCapabilityQuestion(clean,store.persona.name)) {
       return {capabilityQuestion:true,imgCfg,initialFileRoute,initialVision};
     }
     if (withImage && payload?.file) throw new Error('请一次发送一份文件或一张图片');
@@ -179,24 +189,30 @@ function createChatInput({
     }
     if (attachment && !brain.isUsable(store.settings.active)) throw new Error('当前对话服务商不可用，文件没有发送，请重新选择服务商');
     const cancelDraw = !withImage && !attachment && simpleDrawCancellation(original);
-    const query=!withImage && !attachment && !payload?.artworkRef && !cancelDraw && !fileReply && matchQuery(clean,store.persona.name);
-    const { artwork, ref } = fileReply || query ? {artwork:null, ref:''} : cancelDraw ? { artwork:{reason:'好的，这次不画。'}, ref:'' } :
+    const lookup=localOnly?localQuestion(clean):clean;
+    const query=!withImage && !attachment && !payload?.artworkRef && !cancelDraw && !fileReply && matchQuery(lookup,store.persona.name);
+    const unclear=!withImage && !attachment && !payload?.artworkRef && !cancelDraw && drawingInquiry(clean)?.kind==='unclear';
+    const { artwork, ref } = fileReply || query || unclear ? {artwork:null, ref:''} : cancelDraw ? { artwork:{reason:'好的，这次不画。'}, ref:'' } :
       await resolveArtwork(payload, clean, attachment, withImage, decoded);
     if (localOnly && artwork) fileReply = artworkMemoryReply(artwork, '按你的要求只看本地记录');
     if (!clean && !decoded && !attachment) throw new Error('空消息');
     return { attachment, fileReply, artwork, ref, imgCfg, localOnly, initialVision, initialFileRoute,
-      privateAttachment, visionOn, decoded, cancelDraw,query };
+      privateAttachment, visionOn, decoded, cancelDraw,query,lookup };
   }
 
   async function routeTurn(payload, { clean, withImage }, media) {
     const {capabilityQuestion}=media;
     const { fileReply, artwork, localOnly, initialFileRoute, visionOn } = media;
     let { attachment } = media;
-    const pair=!capabilityQuestion && !fileReply && !artwork && pairedTasks(clean);
+    const pair=!localOnly && !capabilityQuestion && !fileReply && !artwork && pairedTasks(clean);
     let { localReply, localProvider, timed, view } = pair && (pair.draw || (!attachment && !withImage))
       ? {localReply:pair.clock,localProvider:'本机提醒',timed:pair.timed}
-      : localAnswer(clean, fileReply, attachment || withImage || artwork, capabilityQuestion,media.query);
+      : localAnswer(media.lookup ?? clean, fileReply, attachment || withImage || artwork, capabilityQuestion,media.query);
     if(media.query?.kind==='album' && !view) localReply=await albumSummary(store,workshop);
+    if(localOnly) {
+      return {localReply:localReply || '这句话还不能只靠本机处理。我没有把它发给模型。',
+        localProvider:localProvider || '仅本机',view,hasAttachment:false,directDraw:false};
+    }
     const directDraw=!!pair?.draw || (!capabilityQuestion && !timed && !artwork && !localReply && looksLikeDrawAsk(clean));
     let suggestion={};
     if (!capabilityQuestion && !localReply && !timed && !directDraw && !artwork && !attachment && !withImage && !localOnly &&
@@ -214,7 +230,7 @@ function createChatInput({
       intentSettings:suggestion.settings, directDraw, hasAttachment:!!attachment, drawText:pair?.draw };
   }
 
-  async function recordInput({ original }, { ref, decoded, privateAttachment, cancelDraw, fileReply, artwork }, attachmentText) {
+  async function recordInput({ original }, { ref, decoded, privateAttachment, cancelDraw, fileReply, artwork, localOnly }, attachmentText) {
     // 它要看的图先落盘（聊天记录只留路径，绝不留 base64）
     let inputImage = ref;
     if (decoded && !privateAttachment) {
@@ -229,6 +245,7 @@ function createChatInput({
     const previousInteraction = before.lastInteraction;
     web.cancelAutonomous();
     const meta = inputImage ? {image:inputImage} : {};
+    if(localOnly) meta.localOnly=true;
     if (textForHistory.includes('附件《')) meta.textLength = attachmentText
       ? textForHistory.length - attachmentText.length - 2 : textForHistory.length;
     const userItem = await addImageTurnMessage('user',textForHistory,meta,!!decoded);
@@ -251,7 +268,7 @@ function createChatInput({
     const { artwork, imgCfg, initialVision, initialFileRoute } = media;
     const { clean, withImage } = input;
     const drawRequested = directDraw || !!plan?.drawing;
-    const reminder = fields.capabilityQuestion || timed || localReply || artwork || plan || decision?.keys?.includes('reminder') ||
+    const reminder = media.localOnly || fields.capabilityQuestion || timed || localReply || artwork || plan || decision?.keys?.includes('reminder') ||
       (imgCfg.drawMode === 'pixel' && drawRequested) ? null : maybeParseReminder(clean);
     return { ...saved, ...fields, clean:drawText || clean, withImage, decoded:media.visionOn ? media.decoded : null,
       imgCfg, plan, decision, reminder, artwork, localReply, timed, drawRequested, initialVision, initialFileRoute };

@@ -163,6 +163,7 @@ async function readAttachment(filePath, cfg, { picked = false, limit = 8000 } = 
 
 function localOnlyRequest(text) {
   const line = String(text || '').normalize('NFKC').replace(/[\s\u200b-\u200d\ufeff]+/gu, '');
+  if (/(?:仅限|仅|只在|仅在|只用|只走)(?:本地|本机|离线)|(?:别|不|禁止|不要|请勿)(?:再)?(?:调用|请求|使用|用)(?:任何|外部|在线|云端)?(?:模型|AI|API)|(?:不要|别|禁止|不许|请勿)(?:联网|上网)/iu.test(line)) return true;
   // 将“限定范围”和“禁止动作”分开判断，修饰语不能吞掉明确的本地限制。
   if (/(?:只|仅)(?:想要?|希望|能|供|可|限于|允许|在|限|留在|给我|用){0,5}(?:我的?|这台)?(?:本地|本机|离线|电脑上)/u.test(line)) return true;
   // 附件是否会外发的询问本身不表示授权。

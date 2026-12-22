@@ -204,7 +204,7 @@ function createChat({
     let job;
     if (!localReply && !clean && withImage && !decoded && !payload?.file) return { ok: true, provider: null };
     // 短提醒不能等绘图结束才开始计时。只在新消息这里写一次，补发配文不会重复添加。
-    const reminderContext={};
+    const reminderContext=userItem.localOnly?{localOnly:true}:{};
     const reminderStatus=turn.timed ? saveChatReminder(turn.timed,reminderContext) : '';
     try {
       if (localReply || (reminderStatus && !drawRequested)) {

@@ -27,7 +27,7 @@ const tones = {
 };
 const rules = {
   reminder:'remind新增待办，change改时间，cancel取消，todos列出。text写事项，修改或取消用原事项名称。没说具体时间不要猜。',
-  drawing:'progress查画画进度，text只填原句画题或留空。draw要画新图、兑现之前说要画的图或重画，text写完整画题。edit在已有画上续画，text写修改要求。回忆、问画法或评价不画。',
+  drawing:'progress查画画进度，包括问以前的画有没有下文，text只摘原句中的主体，不带“让我画”等动词。只有明确要求现在出新图、兑现或重画才选draw，text写完整画题。edit在已有画上续画，text写修改要求。评价、转述、假设、询问能力或画法选chat。无法区分查进度和新画时选chat。',
   web:'search明确需要查询外部资料，text提炼公开搜索词，禁含隐私、网址。',
   file:'file阅读文件，text只取本句原样文件名；指刚才的附件则留空。',
   memory:'remember对方希望长期记住的稳定事实，text用对方原话，排除猜测、临时状态和秘密。',
@@ -128,7 +128,7 @@ function propose(store,p,source,route,now=new Date()) {
   switch(action) {
     case 'clock': return {reply:'现在是本地时间 '+localDateKey(now)+' '+localClockReading(now)+'。'};
     case 'elapsed': return {reply:localClockAnswer('我们多久没聊天',now,store.emotion.lastInteraction)};
-    case 'room': return {reply:describeRoom(store.workshopRoom)+roomScene(now,store.workshopPlant)+' 家具价格：'+furniturePrices()+'。'};
+    case 'room': return {reply:describeRoom(store.workshopRoom)+roomScene(now,store.workshopPlant,true)+' 家具价格：'+furniturePrices()+'。'};
     case 'todos': case 'promises': {
       const items=(action==='todos'?todos:promises).filter(open);
       const lines=items.slice(0,20).map(r=>(r.by==='user'?'你答应的：':r.by==='child'?'我答应的：':'')+

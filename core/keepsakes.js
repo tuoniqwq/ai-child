@@ -3,6 +3,7 @@ const {localDateKey,validCalendarDay}=require('./util');
 const {generatedImagePath}=require('./image');
 const {FURNITURE}=require('./room');
 const {clean,enabled}=require('./comfort');
+const {fromFile}=require('./file-context');
 
 const list=value=>Array.isArray(value)?value:[];
 function dayOf(time) {
@@ -29,13 +30,20 @@ function interests(life,now=new Date()) {
   return items.slice(-32);
 }
 
-function album(store,state,archive=[],now=new Date()) {
+function scanAlbum(store,state,archive,now,summary) {
   const cards=[],images=new Set();
+  const counts={art:0,together:0,diary:0,moment:0};
+  let latest='';
   const today=localDateKey(now);
   function add(time,kind,title,detail='',image='') {
     const date=dayOf(time);
     if(!date || date>today || (image && images.has(image))) return;
     if(image) images.add(image);
+    if(summary) {
+      counts[kind]++;
+      if(date>latest) latest=date;
+      return;
+    }
     cards.push({date,kind,title,detail:clean(detail,100),image,stamp:Date.parse(time)});
   }
   const named=list(store.emotion.timeline).filter(t=>t?.type==='naming');
@@ -52,24 +60,33 @@ function album(store,state,archive=[],now=new Date()) {
     if(furniture) add(item.acquired,'moment','添了'+furniture.name);
   }
   for(const d of list(store.diary?.entries)) {
-    if(d && !d.placeholder && d.content) add(d.time || d.date,'diary',clean(d.title,48)||'那天的日记',d.content);
+    if(d && !d.placeholder && d.content) add(d.time || d.date,'diary',summary?'':clean(d.title,48)||'那天的日记',d.content);
   }
   for(const edition of state.editions) add(edition.time,'together','一起画',edition.note,edition.image);
   for(const rows of [store.history.messages,archive]) {
-    for(const m of rows) {
-      if(m?.role!=='assistant' || m.fileOrigin || !generatedImagePath(m.image)) continue;
-      add(m.time,'art',clean(m.drawingSubject,48)||'一幅画','',m.image);
+    for(let i=0;i<rows.length;i++) {
+      const m=rows[i];
+      if(m?.role!=='assistant' || m.localOnly || !generatedImagePath(m.image) || fromFile(m,rows[i-1])) continue;
+      add(m.time,'art',summary?'':clean(m.drawingSubject,48)||'一幅画','',m.image);
     }
   }
+  if(summary) return {counts,latest};
   cards.sort((a,b)=>b.date.localeCompare(a.date) || b.stamp-a.stamp);
   return cards;
 }
 
-async function readAlbum(store,workshop) {
-  let archive=[], warning='';
-  try { archive=await require('./historyview').archivedArtworks(store); }
-  catch { warning='有些旧作品暂时读不到，先显示本机可读的记录。'; }
+function album(store,state,archive=[],now=new Date()) {
+  return scanAlbum(store,state,archive,now,false);
+}
+
+async function readAlbum(store,workshop,summary=false) {
+  const errors=new Map();
+  let archive=[];
+  try { archive=await require('./historyview').archivedArtworks(store,errors,!summary); }
+  catch { errors.set('all',true); }
+  const warning=errors.size?'部分旧作品暂时读不到，以下只统计能读到的记录。':'';
   if(store.locked) throw new Error('正在切换记忆，请重新打开相册');
+  if(summary) return {...scanAlbum(store,workshop.state,archive,new Date(),true),warning};
   return {cards:album(store,workshop.state,archive),warning};
 }
 

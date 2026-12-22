@@ -302,6 +302,10 @@ function preparePack(store, obj) {
       for (const [i,m] of local.entries()) {
         if (matched.has(i)) {
           const j = matched.get(i);
+          if(m.localOnly && !incoming[j].localOnly) {
+            incoming[j]={...incoming[j],localOnly:true};
+            changed=true;
+          }
           const fileOrigin = restoredOrigin(m,local[i-1],incoming[j]);
           if (fileOrigin !== incoming[j].fileOrigin) {
             incoming[j] = {...incoming[j],fileOrigin};

@@ -19,7 +19,12 @@ function fromFile(message, previous) {
 
 function backgroundRows(rows, count = rows.length) {
   const start = Math.max(0,rows.length-count);
-  return rows.slice(start).map((m,i) => fromFile(m,rows[start+i-1]) ? {...m,content:omitted} : m);
+  return rows.slice(start).map((m,i) => {
+    // 保留行数和时间，避免摘要归档时错位。私密记录不提供正文、画题或图片。
+    if (m.localOnly) return {role:m.role,time:m.time,content:'（本机对话已省略）',localOnly:true};
+    if (fromFile(m,rows[start+i-1])) return {...m,content:omitted,fileOrigin:m.fileOrigin || 'unknown',drawingSubject:undefined};
+    return m;
+  });
 }
 
 function chatRow(message, previous, content) {
@@ -46,4 +51,4 @@ function restoredOrigin(local, previous, incoming) {
   return local.fileOrigin;
 }
 
-module.exports = {restoredOrigin, origin, backgroundRows, chatRow, forRecipient};
+module.exports = {restoredOrigin, origin, fromFile, backgroundRows, chatRow, forRecipient};
