@@ -48,7 +48,7 @@ function recoverList(items, valid, identity) {
 function validWorkshop(value) {
   if (!value || !Array.isArray(value.wishes) || !Array.isArray(value.editions)) return false;
   const { plant, wishes, editions, topics, room } = value;
-  return validPlant(plant) && validRoom(room) &&
+  return validPlant(plant) && validRoom(room) && (value.autoWater===undefined || typeof value.autoWater==='boolean') &&
     recoverList(wishes, validWish, 'id').length === wishes.length &&
     recoverList(editions, validEdition, 'image').length === editions.length &&
     (topics === undefined || (Array.isArray(topics) && topics.length <= 50 &&
@@ -59,7 +59,7 @@ function loadWorkshop(store) {
   const defaults = workshopDefaults();
   const source = { ...defaults, ...store._load(WORKSHOP_FILE, defaults) };
   if (validWorkshop(source)) return source;
-  const repaired = { ...source,
+  const repaired = { ...source, autoWater:source.autoWater===true,
     plant: validPlant(source.plant) ? source.plant : null, room: validRoom(source.room) ? source.room : null,
     wishes:recoverList(source.wishes, validWish, 'id'), editions:recoverList(source.editions, validEdition, 'image'),
     topics:recoverList(source.topics, validTopic, 'id').slice(0,50)
@@ -104,9 +104,37 @@ class Workshop {
   constructor(store) {
     this.store = store;
     this.state = loadWorkshop(store);
-    store.workshopRoom = this.state.room;
-    store.workshopPlant = this.state.plant;
+    this.publish();
     this.dir = path.join(store.dir, IMAGE_DIR_NAME);
+    // 作品已落到聊天、但更新心愿时中断的情况，只补状态，不再生成图片。
+    try { this.reconcileWishes(); } catch (err) { console.log('[小屋] 暂未同步画作：'+err.message); }
+  }
+
+  publish() {
+    this.store.workshopRoom=this.state.room;
+    this.store.workshopPlant=this.state.plant;
+    this.store.workshopWishes=this.state.wishes;
+    this.store.autoWater=this.state.autoWater===true;
+  }
+
+  reconcileWishes() {
+    if(!this.state.wishes.some(w=>w.status!=='finished' && !w.cancelledAt)) return;
+    const completed=new Set(this.state.wishes.map(w=>w.image).filter(Boolean));
+    const latest=new Map();
+    for(const m of this.store.history.messages) {
+      if(m?.role!=='assistant' || m.fileOrigin || !validDrawing(m.image) || !m.drawingSubject || completed.has(m.image)) continue;
+      latest.set(subjectKey(m.drawingSubject),m);
+    }
+    let changed=false;
+    const wishes=this.state.wishes.map(w=>{
+      const key=subjectKey(w.subject), pic=latest.get(key);
+      if(w.status==='finished' || w.cancelledAt || !pic || !(Date.parse(pic.time)>=Date.parse(w.time)) ||
+          w.pausedUntil>Date.parse(pic.time) || drawingStopped(this.store,w.subject,w.time,new Date(pic.time))) return w;
+      changed=true;
+      latest.delete(key);
+      return {...w,status:'finished',image:pic.image,finishedAt:pic.time};
+    });
+    if(changed) this.commit({...this.state,wishes});
   }
 
   topics() { return this.state.topics; }
@@ -146,8 +174,10 @@ class Workshop {
     return this.topics().some(item => item.id === id && item.proactive && !item.done && !item.offered);
   }
 
-  furnishRoom(action, value, now) {
+  furnishRoom(action, value, now=new Date()) {
     const result = visitRoom(this.state.room, action, value, now);
+    const previous=this.state.room?.items.length || 0;
+    if(result.room.items.length>previous) result.room.items.at(-1).acquired=now.toISOString();
     if (JSON.stringify(this.state.room) !== JSON.stringify(result.room)) {
       this.commit({ ...this.state, room:result.room });
     }
@@ -159,8 +189,7 @@ class Workshop {
     if (this.store.workshopSaveBlocked) throw new Error('小屋记录损坏且暂时无法留底，已暂停保存');
     this.store._save(WORKSHOP_FILE, next, true);
     this.state = next;
-    this.store.workshopRoom = next.room;
-    this.store.workshopPlant = next.plant;
+    this.publish();
   }
 
   stopWish(key, before, until) {
@@ -183,7 +212,12 @@ class Workshop {
       const pause = pauses.findLast(s => s?.until > now.getTime() && s.before >= Date.parse(w.time) && s.key === subjectKey(w.subject));
       return pause ? {...w,pausedUntil:pause.until} : w;
     };
-    return { wishes:this.state.wishes.filter(w => w.status === 'finished' || visible(w)).map(withPause),
+    const queued=[this.store.emotion.undeliveredDrawing,...(Array.isArray(this.store.emotion.pausedDrawings)?this.store.emotion.pausedDrawings:[])];
+    const wishes=this.state.wishes.filter(w=>w.status==='finished' || visible(w)).map(withPause).map(w=>({
+      ...w,awaitingDelivery:w.status!=='finished' && queued.some(d=>d && validDrawing(d.rel) &&
+        (d.wishId===w.id || (Date.parse(d.started)>=Date.parse(w.time) && subjectKey(d.subject)===subjectKey(w.subject))))
+    }));
+    return { wishes,
       suggestions:candidateWishes(this.store.history.messages).filter(w => !pinned.has(w.id) && visible(w)).slice(0,12).map(withPause) };
   }
 
@@ -192,10 +226,10 @@ class Workshop {
     const source = candidateWishes(this.store.history.messages).find(item => item.id === id);
     if (!source || drawingStopped(this.store, source.subject, source.time, new Date(), false)) throw new Error('这条想法已离开近期聊天，请刷新想法列表');
     const alreadyDrawn = this.store.history.messages.findLast(m =>
-      m?.role === 'assistant' && validDrawing(m.image) && Date.parse(m.time) >= Date.parse(source.time) &&
-      (m.drawingSubject ? subjectKey(m.drawingSubject) === subjectKey(source.subject) : String(m.content || '').includes(source.subject)));
+      m?.role === 'assistant' && !m.fileOrigin && validDrawing(m.image) && Date.parse(m.time) >= Date.parse(source.time) &&
+      m.drawingSubject && subjectKey(m.drawingSubject) === subjectKey(source.subject));
     const wish = alreadyDrawn
-      ? { ...source, status:'finished', image:alreadyDrawn.image }
+      ? { ...source, status:'finished', image:alreadyDrawn.image, finishedAt:alreadyDrawn.time }
       : { ...source, status:'waiting' };
     this.commit({ ...this.state, wishes:[...this.state.wishes,wish] });
     return this.getWishes();
@@ -212,11 +246,12 @@ class Workshop {
     const now = new Date();
     const wish = this.state.wishes.find(w => (!wishId || w.id === wishId) && w.status !== 'finished' && !w.cancelledAt &&
       !(w.pausedUntil > now.getTime()) && !drawingStopped(this.store, w.subject, w.time, now) &&
-      subjectKey(w.subject) === key && (image || w.status !== 'failed'));
+      subjectKey(w.subject) === key);
     if (!wish) return false;
     const wishes = this.state.wishes.map(w => {
       if (w !== wish) return w;
-      return image ? { ...w, status:'finished', image } : { ...w, status:'failed' };
+      return image ? { ...w, status:'finished', image, finishedAt:now.toISOString() } :
+        { ...w, status:'failed', failedAt:now.toISOString(), failures:(Number.isSafeInteger(w.failures)?w.failures:0)+1 };
     });
     this.commit({ ...this.state, wishes });
     return true;
@@ -234,7 +269,28 @@ class Workshop {
     return plantView(this.state.plant,now);
   }
 
-  tendPlant(action, value, now = new Date()) {
+  setAutoWater(value) {
+    if(typeof value!=='boolean') throw new Error('请选择是否自动浇水');
+    if(this.state.autoWater!==value) this.commit({...this.state,autoWater:value});
+    return value;
+  }
+
+  // 与手动浇水共用按日去重。不开机的日子不补浇，不为浏览相册改变植物。
+  careForPlant(now=new Date()) {
+    const plant=this.state.plant;
+    if(!plant || this.store.locked) return false;
+    const today=localDateKey(now);
+    if(this.state.autoWater===true && now.getHours()>=7 && now.getHours()<21 &&
+        plant.planted<=today && (!plant.watered || plant.watered<today)) {
+      this.tendPlant('water',null,now,true);
+      return true;
+    }
+    if(!plant.bloomed && plantView(plant,now).stage===4)
+      this.commit({...this.state,plant:{...plant,bloomed:today}});
+    return false;
+  }
+
+  tendPlant(action, value, now = new Date(), automatic=false) {
     const today = localDateKey(now);
     let plant = this.state.plant;
     if (action === 'plant') {
@@ -246,6 +302,7 @@ class Workshop {
         if (plant.watered === today) return this.getPlant(now);
         if (plant.watered && plant.watered > today) throw new Error('电脑时间早于上次浇水，请核对日期');
         plant.watered = today;
+        plant.wateredBy=automatic?'child':'user';
         plant.waters++;
       } else if (action === 'rename') {
         const name = typeof value === 'string' && value.trim().slice(0,18);
@@ -255,6 +312,7 @@ class Workshop {
         plant.pot = value;
       } else throw new Error('无法执行这项花盆操作');
     }
+    if (!plant.bloomed && plantView(plant,now).stage===4) plant={...plant,bloomed:today};
     this.commit({ ...this.state, plant });
     return this.getPlant(now);
   }

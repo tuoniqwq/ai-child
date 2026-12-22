@@ -24,7 +24,7 @@ const secure = require('./core/secure');
 const { storedImagePath, readImageAsDataUrl, MIME_BY_EXT } = require('./core/imagefs');
 const { imageDimensions, checkPixels } = require('./core/image-size');
 const {
-  historyMarkers, listHistoryMonths, readHistoryPage, locateHistoryMessage, releaseHistoryCache
+  historyMarkers, listHistoryMonths, readHistoryPage, locateHistoryMessage, releaseHistoryCache, archivedArtworks
 } = require('./core/historyview');
 const { releaseChatCache } = require('./core/chat-bytes');
 const { writeExport } = require('./core/export-target');
@@ -33,6 +33,7 @@ const { chatHeader, chatImage, archiveName, archiveExportBlocks } = require('./c
 const { Workshop } = require('./core/workshop');
 const comfort = require('./core/comfort');
 const life = require('./core/life');
+const keepsakes = require('./core/keepsakes');
 const log = require('./core/log');
 const { listItems: listReminderItems, startReminderLoop } = require('./core/reminders');
 const {
@@ -1070,6 +1071,15 @@ function registerWorkshopIPC(paintTogether) {
   handleIPC('workshop-pin', (_event, id) => workshop.pin(id));
   handleIPC('workshop-unpin', (_event, id) => workshop.unpin(id));
   handleIPC('workshop-plant', () => workshop.getPlant());
+  handleIPC('workshop-living', () => keepsakes.livingView(store,workshop.state));
+  handleIPC('workshop-auto-water', (_event,value) => workshop.setAutoWater(value));
+  handleIPC('growth-album', async () => {
+    let archive=[], warning='';
+    try { archive=await archivedArtworks(store); }
+    catch { warning='有些旧作品暂时读不到，先显示本机可读的记录。'; }
+    if(store.locked) throw new Error('正在切换记忆，请重新打开相册');
+    return {cards:keepsakes.album(store,workshop.state,archive),warning};
+  });
   handleIPC('workshop-tend', (_event, action, value) => workshop.tendPlant(action,value));
   handleIPC('workshop-gallery', () => workshop.getGallery());
   handleIPC('workshop-picture', (_event, rel) => workshop.readDrawing(rel));
@@ -1259,9 +1269,10 @@ app.whenReady().then(() => {
     try {
       const now = new Date();
       const old = store.emotion.life?.room;
-      const room = workshop.state.room || {items:[]};
+      const room = workshop.state.room || {items:[],lastVisit:localDateKey(now)};
       const home = room.autoBuy && room.lastVisit<localDateKey(now) ? workshop.furnishRoom('visit',undefined,now).room : room;
-      if (life.roomActivity(store,home,now)!==old && windowOpen()) win.webContents.send('child-workshop-changed');
+      const watered=workshop.careForPlant(now);
+      if (life.roomActivity(store,home,now,watered)!==old && windowOpen()) win.webContents.send('child-workshop-changed');
     } catch (err) { console.log('[小屋] 活动未更新：'+err.message); }
   }
   updateRoom();
@@ -1289,7 +1300,11 @@ app.whenReady().then(() => {
       } catch (err) { console.log('[续聊便签] 更新失败：' + err.message); }
     }
   }, console.log, {
-    live:(now,allowed) => life.reflectLife(store,brain,now,allowed),
+    live:async(now,allowed) => {
+      const interest=store.emotion.life?.interest;
+      await life.reflectLife(store,brain,now,allowed);
+      if(interest!==store.emotion.life?.interest && windowOpen()) win.webContents.send('child-living-changed');
+    },
     planContact:life.planContact,
     tryDrawCue: drawing.tryAutonomousDraw, tryWebCue: web.tryAutonomousWeb,
     nextDrawingWish: now => workshop.nextWish(now),

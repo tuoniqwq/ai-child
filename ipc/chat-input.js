@@ -22,7 +22,7 @@ function createChatInput({
   attachmentCharCap, fileReadSettings, notifyNote, askBox, remindersChanged
 }) {
   const { fileRoute, imageCfg, visionScope, currentVisionRoute } = recipients;
-  const { pairedTasks, localAnswer, parseTurnInput, attachmentExcerpt } = createChatCommands(store, attachmentCharCap);
+  const { pairedTasks, localAnswer, parseTurnInput, attachmentExcerpt } = createChatCommands(store, attachmentCharCap, workshop);
 
   // 仅在统一意图判断未接管提醒时使用旧解析流程。
   // 先并行解析，等聊天回复保存成功再提交。失败或重试不会挤掉旧待办。

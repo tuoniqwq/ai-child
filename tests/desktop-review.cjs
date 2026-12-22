@@ -9,7 +9,7 @@ const ActualDate = Date;
 let fixtureNow = new ActualDate(2026,11,15,9).getTime();
 if (auditMode === 'review-060') fixtureNow=new ActualDate(2026,11,14,16,49,54).getTime();
 if (auditMode === 'review-061') fixtureNow=new ActualDate(2026,11,14,11,59).getTime();
-if (['quota','pet-note','paused-art','same-art','review-060','review-061','review-062'].includes(auditMode)) {
+if (['quota','pet-note','paused-art','same-art','review-060','review-061','review-062','review-110'].includes(auditMode)) {
   global.Date = class extends ActualDate {
     constructor(...args) { super(...(args.length ? args : [fixtureNow])); }
     static now() { return fixtureNow; }
@@ -321,6 +321,20 @@ server.listen(0,'127.0.0.1',async()=>{try {
     settings.onboarded=true;
     save('reminders.json',{items:[{id:'old',text:'旧待办',dueAt:new Date(now-86400000).toISOString(),done:true}]});
   }
+  if (auditMode==='review-110') {
+    settings.onboarded=true;
+    settings.proactive=false;
+    settings.image.autonomous=false;
+    settings.comfort={enabled:true,flags:{room:true,interest:true}};
+    const time=now.toISOString();
+    const activity={id:'shelf',slot:2,pose:'book',text:'在书架前翻书',time};
+    save('emotion.json',{...read('emotion.json'),life:{room:activity,
+      roomLog:[{time:new Date(+now-1800000).toISOString(),text:'在窗边看小鸟'},activity],
+      interest:{time,text:'燕子为什么会认得回家的路'}}});
+    save('workshop.json',{plant:{name:'小苗',pot:'clay',planted:day(now),waters:0,watered:null},wishes:[],topics:[],editions:[],
+      room:{items:[{id:'shelf',slot:2,acquired:time}],coins:7,lastVisit:day(now),lastChoice:'',autoBuy:false}});
+    save('diary.json',{entries:[{date:day(now),title:'窗边的常客',content:'它停在窗沿上，歪着脑袋看我。',time}]});
+  }
   if (auditMode==='review-071') {
     settings.onboarded=true;
     settings.proactive=false;
@@ -366,6 +380,56 @@ server.listen(0,'127.0.0.1',async()=>{try {
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if (auditMode==='review-110') {
+    w.showInactive();
+    const click=id=>js("$('"+id+"').click();true");
+    const tab=name=>js("document.querySelector('[data-room="+name+"]').click();true");
+    await click('btn-workshop');
+    await tab('living');
+    await wait(()=>js("!$('auto-water').disabled && $('activity-list').children.length===2"));
+    assert.match(await js("$('interest-list').textContent"),/燕子/);
+    assert.match(await js("$('daily-results').textContent"),/添了书架/);
+    assert.match(await js("$('living-now').textContent"),/翻书/);
+    assert.equal(await js("$('auto-water').checked"),false);
+    await click('auto-water');
+    await wait(()=>read('workshop.json').autoWater===true);
+    await wait(()=>js("!$('auto-water').disabled"));
+    await click('auto-water');
+    await wait(()=>read('workshop.json').autoWater===false);
+    assert.equal(read('workshop.json').plant.waters,0);
+    report.living=true;
+    await tab('home');
+    await wait(()=>js("$('room-prop').dataset.pose==='book' && !$('room-prop').classList.contains('hidden')"));
+    assert.ok(await js("!!$('room-prop').getContext('2d').getImageData(0,0,256,32).data.some(v=>v)"));
+    assert.equal(read('workshop.json').room.coins,7);
+    await click('room-motion');
+    assert.ok(await js("$('room-prop').classList.contains('hidden')"));
+    await click('workshop-close');
+    report.roomActions=true;
+    await click('btn-timeline');
+    await click('growth-album');
+    await wait(()=>js("!!$('album-list').querySelector('img')"));
+    assert.match(await js("$('album-list').textContent"),/窗边的常客/);
+    assert.match(await js("$('album-list').textContent"),/种下小苗/);
+    await js("$('album-kind').value='art';$('album-kind').dispatchEvent(new Event('change'));true");
+    await wait(()=>js("$('album-list').children.length===1 && !!$('album-list').querySelector('img')"));
+    await js("$('album-list').querySelector('img').click();true");
+    await wait(()=>js("!$('image-modal').classList.contains('hidden')"));
+    await click('image-workshop');
+    await wait(()=>js("$('timeline-modal').classList.contains('hidden') && $('paint-source').value!=='' && !$('paint-save').disabled"));
+    assert.equal(await js("$('album-list').children.length"),0);
+    report.albumToCanvas=true;
+    await click('workshop-close');
+    for(const message of ['今天完成了哪些事？','你今天在小屋里做了什么？','画画进度？']) {
+      const result=await js('window.child.sendMessage('+JSON.stringify(message)+')');
+      assert.ok(result.ok,result.reason);
+      assert.match(read('chat-history.json').messages.at(-1).content,/添了书架|翻书|没钉住/);
+    }
+    report.localQuestions=true;
+    assert.equal(calls.length,0);
+    report.noNetwork=true;
+    server.close();return finish();
+  }
   if (auditMode==='review-071') {
     w.showInactive();
     await js("showChildName('小满');$('input').value='今天的风很舒服';$('btn-send').click();true");

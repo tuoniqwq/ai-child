@@ -2,13 +2,14 @@
 const path = require('path');
 const fileContext = require('./file-context');
 const { drawingSubject } = require('./proactive');
-const { localClockAnswer } = require('./util');
+const { localClockAnswer, localDateKey, localMinute } = require('./util');
 const { looksLikeDrawAsk } = require('./image');
 const comfort = require('./comfort');
+const {receipts}=require('./keepsakes');
 const { localRoomAnswer } = require('./room');
 const { localReminder, chatReminder } = require('./reminder-time');
 
-function createChatCommands(store, attachmentCharCap) {
+function createChatCommands(store, attachmentCharCap, workshop) {
   // 仅拆开有明确分句、两项要求都能独立识别的指令。“明天提醒我画猫”只建提醒。
   function pairedTasks(text) {
     if (!/提醒我|叫我|喊我/.test(text) || /[「」“”"']|不要|不用|取消|如果|或者|还是|(?<!分)别提醒/.test(text)) return;
@@ -39,6 +40,28 @@ function createChatCommands(store, attachmentCharCap) {
       return {localProvider:'本机提醒',localReply:'我可以设一次性提醒，比如“十分钟后提醒我喝水”。保存成功会出现在待办里。程序需要保持运行，勿扰期间会延后。'};
     }
     if (capabilityQuestion) return {};
+    if(workshop?.state && /^(?:你)?今天(?:你)?(?:都)?(?:办到|完成|办成)了(?:哪些事|什么事情|什么事|什么)[呢吗？?。！!]*$/.test(clean)) {
+      const entries=receipts(store,workshop.state);
+      return {localProvider:'本机手记',localReply:entries.length?'今天记下来的有这些。'+entries.join('，')+'。':'今天的手记还没有记下办成的事。'};
+    }
+    if(comfort.enabled(store,'room') && /^(?:孩子[，, ]*)?(?:你)?今天(?:你)?在(?:小屋|房间)(?:里)?(?:都)?(?:做了什么|做了啥|干了什么|干了啥)[呢吗？?。！!]*$/.test(clean)) {
+      const now=new Date(), day=localDateKey(now);
+      const log=store.emotion.life?.roomLog;
+      const activities=Array.isArray(log)?log.slice(-96).filter(item=>item && Date.parse(item.time)<=+now &&
+        localDateKey(new Date(item.time))===day && comfort.clean(item.text)):[];
+      const steps=activities.slice(-4).map(item=>localMinute(new Date(item.time)).slice(-5)+' '+comfort.clean(item.text,64));
+      return {localProvider:'本机小屋',localReply:steps.length?'今天在小屋里，'+steps.join('，')+'。':'今天的小屋手记还没记下活动。'};
+    }
+    if(workshop && /^(?:你)?(?:现在|还有|的)?(?:画画进度|画图进度|画画心愿|待画清单|哪些画还没画完|还有哪些画没画完|有哪些画没画完)[呢吗？?。！!]*$/.test(clean)) {
+      const {wishes}=workshop.getWishes();
+      const unfinished=wishes.filter(w=>w.status!=='finished');
+      const rows=(unfinished.length?unfinished:wishes.slice(-3)).slice(0,6).map(w=>{
+        const status=w.status==='finished'?'已画好':w.pausedUntil>Date.now()?'暂停中':
+          w.awaitingDelivery?'已画好，等着发送':w.status==='failed'?'上次没画成':'等着画';
+        return '「'+w.subject+'」'+status;
+      });
+      return {localProvider:'本机小屋',localReply:rows.length?'钉住的画里，'+rows.join('，')+'。':'小屋里还没钉住画画心愿。'};
+    }
     const name=store.persona.name;
     const last=store.history.messages.at(-1);
     const pending=last?.role==='assistant' && last.pendingTodoId

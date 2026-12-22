@@ -7,6 +7,7 @@ const { storedImagePath, readImageAsDataUrl } = require('../core/imagefs');
 const { recallArchive } = require('../core/historyview');
 const { artworkQuestion, attachImage } = require('../core/image');
 const comfort = require('../core/comfort');
+const {relatedInterest}=require('../core/life');
 const { looksLikeReminder } = require('../core/reminders');
 
 function createChatRequest({ store, recipients, notifyNote, getWin }) {
@@ -99,6 +100,8 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
     const recall=comfort.canUse(store,'recall');
     const usedKeys=new Set();
     const notes=comfort.lines(store,new Date(),usedKeys);
+    const interest=relatedInterest(store,turn.clean);
+    if(interest) { notes.push(interest); usedKeys.add('interest'); }
     const key=recall?'recall':[...usedKeys].find(k=>comfort.canUse(store,k));
     if(!key || (!recall && !notes.length)) return;
     const view=Object.create(store);

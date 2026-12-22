@@ -32,6 +32,7 @@
     if (!wasOpen) modal.querySelector('[data-room="' + name + '"]').focus();
     try {
       if (name === 'wishes') await refreshWishes(turn);
+      if (name === 'living') await journal.showLife(()=>currentTab(turn,name));
       if (name === 'plant') {
         const plant = await api.plant();
         if (turn === revision && visible()) renderPlant(plant);
@@ -73,6 +74,7 @@
     e.stopPropagation();
     const original = $('image-modal').dataset.rel;
     closeModal('image-modal');
+    if (!$('timeline-modal').classList.contains('hidden')) closeModal('timeline-modal');
     if (!$('history-modal').classList.contains('hidden')) closeHistory();
     show('paint', original);
   });
@@ -90,17 +92,30 @@
     if (pinned || paused) {
       const label = document.createElement('span');
       label.className = 'wish-status';
-      label.textContent = paused ? '已暂停，到 ' + new Date(item.pausedUntil).toLocaleString('zh-CN') + ' 恢复' : stateLabel[item.status];
+      label.textContent = paused ? '已暂停，到 ' + new Date(item.pausedUntil).toLocaleString('zh-CN') + ' 恢复' :
+        item.awaitingDelivery ? '已画好，等待发送' : stateLabel[item.status];
       head.appendChild(label);
     }
     const quote = document.createElement('p');
     quote.textContent = item.quote;
     row.append(head,quote);
+    if (pinned) {
+      const trail=document.createElement('p');
+      trail.className='wish-progress';
+      const steps=[fmtTime(item.time)+' 提出'];
+      if(item.failures && item.failedAt) steps.push(fmtTime(item.failedAt)+' 最近一次没画成');
+      if(item.finishedAt) steps.push(fmtTime(item.finishedAt)+' 已保存');
+      else if(item.status==='waiting' && !paused && !item.awaitingDelivery) {
+        steps.push(settings?.proactive && settings.image?.enabled && settings.image.autonomous ? '等待空闲时尝试' : '可手动画这张');
+      }
+      trail.textContent=steps.join('  ·  ');
+      row.append(trail);
+    }
     const actions = document.createElement('div');
     actions.className = 'workshop-row';
     if (!pinned) actions.append(control('钉住', async () => changePin(item.id,true)));
     else {
-      if (item.status !== 'finished') actions.append(control('画这张', () => {
+      if (item.status !== 'finished' && !item.awaitingDelivery) actions.append(control('画这张', () => {
         if (sendBtn.disabled || readingAttachment || readingImage) { tell('请等当前聊天或附件准备结束。'); return; }
         if (!settings?.image?.enabled) { tell('请先在设置里开启画图。'); return; }
         hide();
@@ -147,7 +162,17 @@
     } catch (e) { if (turn === revision && visible()) tell(friendlyError(e)); }
   }
 
+  function refreshLife() {
+    const turn=revision;
+    if(currentTab(turn,'living')) journal.showLife(()=>currentTab(turn,'living')).catch(e=>{if(currentTab(turn,'living')) tell(friendlyError(e));});
+  }
+  api.onLivingChanged(refreshLife);
   api.onChanged(() => {
+    refreshLife();
+    if(visible() && activeTab==='plant') {
+      const turn=revision;
+      api.plant().then(plant=>{if(currentTab(turn,'plant')) renderPlant(plant);}).catch(()=>{});
+    }
     if (visible() && activeTab==='home' && !roomTask) changeRoom('visit');
     if (visible() && activeTab === 'wishes') refreshWishes().catch(e => tell(friendlyError(e)));
     if (visible() && activeTab === 'topics') refreshTopics(revision).catch(e => tell(friendlyError(e)));
@@ -229,6 +254,16 @@
     const moving = walkPreference ?? (!reducedMotion.matches && !$('room-walker').classList.contains('at-furniture'));
     $('room-motion').setAttribute('aria-pressed', String(moving));
     $('room-walker').classList.toggle('is-moving', moving);
+    const pose=confirmedRoom?.activity?.pose;
+    const walker=$('room-walker');
+    const expression=moving?'idle':pose==='sleep'?'sleepy':pose==='bird'?'happy':'idle';
+    const url=avatarImgs[expression]?.dataUrl || avatarImgs.idle?.dataUrl || '../assets/character/'+expression+'.png';
+    if (walker.getAttribute('src') !== url) walker.src=url;
+    const prop=$('room-prop');
+    prop.style.left=walker.style.left;
+    prop.style.top=walker.style.top;
+    prop.classList.toggle('hidden',moving || !drawRoomAction(prop,pose));
+    prop.classList.toggle('still',walkPreference===false);
   }
   reducedMotion.addEventListener('change', updateRoomMotion);
   $('room-motion').addEventListener('click', () => {
@@ -241,13 +276,13 @@
     $('room-auto').checked = home.autoBuy;
     $('room-choose').disabled = !catalog.some(item => item.price <= home.coins && !home.items.some(owned => owned.id === item.id));
     const walker = $('room-walker');
-    const url = avatarImgs.idle?.dataUrl || '../assets/character/idle.png';
-    if (walker.getAttribute('src') !== url) walker.src = url;
     if (typeof activity?.text !== 'string') activity = null;
-    const pos = activity && furniturePositions[activity.slot];
-    $('room-activity').textContent=activity ? '它正在'+activity.text.replace(/^在/,'')+'。' : '';
+    const pos = activity && (furniturePositions[activity.slot] ||
+      ({bird:[72,81],water:[119,105],sleep:[128,107]})[activity.pose]);
+    $('room-activity').textContent=activity ? '它'+activity.text+'。' : '';
     $('room-activity').classList.toggle('hidden',!activity);
-    walker.style.left=pos ? (pos[0]/240*100)+'%' : '';
+    const offset=activity?.id ? (pos?.[0]<120 ? 19 : -19) : 0;
+    walker.style.left=pos ? ((pos[0]+offset)/240*100)+'%' : '';
     walker.style.top=pos ? ((pos[1]+7)/150*100)+'%' : '';
     walker.classList.toggle('at-furniture',!!pos);
     updateRoomMotion();
@@ -359,7 +394,7 @@
     name.defaultValue = plant.name;
     $('plant-pot').value = plant.pot;
     $('plant-water').disabled = plant.wateredToday;
-    $('plant-water').textContent = plant.wateredToday ? '今天已浇水' : '浇水';
+    $('plant-water').textContent = plant.wateredToday ? (plant.wateredBy==='child'?'它今天浇过了':'今天已浇水') : '浇水';
   }
 
   async function tend(action,value) {

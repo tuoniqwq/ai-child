@@ -53,6 +53,9 @@ contextBridge.exposeInMainWorld('child', {
   pickImage: () => ipcRenderer.invoke('pick-image'),
   readImage: (rel, opts) => ipcRenderer.invoke('read-image', rel, opts),
   workshop: {
+    living: () => ipcRenderer.invoke('workshop-living'),
+    autoWater: value => ipcRenderer.invoke('workshop-auto-water', value),
+    onLivingChanged: cb => ipcRenderer.on('child-living-changed',()=>cb()),
     wishes: () => ipcRenderer.invoke('workshop-wishes'),
     pin: (id) => ipcRenderer.invoke('workshop-pin', id),
     unpin: (id) => ipcRenderer.invoke('workshop-unpin', id),
@@ -75,6 +78,7 @@ contextBridge.exposeInMainWorld('child', {
   reminderRendered: (id, dueAt) => ipcRenderer.invoke('reminder-rendered', id, dueAt),
   usageSummary: () => ipcRenderer.invoke('usage-summary'),
   timelineData: () => ipcRenderer.invoke('timeline-data'),
+  growthAlbum: () => ipcRenderer.invoke('growth-album'),
   teachFact: (text) => ipcRenderer.invoke('teach-fact', text),
   onboardedDone: () => ipcRenderer.invoke('onboarded-done'),
   exportPack: () => ipcRenderer.invoke('export-pack'),

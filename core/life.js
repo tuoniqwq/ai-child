@@ -2,6 +2,8 @@ const { enabled, canUse, profile, recent, lines, clean } = require('./comfort');
 const { localDateKey, localClockReading } = require('./util');
 const { Brain } = require('./brain');
 const { inQuietHours } = require('./proactive');
+const { interests,activityChanges } = require('./keepsakes');
+const { recallFacts } = require('./prompt');
 
 const minute = 60000;
 const jobs = {
@@ -85,6 +87,10 @@ async function reflectLife(s,brain,now=new Date(),stillIdle=()=>true) {
     }
     if (emptyChecks[key]) { delete emptyChecks[key]; changes.emptyChecks=emptyChecks; }
     const item={time:now.toISOString(),text,count:s.emotion.totalMessages};
+    if(key==='interest') {
+      const history=interests(previous,now);
+      changes.interests=interests({interests:history,interest:item},now);
+    }
     if(key==='dream') item.night=localDateKey(night);
     if(key==='growth') {
       const history=Array.isArray(previous.changes)?previous.changes:[];
@@ -117,17 +123,47 @@ function collect(s,cue,now) {
   patch(s,{collection:[...old.filter(e=>e?.text!==item.text),item].slice(-12)});
 }
 
-const activities={plant:'在绿植旁看新叶',stool:'坐在小凳上歇脚',table:'在边桌旁构思一张画',lamp:'在灯下发呆',sofa:'窝在沙发上休息',shelf:'在书架前挑书'};
-function roomActivity(s,room,now=new Date()) {
+// 只在原有增强对话预算内引用匹配的旧兴趣。相册、便签和文件不进入检索。
+function relatedInterest(store,text,now=new Date()) {
+  if(!canUse(store,'interest') || !text) return '';
+  const life=lifeOf(store);
+  const history=interests(life,now).reverse().filter(row=>row.text!==clean(life.interest?.text,120) ||
+    +now-Date.parse(row.time)>30*86400000);
+  const [hit]=recallFacts(history.map(row=>({...row,content:row.text})),text,1);
+  return hit?'以前感兴趣的事（'+localDateKey(new Date(hit.time))+'，仅作回忆）：'+hit.text:'';
+}
+
+const activities={plant:'在绿植旁看新叶',stool:'坐在小凳上歇脚',table:'在边桌旁构思一张画',lamp:'在灯下发呆',sofa:'窝在沙发上休息',shelf:'在书架前翻书'};
+const poses={plant:'leaf',stool:'rest',table:'sketch',lamp:'light',sofa:'rest',shelf:'book'};
+function roomActivity(s,room,now=new Date(),watered=false) {
   if (!enabled(s,'room') || !room || s.locked) return null;
-  const old=lifeOf(s).room;
+  const life=lifeOf(s), old=life.room;
   const age=+now-Date.parse(old?.time);
-  if (typeof old?.text==='string' && old.text.trim() && age>=0 && age<30*minute && (!old.id || room.items.some(item=>item.id===old.id && item.slot===old.slot))) return old;
-  const choices=[{text:'在地毯上散步'},...room.items.map(item=>({...item,text:activities[item.id]}))];
-  const alternatives=choices.filter(item=>item.text!==old?.text);
-  const pick=alternatives.length?alternatives:choices;
-  const activity={...pick[Math.floor(Math.random()*pick.length)],time:now.toISOString()};
-  patch(s,{room:activity});
+  const hour=now.getHours(), sleep=hour<6 || hour>=23;
+  if (!watered && typeof old?.text==='string' && old.text.trim() && age>=0 && age<30*minute &&
+      (!old.id || room.items.some(item=>item.id===old.id && item.slot===old.slot)) &&
+      (!room.lastVisit || !old.pose || (old.pose==='sleep')===sleep)) return old;
+  const furniture=room.items.map(({id,slot})=>({id,slot,text:activities[id],pose:poses[id]}));
+  const near=id=>furniture.find(item=>item.id===id);
+  const walk={text:'在地毯上散步',pose:'walk'};
+  const windowSeat={text:'在窗边看小鸟',pose:'bird'};
+  const options=[walk,...furniture];
+  let choice;
+  if(watered) choice={text:'给小花盆浇好了水，正在看叶子',pose:'water'};
+  else if(room.lastVisit && sleep) choice={...near('sofa'),text:near('sofa')?'窝在沙发上打盹':'在地毯上打盹',pose:'sleep'};
+  else {
+    if(room.lastVisit) {
+      if(hour<19) options.push(windowSeat);
+      const sketch=s.workshopWishes?.some(w=>w.status==='waiting' && !w.cancelledAt && !(w.pausedUntil>+now));
+      const preferred=hour<9?near('plant')||windowSeat:sketch?near('table'):hour>=19?near('lamp'):near('shelf');
+      if(preferred && preferred.pose!==old?.pose) choice=preferred;
+    }
+    const alternatives=options.filter(item=>item.text!==old?.text);
+    const pick=alternatives.length?alternatives:options;
+    choice ||= pick[Math.floor(Math.random()*pick.length)];
+  }
+  const activity={...choice,time:now.toISOString()};
+  patch(s,activityChanges(life,activity));
   return activity;
 }
-module.exports={reflectLife,dueJobs,planContact,collect,roomActivity};
+module.exports={reflectLife,dueJobs,planContact,collect,roomActivity,relatedInterest};

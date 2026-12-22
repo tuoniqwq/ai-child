@@ -58,7 +58,7 @@ function capabilityLines(store,now,{question=false,text='',vision=false,proactiv
   const lines=[
     '【当前能力】'+[draw,sight,internet,'主动联系'+contact,'日记'+(s.diary?.enabled?'已开':'已关')].join('、')+'。',
     '可查本机时间、记忆与承诺、待办和一次性提醒。可读手选附件'+(named?'、按文件名查双重授权范围。':'，未配置点名读取。'),
-    '小屋有想做的事、小花盆、一起画、续聊便签和房间。'
+    '小屋有想做的事、小花盆、一起画、续聊便签、房间和生活手记。「成长」可看本地相册。'
   ];
   if (proactive) return lines;
   if (question) lines.push('仅询问能力，本轮没执行操作。只聊问到的事，笼统问时举两三个生活例子，不照念设置。');
@@ -77,7 +77,9 @@ function capabilityLines(store,now,{question=false,text='',vision=false,proactiv
     lines.push('点开原画可选「就这张画提问」，看图可单次授权。一起画可选像素画和区域，点「轮到它」，另存修改版。');
     if (image.enabled && image.vision && comfort.canUse(store,'canvas')) lines.push('共创看图已开，可将整张画布交给看图服务。');
   }
-  if (/浇水|花盆|种花/.test(text)) lines.push('浇水需要对方在「小屋 → 小花盆」里点，每天一次，聊天不能代点。');
+  if (/浇水|花盆|种花/.test(text)) lines.push('小花盆每天浇一次，可手动浇。房间自主生活'+
+    (comfort.enabled(store,'room')?'已开':'已关')+'，自动浇水'+(store.autoWater?'已开':'已关')+'，两者都开启且程序运行时，7点至21点可自动浇。');
+  if (/相册|生活手记/.test(text)) lines.push('生活手记记录小屋活动和兴趣，相册整理实际保存的作品及成长节点。它们只在本机展示，本轮没收到的照片不能说看见过。');
   if (general || /声音|听到|听见|屏幕|桌面|朗读|说话|麦克风/.test(text)) {
     lines.push('桌面小人'+(s.pet?.enabled?'已开':'已关')+'，系统朗读'+(s.voice?.enabled?'已开':'已关')+'。不能窥屏或听麦克风。');
     lines.push((soundHint(store,now)?'现在只感知播放音量':'现在没有实时音量')+'。「声音」里录制8秒、试听确认后才可识别内容。');

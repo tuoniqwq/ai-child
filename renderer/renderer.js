@@ -508,6 +508,7 @@ function openModal(id) {
 function closeModal(id) {
   const el = $(id);
   if (el) el.classList.add('hidden');
+  if (id === 'timeline-modal') journal.closeAlbum();
   if (id === 'image-modal') {
     // 隐藏的原图也会一直持有解码后的位图。关闭时释放引用，并忽略迟到的读取结果。
     imageOpenRequest++;
@@ -1458,7 +1459,7 @@ function openRenameBar() {
   const bar = $('rename-bar');
   const cur = $('child-name').textContent;
   const input = $('rename-input');
-  input.value = cur === '它还没有名字' ? '' : cur;
+  input.value = $('child-name').title ? cur : '';
   bar.classList.remove('hidden');
   input.focus();
   input.select();
@@ -1765,6 +1766,7 @@ window.child.onReminder(r => {
 
 let timelineRevision = 0;
 async function openTimeline() {
+  journal.closeAlbum();
   const revision = ++timelineRevision;
   const stale = () => revision !== timelineRevision || $('timeline-modal').classList.contains('hidden');
   const box = $('timeline-list');
@@ -1935,6 +1937,7 @@ $('image-ask').addEventListener('click', async e => {
     await setPendingImage($('image-full').src, '它画的图', rel);
     if (request !== imageOpenRequest || !pendingImage || pendingArtworkRef !== rel) return;
     closeModal('image-modal');
+    if (!$('timeline-modal').classList.contains('hidden')) closeModal('timeline-modal');
     if (!$('history-modal').classList.contains('hidden')) closeHistory();
     inputEl.focus();
   } catch (err) { addBubble('note', friendlyError(err)); }
@@ -2020,7 +2023,7 @@ document.addEventListener('keydown', (e) => {
   if (!$('history-modal').classList.contains('hidden')) { closeHistory(); return; }
   for (const id of ['settings-modal', 'todos-modal', 'timeline-modal', 'welcome-modal']) {
     const el = $(id);
-    if (el && !el.classList.contains('hidden')) { el.classList.add('hidden'); break; }
+    if (el && !el.classList.contains('hidden')) { closeModal(id); break; }
   }
 });
 

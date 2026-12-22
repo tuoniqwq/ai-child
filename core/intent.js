@@ -1,5 +1,6 @@
 // 模型只提出建议。可执行操作、确认内容、当前时间和实际写入均由本机决定。
 const comfort = require('./comfort');
+const {activityChanges}=require('./keepsakes');
 const {localDateKey,localMinute,localClockReading,localClockAnswer,parseDueDate} = require('./util');
 const {localOnlyRequest} = require('./fileaccess');
 const {deniesWeb} = require('./web');
@@ -229,7 +230,7 @@ function apply(store,workshop,p,plan,now=new Date()) {
       if (item && !location) return '房间布置发生变化，这次没有移动。';
       const activity={...location,text:item?'在'+text+'旁边休息':'在地毯上散步',time:now.toISOString()};
       store._withRollback(['emotion'],()=>{
-        store.emotion.life={...store.emotion.life,room:activity};
+        store.emotion.life={...store.emotion.life,...activityChanges(store.emotion.life,activity)};
         store.saveEmotion();
       });
       return '我'+activity.text+'。';

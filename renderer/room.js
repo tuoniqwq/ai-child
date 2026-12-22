@@ -1,6 +1,51 @@
 // 房间场景使用固定像素坐标。中间留给小人走动，家具沿墙和门摆放。
 const furniturePositions = [[105,75],[43,91],[199,88],[34,131],[204,129],[155,77]];
 
+// 一次画好八帧，由 CSS 切帧。窗口隐藏或减少动态效果时不挂绘制定时器。
+function drawRoomAction(canvas,pose) {
+  if(!['book','sketch','water','sleep','bird','leaf','light','rest'].includes(pose)) return false;
+  if(canvas.dataset.pose===pose) return true;
+  canvas.dataset.pose=pose;
+  const ctx=canvas.getContext('2d');
+  ctx.clearRect(0,0,256,32);
+  for(let i=0;i<8;i++) {
+    const rect=(color,x,y,w,h)=>{ctx.fillStyle=color;ctx.fillRect(i*32+x,y,w,h);};
+    const bob=[0,0,1,1,2,2,1,1][i];
+    if(pose==='book') {
+      rect('#774558',5,23,22,8);
+      rect('#db8676',6,22,20,8);
+      for(const x of [7,17]) {
+        rect('#fff0cb',x,21,8,8);
+        for(const y of [23,25]) rect('#cb927a',x+1,y,5,1);
+      }
+      const edge=23-i*2;
+      rect('#ffe1af',Math.min(edge,16),20,Math.abs(edge-16)+1,8);
+      rect('#be8e77',edge,20,1,8);
+    } else if(pose==='sketch') {
+      rect('#643f51',7,21,18,10);
+      rect('#ffeabd',8,20,16,10);
+      const x=11+i;
+      for(let p=11;p<=x;p++) rect('#857a9e',p,26-Math.round(2*Math.sin((p-11)/2)),1,1);
+      for(let p=1;p<9;p++) rect(p>6?'#eb826b':'#ffb03e',x+p,26-bob-p,2,2);
+    } else if(pose==='water') {
+      rect('#518fa8',5,21,11,9);rect('#87c5c6',5,20,11,7);
+      rect('#518fa8',15,21,4,3);rect('#87c5c6',18,19,4,3);
+      rect('#b76c54',23,28,7,4);rect('#8bc183',24,25,5,3);
+      rect('#abeafa',22+i%4,21+i%4,1,2);
+    } else if(pose==='sleep' || pose==='rest') {
+      for(const [x,y] of [[19,9],[25,4]]) {
+        rect('#fff1c5',x,y-bob,5,1);rect('#fff1c5',x,y+4-bob,5,1);
+        for(let p=1;p<=3;p++) rect('#fff1c5',x+4-p,y+p-bob,1,1);
+      }
+    } else {
+      const c=pose==='leaf'?'#b6dd89':pose==='bird'?'#a8d7f7':'#ffe9a1';
+      rect(c,24,5-bob,1,5);rect(c,22,7-bob,5,1);
+      rect(c,28,11+bob,2,2);
+    }
+  }
+  return true;
+}
+
 function drawRoom(items, now = new Date()) {
   const scene = document.getElementById('room-scene');
   const ctx = scene.getContext('2d');
