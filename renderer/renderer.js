@@ -1287,6 +1287,12 @@ async function send(textOverride, previousTurn, draw = false) {
   try {
     const r = await window.child.sendMessage(messagePayload(turn));
     handleRetryResult(turn, r);
+    if (r?.ok && r.view && !document.querySelector('.modal:not(.hidden)')) {
+      if(r.view==='album') {
+        openTimeline();
+        $('growth-album').click();
+      } else if(r.view==='living') document.querySelector('[data-room="living"]').click();
+    }
     // 回复可能等了很久，用户在此期间输入的下一条草稿要保留。
     try {
       if (turn.draft !== null && !inputEl.value && localStorage.getItem(DRAFT_KEY) === turn.draft) localStorage.removeItem(DRAFT_KEY);

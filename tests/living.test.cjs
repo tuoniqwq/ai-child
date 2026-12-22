@@ -8,6 +8,11 @@ const {roomActivity,relatedInterest}=require('../core/life');
 const {createChatCommands}=require('../core/chat-commands');
 const {localDateKey}=require('../core/util');
 const {packForExport}=require('../core/pack');
+const {matchQuery,queryLife,albumSummary}=require('../core/life-queries');
+const {inspiration,reminisce}=require('../core/life-links');
+const {buildWebTopicPrompt,buildDrawTopicPrompt,buildProactivePrompt}=require('../core/prompt');
+const {capabilityLines,isCapabilityQuestion}=require('../core/capabilities');
+const intent=require('../core/intent');
 const at=(day,hour=12)=>new Date(2026,4,day,hour);
 function fixture(t) {
   const root=os.tmpdir(),dir=fs.mkdtempSync(path.join(root,'child-living-'));
@@ -134,6 +139,174 @@ test('今天办到的事以保存记录为准，未投递提醒、失败的心�
   store.diary.entries=[{date:localDateKey(at(2)),placeholder:true,content:'空白'}];
   assert.deepEqual(receipts(store,home.state,at(2)),['已发出提醒 1 次']);
   assert.deepEqual(receipts(store,home.state,at(3)),[]);
+});
+
+test('手记识别昵称和口语，按本地日期回答，不拿未来的活动回答昨天',t=>{
+  const {store,home}=fixture(t);
+  const now=at(5);
+  store.emotion.life={roomLog:[{time:at(4).toISOString(),text:'窗边观察'},{time:at(5,8).toISOString(),text:'在书架前翻书'},
+    {time:at(5,23).toISOString(),text:'打盹'}]};
+  const ask=text=>queryLife(store,home,matchQuery(text,'小满'),text,now);
+  for(const q of ['孩子，今天在小屋里做了什么呀？','小满，今天在小屋里做了什么呀？','你刚才在房间里忙什么呢？']){
+    assert.match(ask(q),/08:00 在书架前翻书/);
+    assert.doesNotMatch(ask(q),/窗边|打盹/);
+  }
+  assert.match(ask('你昨天在小屋里做了什么？'),/昨天.*窗边观察/);
+  assert.match(ask('今天干了点啥呀'),/手记/);
+  store.settings.comfort.flags.room=false;
+  assert.match(ask('今天在小屋里干嘛？'),/没开/);
+  for(const text of ['我今天在小屋里做了什么','提醒我今天给花浇水','别打开成长相册','今天要画的小鸟，画好后发给我','我家的花浇水了吗？','你能画一只小鸟吗？'])
+    assert.equal(matchQuery(text),null,text);
+});
+
+test('核对问到的画题，旧图、文件和同名多条不能误报已交付',t=>{
+  const {store,home}=fixture(t),now=at(7);
+  const wish={id:'one',status:'waiting',subject:'小鸟',time:at(3).toISOString(),quote:'我想画小鸟'};
+  const work={role:'assistant',image:'图片/像素画-20260501-120000.png',time:at(4).toISOString(),content:'画好了',drawingSubject:'一只小鸟'};
+  const ask=(s='上次说要画的小鸟，画好了吗？')=>queryLife(store,home,matchQuery(s),s,now);
+  home.commit({...home.state,wishes:[wish]});
+  store.history.messages=[{...work,time:at(2).toISOString()},{...work,fileOrigin:'restricted'}];
+  assert.match(ask(),/等着画/);
+  home.commit({...home.state,wishes:[wish,{...wish,id:'two'}]});
+  assert.match(ask(),/同名/);
+  home.commit({...home.state,wishes:[{...wish,subject:'树上的小鸟'},{...wish,id:'two',subject:'窗边的小鸟'}]});
+  assert.match(ask(),/相近/);
+  store.history.messages.push(work);
+  assert.match(ask(),/相近/);
+  home.commit({...home.state,wishes:[wish]});
+  assert.match(ask('之前那只小鸟画好了没有？'),/发过了.*05-04/);
+  assert.match(ask('小猫画好了没？'),/没对上/);
+});
+
+test('写入进度失败后，重试只同步已交付作品，格式重试不绕过暂停',t=>{
+  const {store,home}=fixture(t);
+  const wish={id:'one',status:'waiting',subject:'小鸟',time:at(1).toISOString(),quote:'我想画小鸟'};
+  home.commit({...home.state,wishes:[wish]});
+  const image='图片/像素画-20260501-120000.png';
+  store.history.messages.push({role:'assistant',image,drawingSubject:'小鸟',time:at(2).toISOString()});
+  store.workshopSaveBlocked=true;
+  assert.throws(()=>home.recordDrawing('小鸟',image),/暂停保存/);
+  assert.equal(home.nextWish(at(3)),null);
+  store.workshopSaveBlocked=false;
+  assert.equal(home.nextWish(at(3)),null);
+  assert.equal(home.state.wishes[0].status,'finished');
+  const failed={...wish,status:'failed',failedAt:at(4).toISOString()};
+  home.commit({...home.state,wishes:[failed]});
+  store.emotion.lastDrawTry=failed.failedAt;
+  store.emotion.drawFormatRetry='小鸟';
+  assert.equal(home.nextWish(at(4)),null);
+  assert.equal(home.nextWish(at(4,13)).id,'one');
+  home.commit({...home.state,wishes:[{...failed,pausedUntil:+at(6)}]});
+  assert.equal(home.nextWish(at(5)),null);
+  delete store.emotion.drawFormatRetry;
+  assert.equal(home.nextWish(at(7)),null);
+});
+
+test('模型查询按开关隔离，浇水须明确授权，跨日和确认时花盆改变都不执行',t=>{
+  const {store,home}=fixture(t);
+  const now=at(3), action={action:'water'};
+  for(const a of ['plant','album','water','interests','results','activity']){
+    const raw=JSON.stringify({action:a});
+    assert.equal(intent.decode(raw,['drawing']),null);
+    assert.equal(intent.decode(raw,['room']).action,a);
+  }
+  assert.equal(intent.decode('{"action":"progress"}',['room']),null);
+  home.tendPlant('plant',null,now);
+  const propose=text=>intent.propose(store,action,text,null,now);
+  for(const text of ['不要浇水','以后每天帮我浇水','十五分钟后浇水','提醒我浇花','帮我给现实里的花浇水','有空吗？'])
+    assert.ok(!propose(text).confirm,text);
+  const plan=propose('帮我浇点水');
+  assert.ok(plan.confirm);
+  assert.match(intent.apply(store,home,action,plan,at(4)),/没有浇水/);
+  home.tendPlant('rename','新芽',now);
+  assert.match(intent.apply(store,home,action,plan,now),/没有浇水/);
+  assert.equal(home.state.plant.waters,0);
+  assert.match(intent.apply(store,home,action,propose('浇水'),now),/浇好/);
+  assert.equal(home.state.plant.waters,1);
+  assert.match(propose('浇水').reply,/浇过/);
+});
+
+test('小屋活动、公开选题和画画只通过固定主题相连，原文、停用项及重复作品不进入画稿',t=>{
+  const {store}=fixture(t),now=at(7);
+  store.settings.web={enabled:true,autonomous:true};
+  store.emotion.life={room:{pose:'bird',time:now.toISOString(),text:'窗边的内部文字'}};
+  assert.match(buildWebTopicPrompt(store,now),/候鸟怎样辨认方向/);
+  store.emotion.life.collection=[{time:now.toISOString(),text:'幼苗如何发芽 · 网页中的内部文字'}];
+  const draw=buildDrawTopicPrompt(store,now);
+  assert.match(draw,/嫩叶/);
+  assert.doesNotMatch(draw,/内部文字/);
+  store.settings.web.autonomous=false;
+  assert.match(inspiration(store,now,true),/小鸟/);
+  store.history.messages=[{role:'assistant',content:'小鸟',image:'图片/像素画-1.png'}];
+  assert.equal(inspiration(store,now,true),'');
+  store.settings.comfort.flags.interest=false;
+  assert.equal(inspiration(store,now),'');
+});
+
+test('相册概况和自主回忆不带日记正文或原图，检查权限及冷却',async t=>{
+  const {store,home}=fixture(t),now=at(7);
+  store.diary.entries=[{date:localDateKey(at(1)),time:at(1).toISOString(),content:'私有正文',title:'私有标题'}];
+  assert.equal(reminisce(store,now),null);
+  store.settings.comfort.flags.outreach=true;
+  const cue=reminisce(store,now);
+  assert.match(cue.text,/日记/);
+  const prompt=buildProactivePrompt(store,now,[cue]);
+  assert.match(prompt,/翻到的旧记录/);
+  assert.doesNotMatch(prompt,/私有/);
+  const summary=await albumSummary(store,home);
+  assert.match(summary,/1 篇日记/);
+  assert.doesNotMatch(summary,/私有/);
+  store.emotion.lastRecollection={text:cue.text,time:now.toISOString()};
+  store.history.messages=[{role:'assistant',image:'图片/像素画-秘密.png',drawingSubject:'小鸟私人备注',time:at(1).toISOString()}];
+  assert.equal(reminisce(store,at(8)),null);
+  assert.match(reminisce(store,at(11)).text,/小鸟/);
+  assert.doesNotMatch(reminisce(store,at(11)).text,/私人|秘密/);
+  store.settings.comfort.flags.recall=false;
+  assert.equal(reminisce(store,at(11)),null);
+});
+
+test('旧事只替换闲聊选题，勿扰和未回复保护仍有效，不会另起一次模型请求',async t=>{
+  const {store}=fixture(t);
+  store.settings.proactive=true;
+  store.settings.proactiveMinutes=10;
+  store.settings.comfort.flags.outreach=true;
+  store.emotion.lastInteraction=new Date(Date.now()-6*3600000).toISOString();
+  const old=new Date(Date.now()-10*86400000);
+  store.diary.entries=[{date:localDateKey(old),time:old.toISOString(),title:'内部标题',content:'内部正文'}];
+  const h=new Date().getHours();
+  store.settings.quiet={enabled:true,from:h,to:(h+1)%24};
+  let count=0;
+  const received=[];
+  const loop=require('../core/proactive').startProactive(store,{hasUsable:()=>true,chat:async input=>{
+    count++;
+    assert.match(input[0].content,/翻到的旧记录/);
+    assert.doesNotMatch(input[0].content,/内部正文|内部标题/);
+    return {reply:'翻到以前写过的日记了。'};
+  }},(text,cue)=>received.push(cue.type),()=>{},{planContact:require('../core/life').planContact});
+  t.after(()=>loop.stop());
+  await loop.tickNow();
+  assert.equal(count,0);
+  store.settings.quiet.enabled=false;
+  store.emotion.recentProactive=[{time:new Date(Date.now()-20*60000).toISOString(),message:'在吗'}];
+  await loop.tickNow();
+  assert.equal(count,0);
+  store.emotion.recentProactive=[];
+  await loop.tickNow();
+  assert.equal(count,1);
+  assert.deepEqual(received,['recollection']);
+  assert.equal(reminisce(store,new Date()),null);
+});
+
+test('每轮都能看到实际开关，查询能力和执行操作分开',t=>{
+  const {store,home}=fixture(t);
+  const describe=()=>capabilityLines(store,at(3),{text:'你好'}).join('');
+  assert.match(describe(),/小屋作息开，自动浇水关/);
+  home.setAutoWater(true);
+  assert.match(describe(),/自动浇水开/);
+  store.settings.comfort.flags.room=false;
+  assert.match(describe(),/自动浇水待开启作息/);
+  assert.equal(isCapabilityQuestion('你能打开成长相册吗？'),true);
+  assert.equal(isCapabilityQuestion('打开成长相册'),false);
 });
 
 test('连续一年重复出现的兴趣按自然日累计，长期记录保留最近 32 个主题',()=>{

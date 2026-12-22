@@ -24,7 +24,7 @@ const secure = require('./core/secure');
 const { storedImagePath, readImageAsDataUrl, MIME_BY_EXT } = require('./core/imagefs');
 const { imageDimensions, checkPixels } = require('./core/image-size');
 const {
-  historyMarkers, listHistoryMonths, readHistoryPage, locateHistoryMessage, releaseHistoryCache, archivedArtworks
+  historyMarkers, listHistoryMonths, readHistoryPage, locateHistoryMessage, releaseHistoryCache
 } = require('./core/historyview');
 const { releaseChatCache } = require('./core/chat-bytes');
 const { writeExport } = require('./core/export-target');
@@ -1073,13 +1073,7 @@ function registerWorkshopIPC(paintTogether) {
   handleIPC('workshop-plant', () => workshop.getPlant());
   handleIPC('workshop-living', () => keepsakes.livingView(store,workshop.state));
   handleIPC('workshop-auto-water', (_event,value) => workshop.setAutoWater(value));
-  handleIPC('growth-album', async () => {
-    let archive=[], warning='';
-    try { archive=await archivedArtworks(store); }
-    catch { warning='有些旧作品暂时读不到，先显示本机可读的记录。'; }
-    if(store.locked) throw new Error('正在切换记忆，请重新打开相册');
-    return {cards:keepsakes.album(store,workshop.state,archive),warning};
-  });
+  handleIPC('growth-album', () => keepsakes.readAlbum(store,workshop));
   handleIPC('workshop-tend', (_event, action, value) => workshop.tendPlant(action,value));
   handleIPC('workshop-gallery', () => workshop.getGallery());
   handleIPC('workshop-picture', (_event, rel) => workshop.readDrawing(rel));

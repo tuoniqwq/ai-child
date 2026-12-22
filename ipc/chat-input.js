@@ -16,6 +16,7 @@ const { reminderReply } = require('../core/reminder-time');
 const { looksLikeWebAsk } = require('../core/web');
 const { createChatCommands } = require('../core/chat-commands');
 const { isCapabilityQuestion } = require('../core/capabilities');
+const {matchQuery,queryLife,albumSummary}=require('../core/life-queries');
 
 function createChatInput({
   store, brain, workshop, artworks, recipients, queue, web, sendVisible,
@@ -97,9 +98,17 @@ function createChatInput({
     if (/^恢复主动(?:聊天|联系)[。！!]*$/.test(clean) && store.emotion.contactPausedUntil) {
       return {decision:{action:'resume'},plan:{confirm:'解除临时暂停，仍遵守主动联系和勿扰设置'},settings};
     }
-    const decision=await intent.assess(store,brain,clean);
+    const water=/^(?:请|你|帮我|给我|去|现在|给|把|小屋的|小屋里|小花盆|花盆|小花|花){0,8}浇(?:点|一下|一次|些)?水(?:吧|啦|呀)?[。！!]*$/.test(clean);
+    if(water && !(settings.comfort?.enabled && settings.intent?.room))
+      return {reply:'聊天里的小屋互动还没开。可以去「小屋 → 小花盆」手动浇水。'};
+    const decision=water?{action:'water'}:await intent.assess(store,brain,clean);
     if (changed()) return stale;
     if (!decision) return {};
+    if(decision.action==='album') return {reply:await albumSummary(store,workshop)};
+    if(['activity','results','interests','progress','plant'].includes(decision.action)) {
+      const topic=decision.action==='progress' && clean.includes(decision.text)?decision.text:'';
+      return {reply:queryLife(store,workshop,{kind:decision.action,topic},clean)};
+    }
     if (decision.unavailable && ((decision.keys.includes('reminder') && /提醒我|叫我|喊我|待办/.test(clean)) ||
         (decision.keys.includes('web') && looksLikeWebAsk(clean)))) {
       notifyNote('这次智能判断不可用，没有新增待办或联网。可以直接说“十分钟后提醒我喝水”。');
@@ -133,7 +142,7 @@ function createChatInput({
     try { reply=intent.apply(store,workshop,decision,plan); }
     catch (err) { return '这次没有完成：'+err.message; }
     if (['change','cancel'].includes(decision.action)) remindersChanged(plan.record?.id);
-    if (['walk','move','buy','topic'].includes(decision.action)) sendVisible('child-workshop-changed');
+    if (['walk','move','buy','topic','water'].includes(decision.action)) sendVisible('child-workshop-changed');
     return reply;
   }
 
@@ -170,12 +179,13 @@ function createChatInput({
     }
     if (attachment && !brain.isUsable(store.settings.active)) throw new Error('当前对话服务商不可用，文件没有发送，请重新选择服务商');
     const cancelDraw = !withImage && !attachment && simpleDrawCancellation(original);
-    const { artwork, ref } = fileReply ? {artwork:null, ref:''} : cancelDraw ? { artwork:{reason:'好的，这次不画。'}, ref:'' } :
+    const query=!withImage && !attachment && !payload?.artworkRef && !cancelDraw && !fileReply && matchQuery(clean,store.persona.name);
+    const { artwork, ref } = fileReply || query ? {artwork:null, ref:''} : cancelDraw ? { artwork:{reason:'好的，这次不画。'}, ref:'' } :
       await resolveArtwork(payload, clean, attachment, withImage, decoded);
     if (localOnly && artwork) fileReply = artworkMemoryReply(artwork, '按你的要求只看本地记录');
     if (!clean && !decoded && !attachment) throw new Error('空消息');
     return { attachment, fileReply, artwork, ref, imgCfg, localOnly, initialVision, initialFileRoute,
-      privateAttachment, visionOn, decoded, cancelDraw };
+      privateAttachment, visionOn, decoded, cancelDraw,query };
   }
 
   async function routeTurn(payload, { clean, withImage }, media) {
@@ -183,9 +193,10 @@ function createChatInput({
     const { fileReply, artwork, localOnly, initialFileRoute, visionOn } = media;
     let { attachment } = media;
     const pair=!capabilityQuestion && !fileReply && !artwork && pairedTasks(clean);
-    let { localReply, localProvider, timed } = pair && (pair.draw || (!attachment && !withImage))
+    let { localReply, localProvider, timed, view } = pair && (pair.draw || (!attachment && !withImage))
       ? {localReply:pair.clock,localProvider:'本机提醒',timed:pair.timed}
-      : localAnswer(clean, fileReply, attachment || withImage || artwork, capabilityQuestion);
+      : localAnswer(clean, fileReply, attachment || withImage || artwork, capabilityQuestion,media.query);
+    if(media.query?.kind==='album' && !view) localReply=await albumSummary(store,workshop);
     const directDraw=!!pair?.draw || (!capabilityQuestion && !timed && !artwork && !localReply && looksLikeDrawAsk(clean));
     let suggestion={};
     if (!capabilityQuestion && !localReply && !timed && !directDraw && !artwork && !attachment && !withImage && !localOnly &&
@@ -198,8 +209,8 @@ function createChatInput({
     const {plan,decision}=suggestion;
     const action=plan && !plan.attachment && !plan.drawing && !plan.web && !plan.timed ? suggestion : null;
     const attachmentText = attachmentExcerpt(attachment);
-    if (!localReply && !timed && !artwork && (clean || attachmentText || visionOn) && !brain.hasUsable()) throw new Error('还没有可用的服务商：请先打开设置，添加一家并填写钥匙');
-    return { attachmentText, localReply, localProvider, timed, plan, decision, action, capabilityQuestion,
+    if (!localReply && !action && !timed && !artwork && (clean || attachmentText || visionOn) && !brain.hasUsable()) throw new Error('还没有可用的服务商：请先打开设置，添加一家并填写钥匙');
+    return { attachmentText, localReply, localProvider, timed, plan, decision, action, capabilityQuestion, view,
       intentSettings:suggestion.settings, directDraw, hasAttachment:!!attachment, drawText:pair?.draw };
   }
 

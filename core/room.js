@@ -128,7 +128,7 @@ function roomScene(now, plant) {
   const {label,night}=roomTime(now);
   const view=plantView(plant,now);
   const pot=view ? '小花盆'+view.label+'，今天'+(view.wateredToday?'浇过水':'还没浇水')+'。'+
-    (view.wateredToday && view.wateredBy==='child'?'小屋自动浇的。':'') : '小花盆还没种。';
+    (view.wateredToday && view.wateredBy==='child'?'是你在小屋浇的。':'') : '小花盆还没种。';
   return '挂钟跟着电脑时间走，窗外是'+label+'，窗台的小鸟'+(night?'睡着了':'醒着')+'。'+pot;
 }
 

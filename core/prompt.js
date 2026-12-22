@@ -1,6 +1,7 @@
 // prompt.js - 系统提示词组装：把孩子的自我认知、情感、记忆织进一条系统提示词
 const comfort = require('./comfort');
 const {capabilityLines} = require('./capabilities');
+const {inspiration}=require('./life-links');
 const { soundHint } = require('./system-sound');
 const {backgroundRows} = require('./file-context');
 const { withoutAttachment, localDateKey, recordedDate, localMinute, localClockReading, estimateTokens } = require('./util');
@@ -367,6 +368,7 @@ function buildDrawTopicPrompt(store, now = new Date()) {
     '本地时间 ' + localClockReading(now) + '，配文中的问候要符合此刻的时段。',
     `【你的状态】亲密度 ${e.intimacy}/100，心情：${e.mood}。`,
     '【你现在能画的东西】只能用一句话描述画面，画里不要出现文字。',
+    inspiration(store,now,true),
     '只回 JSON：{"draw": true 或 false, "prompt": "要画什么，一句话，具体到画面与气氛", "caption": "画好之后你想对他说的一句话，不超过20字"}',
     '没有真的想画的东西就 draw=false。不要每次都画，一天最多一两次。'
   ].join('\n');
@@ -497,7 +499,7 @@ function buildProactivePrompt(store, now = new Date(), cuesIn, requestOptions) {
     })
     .join('\n');
   // 最近 3 篇日记
-  const diaries = (typeof store.recentDiaries === 'function' ? store.recentDiaries(3) : [])
+  const diaries = (!pick('recollection').length && typeof store.recentDiaries === 'function' ? store.recentDiaries(3) : [])
     .map(d => `- ${d.date}《${String(d.title || '无题')}》：${String(d.content || '').slice(0, 60)}`)
     .join('\n');
 
@@ -524,6 +526,7 @@ function buildProactivePrompt(store, now = new Date(), cuesIn, requestOptions) {
   const personal=comfort.canUse(store,'outreach') || ['thought','interest','room','mood','dream','growth'].some(k=>comfort.canUse(store,k))
     ? comfort.lines(store,now) : [];
   const sections = [
+    ...pick('recollection').map(row=>'【翻到的旧记录】'+row+'。只知道日期和类别，不能虚构原文或画面。可以问对方是否想一起再看看。'),
     ...(plan.length ? ['【可选的切入点】只当建议，不要直接照搬。',...plan] : []),
     ...(personal.length ? ['【自己的近况】仅作背景，梦和想象不是现实。',...personal] : []),
     ...(todos.length ? ['', '【交代过、还没做完的事】', ...todos] : []),
@@ -630,6 +633,7 @@ function buildWebTopicPrompt(store, now = new Date(), budget = backgroundPromptB
   const facts = (store.memory.facts || []).slice(-8).map(f => '- ' + f.content).join('\n');
   const opening = [
     '你是那个正在成长的孩子。现在没人跟你说话，你有点闲。',
+    inspiration(store,now),
     ...(comfort.canUse(store,'interest') && comfort.fresh(store.emotion.life?.interest,now,720) ?
       ['优先考虑你最近的兴趣，查询词只含公开话题，不含个人信息：'+JSON.stringify(comfort.clean(store.emotion.life.interest.text,80))] : []),
     '',

@@ -65,6 +65,14 @@ function album(store,state,archive=[],now=new Date()) {
   return cards;
 }
 
+async function readAlbum(store,workshop) {
+  let archive=[], warning='';
+  try { archive=await require('./historyview').archivedArtworks(store); }
+  catch { warning='有些旧作品暂时读不到，先显示本机可读的记录。'; }
+  if(store.locked) throw new Error('正在切换记忆，请重新打开相册');
+  return {cards:album(store,workshop.state,archive),warning};
+}
+
 function activityChanges(life,activity) {
   return {room:activity,roomLog:[...list(life?.roomLog).slice(-95),activity]};
 }
@@ -104,4 +112,4 @@ function livingView(store,state,now=new Date()) {
   return {roomOn,interestOn,autoWater:state.autoWater===true,now:+now,recent,interests:topics,results:receipts(store,state,now)};
 }
 
-module.exports={album,interests,livingView,activityChanges,receipts};
+module.exports={album,readAlbum,interests,livingView,activityChanges,receipts};

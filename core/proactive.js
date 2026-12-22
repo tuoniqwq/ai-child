@@ -1,6 +1,8 @@
 // proactive.js - 主动冒泡：定时让孩子自己判断要不要找养育者说话（无上限，用户已确认）
 
 const {backgroundRows} = require('./file-context');
+const {reminisce}=require('./life-links');
+const {canUse}=require('./comfort');
 const { subjectKey, drawingStopped } = require('./image');
 const { Brain } = require('./brain');
 const { buildProactivePrompt, collectCues } = require('./prompt');
@@ -290,6 +292,7 @@ function markSharedFile(store, key) {
 }
 
 function blockedCueReason(store,hooks,cue) {
+  if (cue?.type==='recollection' && (!canUse(store,'recall') || !canUse(store,'outreach'))) return '回忆或主动选题已关闭';
   if (cue?.type === 'file' && !hooks.fileStillAllowed?.(cue)) return '文件授权已变动';
   if (cue?.type === 'web' && (!(store.settings.web?.enabled && store.settings.web.autonomous) ||
       hooks.webStillAllowed?.(cue) === false)) return '联网授权已变动';
@@ -312,6 +315,7 @@ function rememberDelivery(store, cue, wish, recent, keyOf, message, reason, save
 
 function recordAttempt(store, now, cue, priorTries) {
   store.emotion.lastProactiveTry = now.toISOString();
+  if (cue?.type==='recollection') store.emotion.lastRecollection={time:now.toISOString(),text:cue.text};
   if (cue?.type === 'file') {
     const attempts = Array.isArray(store.emotion.fileTries) ? store.emotion.fileTries : [];
     store.emotion.fileTries = [...attempts.filter(item => item?.until > now.getTime() && item.key !== cue.key),
@@ -390,7 +394,8 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
         }
       }
       const cursor = Number(store.emotion.proactiveTopic) || 0;
-      const cue = source || cues[cursor % Math.max(1, cues.length)];
+      const ordinary = source || cues[cursor % Math.max(1, cues.length)];
+      const cue = ordinary || (proactiveGate(store,now,[]).ask ? reminisce(store,now) : null);
       const cueBlocked = () => blockedCueReason(store,hooks,cue);
       const list = cue ? [cue] : [];
       const gap = proactiveGate(store, now, list);

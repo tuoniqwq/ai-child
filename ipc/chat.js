@@ -209,7 +209,9 @@ function createChat({
     try {
       if (localReply || (reminderStatus && !drawRequested)) {
         const reply=[localReply,reminderStatus].filter(Boolean).join('\n');
-        return answerLocally(userItem, reply, artwork ? '本地画作记录' : localProvider, delivery, reminderContext);
+        const result=await answerLocally(userItem, reply, artwork ? '本地画作记录' : localProvider, delivery, reminderContext);
+        if(result.ok && turn.view) result.view=turn.view;
+        return result;
       }
       const { context, scope, vision } = await prepareVision(turn,payload);
       if (artwork && !vision.artworkData) {
@@ -237,10 +239,10 @@ function createChat({
       return await streamTextJob(job, delivery);
     } catch (e) {
       if (job?.result) throw e;
+      if (drawingTopic) recordWishDrawing(drawingTopic);
       if (reminderStatus && drawRequested) {
         return answerLocally(userItem,reminderStatus+'\n画图未完成：'+e.message,'本机提醒',delivery);
       }
-      if (drawingTopic) recordWishDrawing(drawingTopic);
       await rollbackTurn(userItem, turn.before);
       throw e;
     }

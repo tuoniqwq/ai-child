@@ -1,0 +1,112 @@
+// 对话和意图判断共用同一套只读查询。模型只选查询类型，不提供结果或文件路径。
+const {localDateKey,localMinute}=require('./util');
+const {subjectKey,generatedImagePath}=require('./image');
+const {clean,enabled,fresh}=require('./comfort');
+const {receipts,interests}=require('./keepsakes');
+const {backgroundRows}=require('./file-context');
+
+function question(text,name) {
+  let q=text.trim();
+  if(name && q.startsWith(name) && /^[，,\s]/.test(q.slice(name.length))) q=q.slice(name.length);
+  return q.replace(/^[，,\s]+/,'').replace(/^(?:孩子|宝贝|请问|对了)[，,\s]*/,'')
+    .replace(/[呀呢啊吗啦吧哦了？?。！!\s]+$/,'');
+}
+
+function matchQuery(text,name) {
+  if(!text || text.length>120) return null;
+  const q=question(text,name);
+  if(/^(?:你)?今天(?:你)?(?:都)?(?:办到|完成|办成|干|做)了?(?:哪些事|点啥|什么事情|什么事|什么|啥)$/.test(q)) return {kind:'results'};
+  if(/^(?:你)?(?:今天|昨天|刚才|刚刚|这会儿|现在)(?:你)?(?:都)?在(?:你的)?(?:小屋|房间)(?:里|中)?(?:都|在|又|正|忙着)?(?:做了?什么|做了?啥|干了?什么|干了?啥|干嘛|忙什么|忙啥|忙些什么|都干了些啥)$/.test(q))
+    return {kind:'activity'};
+  if(/^(?:你)?(?:最近|这阵子|这几天)?(?:都)?(?:对什么感兴趣|感兴趣的事有哪些|在研究什么|有什么兴趣|对啥感兴趣)$/.test(q)) return {kind:'interests'};
+  if(/^(?:你)?(?:现在|还有|的)?(?:画画进度|画图进度|画画心愿|待画清单|哪些画还没画完|还有哪些画没画完|有哪些画没画完)(?:怎么样|如何|到哪了?)?$/.test(q)) return {kind:'progress'};
+  const m=/^(?:你)?(?:上次|之前|前几天|刚才|昨天|那天)?(?:你)?(?:说好?|答应|想|准备|打算)?(?:要|过要)?(?:给我|帮我)?(?:画的)?(?:那一?[张只朵幅])?([\p{L}\d ]{1,40}?)[，, ]*(?:你)?(?:已经|到底|现在|有没有)?(?:画好|画完|画出来|画没画好|画好了没|画完了没|画得怎么样)(?:了没(?:有)?|没(?:有)?)?$/u.exec(q);
+  if(m && !/提醒|怎么|如果|不要|不用|等你|别|能不能|画图|再画|帮我画|还没$|^我/.test(m[1]) && /[?？吗呢呀]|没|怎么样/.test(text))
+    return {kind:'progress',topic:m[1]};
+  if(/^(?:你)?(?:能不能|能|可以|帮我|给我|请|我想|带我|咱们|我们|一起){0,3}(?:打开|翻翻|翻一下|看一下|看看)(?:你的|我们的|一下)?(?:成长)?相册$/.test(q)) return {kind:'album',view:'album'};
+  if(/^(?:请|帮我|给我|我想)?(?:打开|看看|翻翻)(?:你的)?生活手记$/.test(q)) return {kind:'activity',view:'living'};
+  if(/^(?:咱们|我们|你)?(?:的)?(?:成长)?相册(?:里|里面)?(?:有些什么|有什么|有哪些回忆|有几张画)$/.test(q)) return {kind:'album'};
+  if(/^(?:你)?(?:今天)?(?:你)?(?:给)?(?:小花盆|花盆|小花|花)?(?:今天)?(?:浇过水|浇了水|浇水)(?:了?没(?:有)?)?$/.test(q) && /[?？吗没]/.test(text)) return {kind:'plant'};
+  return null;
+}
+
+function activity(store,text,now) {
+  if(!enabled(store,'room')) return '房间自主生活还没开。可以去「设置 → 陪伴增强」打开。';
+  const life=store.emotion.life || {};
+  if(/现在|此刻|这会儿/.test(text) && fresh(life.room,now,1)) return '我'+clean(life.room.text,64)+'。';
+  const day=new Date(now), yesterday=text.includes('昨天');
+  if(yesterday) day.setDate(day.getDate()-1);
+  const log=Array.isArray(life.roomLog)?life.roomLog.slice(-96):[];
+  const steps=log.filter(a=>a && Date.parse(a.time)<=+now && localDateKey(new Date(a.time))===localDateKey(day) && clean(a.text))
+    .sort((a,b)=>Date.parse(a.time)-Date.parse(b.time)).slice(/刚才|刚刚|现在|这会儿/.test(text)?-1:-4)
+    .map(a=>localMinute(new Date(a.time)).slice(-5)+' '+clean(a.text,64));
+  return (yesterday?'昨天':'今天')+(steps.length?'在小屋里，'+steps.join('，')+'。':'的小屋手记还没记下活动。');
+}
+
+function progress(store,workshop,topic,now) {
+  const {wishes,suggestions=[]}=workshop.getWishes();
+  const status=w=>w.status==='finished'?'已画好':w.pausedUntil>+now?'暂停中':
+    w.awaitingDelivery?'已画好，等着发送':w.status==='failed'?'上次没画成，可以在「想做的事」点「画这张」':
+    w.status==='waiting'?'等着画':'只是想过，还没查到后来画好的记录';
+  const describe=w=>'「'+clean(w.subject,100)+'」'+status(w);
+  const key=subjectKey(topic);
+  if(!key || /^(?:画|那张画|那幅画|你|它|这张画)$/.test(key)) {
+    const unfinished=wishes.filter(w=>w.status!=='finished');
+    const rows=(unfinished.length?unfinished:wishes.slice(-3)).slice(0,6);
+    return rows.length?'钉住的画里，'+rows.map(describe).join('，')+'。':'小屋里还没钉住画画心愿。';
+  }
+  const waiting=[store.emotion.undeliveredDrawing,...(Array.isArray(store.emotion.pausedDrawings)?store.emotion.pausedDrawings:[])];
+  const candidates=[...wishes,...suggestions].filter(w=>Date.parse(w.time)<=+now);
+  const works=backgroundRows(store.history.messages,160).filter(m=>m.role==='assistant' && !m.fileOrigin &&
+    m.drawingSubject && generatedImagePath(m.image) && Date.parse(m.time)<=+now);
+  const keys=[...new Set([...candidates.map(w=>subjectKey(w.subject)),...works.map(m=>subjectKey(m.drawingSubject))])];
+  // 一张旧画的短标题可能与几条新心愿重合，不能只凭旧画就回答已完成。
+  const matches=keys.filter(k=>k.includes(key));
+  const exact=candidates.some(w=>subjectKey(w.subject)===key);
+  const hits=exact?[key]:matches;
+  if(hits.length>1) return '有好几个相近的画题，能告诉我完整的名字吗？';
+  if(!hits.length) return '在画画心愿和近期作品里没对上这个画题。旧画可以到「成长 → 成长相册」找。';
+  const matching=candidates.filter(w=>subjectKey(w.subject)===hits[0]).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
+  const wish=matching[0];
+  if(matching.filter(w=>w.status && w.status!=='finished').length>1) return '有好几条同名心愿，在「小屋 → 想做的事」里可以分别看进度。';
+  const work=works.findLast(m=>subjectKey(m.drawingSubject)===hits[0] && (!wish || Date.parse(m.time)>=Date.parse(wish.time)));
+  if(work && !(wish?.pausedUntil>Date.parse(work.time))) return '「'+clean(work.drawingSubject,100)+'」已经画好发过了，记录是 '+localMinute(new Date(work.time))+'。';
+  if(!wish) return '这幅画的进度暂时没核对上。';
+  if(!wish.status && waiting.some(item=>item && generatedImagePath(item.rel) &&
+      subjectKey(item.subject)===hits[0] && Date.parse(item.started)>=Date.parse(wish.time) && Date.parse(item.started)<=+now))
+    return describe({...wish,awaitingDelivery:true})+'。';
+  return describe(wish)+'。';
+}
+
+function queryLife(store,workshop,query,text,now=new Date()) {
+  if(!workshop?.state || !query) return '';
+  switch(query.kind) {
+    case 'activity': return activity(store,text,now);
+    case 'progress': return progress(store,workshop,query.topic,now);
+    case 'results': {
+      const rows=receipts(store,workshop.state,now);
+      return rows.length?'今天记下来的有这些。'+rows.join('，')+'。':'今天的手记还没有记下办成的事。';
+    }
+    case 'interests': {
+      if(!enabled(store,'interest')) return '「兴趣与收藏」还没开。';
+      const topics=interests(store.emotion.life,now).slice(-3).reverse();
+      return topics.length?'最近我一直在想这些事：'+topics.map(t=>t.text).join('、')+'。':'最近还没有记下新的兴趣。';
+    }
+    case 'plant': {
+      const p=workshop.getPlant(now);
+      return !p?'小花盆还没种下小苗。':p.wateredToday?'今天已经浇过水了。':'今天还没有浇水。';
+    }
+    case 'album': return '「成长 → 成长相册」里可以按月份找旧画、共创和日记。点开一张画，还能接着一起画。';
+    default: return '';
+  }
+}
+
+async function albumSummary(store,workshop) {
+  const {cards,warning}=await require('./keepsakes').readAlbum(store,workshop);
+  const count=kind=>cards.filter(c=>c.kind===kind).length;
+  if(!cards.length) return warning || '成长相册里还没有记录。';
+  return warning+'相册里有 '+count('art')+' 张我的画、'+count('together')+' 张共创、'+count('diary')+
+    ' 篇日记和 '+count('moment')+' 个纪念日。最近一条是 '+cards[0].date+'。';
+}
+
+module.exports={matchQuery,queryLife,albumSummary};

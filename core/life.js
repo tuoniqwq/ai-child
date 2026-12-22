@@ -102,7 +102,7 @@ async function reflectLife(s,brain,now=new Date(),stillIdle=()=>true) {
 }
 
 async function planContact(s,brain,cue,canContinue) {
-  if(!canUse(s,'outreach') || !canContinue() || ['file','web','topic','promise','todo','userPromise','anniversary'].includes(cue?.type)) return '';
+  if(!canUse(s,'outreach') || !canContinue() || ['file','web','topic','promise','todo','userPromise','anniversary','recollection'].includes(cue?.type)) return '';
   const deadline=Date.now()+8000;
   const guard=()=>Date.now()<deadline && enabled(s,'outreach') && canContinue();
   const previous=(s.emotion.recentProactive||[]).slice(-5).map(e=>clean(e.message,80));

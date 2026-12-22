@@ -65,7 +65,7 @@ const server=http.createServer((req,res)=>{
     calls.push({draw,image,pixel,max:body.max_tokens,...(['review-047','review-051'].includes(auditMode)?{route:req.url}:{})});
     if (pixel) pixelPrompts.push(body.messages[0].content);
     const send=()=>{
-      if (['review-065','review-069','review-070'].includes(auditMode) && body.messages?.[0]?.content?.startsWith('意图判断。')) {
+      if (['review-065','review-069','review-070','review-110'].includes(auditMode) && body.messages?.[0]?.content?.startsWith('意图判断。')) {
         const query=JSON.parse(requestText);
         const choice=decisions.get(query.最后一句);
         classifications.push({query,max:body.max_tokens});
@@ -326,6 +326,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     settings.proactive=false;
     settings.image.autonomous=false;
     settings.comfort={enabled:true,flags:{room:true,interest:true}};
+    settings.intent={room:true,drawing:true};
     const time=now.toISOString();
     const activity={id:'shelf',slot:2,pose:'book',text:'在书架前翻书',time};
     save('emotion.json',{...read('emotion.json'),life:{room:activity,
@@ -427,7 +428,48 @@ server.listen(0,'127.0.0.1',async()=>{try {
     }
     report.localQuestions=true;
     assert.equal(calls.length,0);
-    report.noNetwork=true;
+    const say=async text=>{
+      const result=await js('window.child.sendMessage('+JSON.stringify(text)+')');
+      assert.ok(result.ok,result.reason);
+      return read('chat-history.json').messages.at(-1).content;
+    };
+    assert.match(await say('孩子，今天在小屋里做了什么呀？'),/08:30.*小鸟.*09:00.*翻书/);
+    assert.match(await say('上次说要画的小鸟，画好了吗？'),/小鸟.*还没查到/);
+    assert.match(await say('你最近对什么感兴趣呀？'),/燕子/);
+    assert.match(await say('成长相册里有什么？'),/1 张我的画.*1 篇日记/);
+    await js("send('打开成长相册')");
+    await wait(()=>js("!$('timeline-modal').classList.contains('hidden') && !!$('album-list').querySelector('img')"));
+    await click('timeline-close');
+    await js("send('打开生活手记')");
+    await wait(()=>js("!$('workshop-modal').classList.contains('hidden') && !$('room-living').classList.contains('hidden')"));
+    await click('workshop-close');
+    let confirmations=0;
+    dialog.showMessageBox=async(...args)=>{
+      assert.match(args.at(-1).message,/浇一次水/);
+      return {response:++confirmations===1?1:0};
+    };
+    assert.match(await say('帮我给花浇点水吧'),/不执行/);
+    assert.equal(read('workshop.json').plant.waters,0);
+    assert.match(await say('帮我给花浇点水吧'),/浇好水/);
+    assert.match(await say('帮我给花浇点水吧'),/已经浇过/);
+    assert.equal(confirmations,2);
+    assert.equal(read('workshop.json').plant.waters,1);
+    assert.equal(read('workshop.json').autoWater,false);
+    assert.equal(calls.length,0);
+    report.offlineLife=true;
+    for(const [q,choice,pattern] of [
+      ['你闲下来都在屋里折腾啥？',{action:'activity'},/翻书/],
+      ['那只小鸟的事有下文了没？',{action:'progress',text:'小鸟'},/小鸟.*还没查到/],
+      ['咱俩攒下几份回忆了呀',{action:'album'},/1 张我的画/],
+      ['好奇心又跑哪去了',{action:'interests'},/燕子/]
+    ]) {
+      decisions.set(q,choice);
+      assert.match(await say(q),pattern);
+    }
+    assert.equal(calls.length,4);
+    assert.equal(classifications.length,4);
+    assert.ok(classifications.every(c=>!JSON.stringify(c).includes('窗边的常客')));
+    report.routedLife=true;
     server.close();return finish();
   }
   if (auditMode==='review-071') {
@@ -1403,7 +1445,12 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await say('来聊聊天');
     assert.equal(read('chat-history.json').messages.at(-1).content,'燕子又回来啦。');
     report.polish=true;
+    const beforeInterest=calls.length;
     await say('你对什么感兴趣');
+    assert.equal(calls.length,beforeInterest);
+    assert.match(read('chat-history.json').messages.at(-1).content,/候鸟迁徙/);
+    await say('要是给你放一天假，你最想研究什么？');
+    assert.ok(calls.length>beforeInterest);
     assert.ok(lastRequest.messages[0].content.includes('候鸟迁徙'));report.context=true;
     await say('你觉得你的房间怎么样？');
     assert.match(lastRequest.messages[0].content,/以程序里的这份实时布置为准/);

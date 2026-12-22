@@ -9,14 +9,14 @@ const fileContext = require('./file-context');
 
 const groups = {
   reminder: ['remind','change','cancel','todos'],
-  drawing: ['draw','edit'],
+  drawing: ['draw','edit','progress'],
   web: ['search'],
   file: ['file'],
   memory: ['remember'],
   outreach: ['pause','resume','topic'],
   promise: ['promises','promise','fulfilled'],
   time: ['clock','elapsed'],
-  room: ['room','buy','move','walk'],
+  room: ['room','buy','move','walk','water','plant','activity','results','interests','album'],
   emotion: []
 };
 const tones = {
@@ -27,14 +27,14 @@ const tones = {
 };
 const rules = {
   reminder:'remind新增待办，change改时间，cancel取消，todos列出。text写事项，修改或取消用原事项名称。没说具体时间不要猜。',
-  drawing:'draw要画新图、兑现之前说要画的图或重画，text写完整画题。edit在已有画上续画，text写修改要求。回忆、问画法或评价不画。',
+  drawing:'progress查画画进度，text只填原句画题或留空。draw要画新图、兑现之前说要画的图或重画，text写完整画题。edit在已有画上续画，text写修改要求。回忆、问画法或评价不画。',
   web:'search明确需要查询外部资料，text提炼公开搜索词，禁含隐私、网址。',
   file:'file阅读文件，text只取本句原样文件名；指刚才的附件则留空。',
   memory:'remember对方希望长期记住的稳定事实，text用对方原话，排除猜测、临时状态和秘密。',
   outreach:'pause要求暂时不打扰，resume恢复主动联系，topic下次主动聊的主题写进text。',
   promise:'promises查未完成承诺，promise记录明确约定，by填child或user，fulfilled标记已经兑现。text写承诺内容，愿望不算。',
   time:'clock问本地日期或时间，elapsed问距上次聊天的时间。可换算相对日期，时刻模糊则when留空。',
-  room:'room问虚拟小屋，buy买家具，move搬家具，walk走过去。text填绿植、小凳、边桌、落地灯、软沙发、书架或地毯。slot填窗边、左墙、右墙、门左、门右、书角。',
+  room:'activity查今天或昨天小屋活动，results查今天完成事项，interests查兴趣，album查相册概况，plant查浇水状态，water明确要求给虚拟花盆浇水。room问小屋布置，buy买家具，move搬家具，walk走过去。text填绿植、小凳、边桌、落地灯、软沙发、书架或地毯。slot填窗边、左墙、右墙、门左、门右、书角。',
   emotion:'tone仅在有依据时选tired、upset、happy或playful，不诊断。'
 };
 function normalize(raw) {
@@ -174,6 +174,13 @@ function propose(store,p,source,route,now=new Date()) {
     }
     case 'resume': return {confirm:'解除临时暂停，仍遵守主动联系和勿扰设置'};
     case 'topic': return text ? {confirm:'添加下次可以主动聊的便签「'+text+'」'} : missing;
+    case 'water': {
+      if(!/浇|给.{0,5}花.{0,5}水/.test(source) || /别|不|没|假如|如果|提醒|明天|以后|每天|自动|定时|已经|浇过|昨天|现实|我家|家里|小时后|分钟后/.test(source)) return missing;
+      const plant=store.workshopPlant;
+      if(!plant) return {reply:'小花盆还没种下小苗。'};
+      if(plant.watered===localDateKey(now)) return {reply:'今天已经浇过水了，不用再浇。'};
+      return {confirm:'现在给小屋的小花盆浇一次水',plant,day:localDateKey(now)};
+    }
     case 'buy': case 'move': case 'walk': {
       const item=FURNITURE.find(f=>f.name===text);
       if (action==='walk' && text==='地毯') return {confirm:'去地毯上散步'};
@@ -225,6 +232,13 @@ function apply(store,workshop,p,plan,now=new Date()) {
     case 'topic':
       workshop.changeTopic('add',{text,proactive:true});
       return '已'+plan.confirm+'。';
+    case 'water': {
+      if(plan.day!==localDateKey(now) || plan.plant!==workshop.state.plant || plan.plant.watered===plan.day)
+        return '小花盆或日期变了，这次没有浇水。';
+      const result=workshop.tendPlant('water',null,now,true);
+      return result?.wateredToday && workshop.state.plant?.watered===plan.day
+        ? '浇好水了，今天不用再浇啦。':'我没能确认浇水记录，请看看小花盆。';
+    }
     case 'walk': {
       const location=item && store.workshopRoom?.items.find(r=>r.id===item.id);
       if (item && !location) return '房间布置发生变化，这次没有移动。';

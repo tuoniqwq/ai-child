@@ -107,7 +107,21 @@ class Workshop {
     this.publish();
     this.dir = path.join(store.dir, IMAGE_DIR_NAME);
     // 作品已落到聊天、但更新心愿时中断的情况，只补状态，不再生成图片。
-    try { this.reconcileWishes(); } catch (err) { console.log('[小屋] 暂未同步画作：'+err.message); }
+    this.needsReconcile=true;
+    this.syncDelivery();
+  }
+
+  // 只补写进度，写盘恢复前不把已发出的图再交给自动绘图。
+  syncDelivery() {
+    if(!this.needsReconcile) return true;
+    try {
+      this.reconcileWishes();
+      this.needsReconcile=false;
+      return true;
+    } catch (err) {
+      console.log('[小屋] 暂未同步画作：'+err.message);
+      return false;
+    }
   }
 
   publish() {
@@ -203,6 +217,7 @@ class Workshop {
   }
 
   getWishes() {
+    this.syncDelivery();
     const now = new Date();
     const pinned = new Set(this.state.wishes.map(w => w.id));
     const visible = w => !w.cancelledAt && !drawingStopped(this.store, w.subject, w.time, now, false);
@@ -253,15 +268,24 @@ class Workshop {
       return image ? { ...w, status:'finished', image, finishedAt:now.toISOString() } :
         { ...w, status:'failed', failedAt:now.toISOString(), failures:(Number.isSafeInteger(w.failures)?w.failures:0)+1 };
     });
-    this.commit({ ...this.state, wishes });
+    try { this.commit({ ...this.state, wishes }); }
+    catch (err) {
+      if(image) this.needsReconcile=true;
+      throw err;
+    }
     return true;
   }
 
   nextWish(now) {
+    if(!this.syncDelivery()) return null;
     const scheduled = new Set((this.store.promises?.items || []).filter(p =>
       p && !p.done && !p.expiredAt && !p.cancelledAt && (p.by || 'child') === 'child' && Date.parse(p.dueAt) > now.getTime()
     ).map(p => subjectKey(drawingSubject(p.text, true))));
-    return this.state.wishes.find(w => w.status === 'waiting' && !w.cancelledAt && !(w.pausedUntil > now.getTime()) && !scheduled.has(subjectKey(w.subject)) &&
+    const retry=subjectKey(this.store.emotion.drawFormatRetry);
+    // 原有一次格式重试也覆盖已离开近期聊天的心愿，间隔和额度由绘图入口再次检查。
+    const mayRetry=w=>w.status==='failed' && retry && retry===subjectKey(w.subject) &&
+      Date.parse(w.failedAt)>=Date.parse(this.store.emotion.lastDrawTry) && +now-Date.parse(w.failedAt)>=30*60000;
+    return this.state.wishes.find(w => (w.status === 'waiting' || mayRetry(w)) && !w.cancelledAt && !(w.pausedUntil > now.getTime()) && !scheduled.has(subjectKey(w.subject)) &&
       !drawingStopped(this.store, w.subject, w.time, now)) || null;
   }
 
