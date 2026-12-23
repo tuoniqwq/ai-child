@@ -86,6 +86,8 @@ function drawingStopped(store, subject, time, now = new Date(), includePause = t
 function mayScheduleDrawing(store,subject,time,now) {
   const key=subjectKey(subject), start=Date.parse(time);
   if(!key || drawingStopped(store,subject,time,now)) return false;
+  if(store.story?.plans.some(p=>subjectKey(p.subject)===key && Date.parse(p.queued||p.time)>=start &&
+    (p.stage==='research' || require('./plan-state').blocked(p,now)))) return false;
   const e=store.emotion;
   const failed=Array.isArray(e.drawingFailures)?e.drawingFailures:[];
   const retry=subjectKey(e.drawFormatRetry)===key && (!e.drawRetrySource || e.drawRetrySource===time);

@@ -177,6 +177,8 @@
 
   function refreshLife() {
     const turn=revision;
+    if(currentTab(turn,'story')) storyDesk.refresh().catch(e=>{if(currentTab(turn,'story')) tell(friendlyError(e));});
+    if(currentTab(turn,'home') && !roomTask) changeRoom('peek');
     if(currentTab(turn,'living')) journal.showLife(()=>currentTab(turn,'living')).catch(e=>{if(currentTab(turn,'living')) tell(friendlyError(e));});
   }
   api.onLivingChanged(refreshLife);
@@ -186,7 +188,6 @@
       const turn=revision;
       api.plant().then(plant=>{if(currentTab(turn,'plant')) renderPlant(plant);}).catch(()=>{});
     }
-    if (visible() && activeTab==='home' && !roomTask) changeRoom('visit');
     if (visible() && activeTab === 'wishes') refreshWishes().catch(e => tell(friendlyError(e)));
     if (visible() && activeTab === 'topics') refreshTopics(revision).catch(e => tell(friendlyError(e)));
   });

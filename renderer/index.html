@@ -694,7 +694,13 @@
         <button id="btn-export-pack" class="mini">导出记忆包（换电脑用）</button>
         <button id="btn-import-pack" class="mini">导入记忆包</button>
       </div>
-      <p class="hint">记忆包包含近期聊天、月份归档和成长数据。换机时请使用 0.10.41 或更新版本导入；同月归档会合并。图片文件需要另行复制，服务商钥匙需要重新填写。每次导入前会在 data\备份\导入前 保存一份备份。</p>
+      <p class="hint">记忆包未加密，含普通聊天、月份归档和成长数据。以下私人内容默认不导出，完整换机请全部勾选。选项只影响记忆包，不影响原件、自动备份或聊天导出。</p>
+      <div class="workshop-row">
+        <label><input type="checkbox" id="pack-letters">信件（含未拆信）</label>
+        <label><input type="checkbox" id="pack-codes">暗号和本机对话</label>
+        <label><input type="checkbox" id="pack-book">读物、书签和笔记</label>
+      </div>
+      <p class="hint">请使用 0.12.1 或更新版本导入。导入会替换小屋存档，同月归档会合并。图片需另行复制，钥匙需重新填写。导入前会保留本地备份。</p>
 
       </details>
 

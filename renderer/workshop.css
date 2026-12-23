@@ -26,7 +26,7 @@
 #room-story summary { color:#f2c98a; cursor:pointer; }
 #room-story .story-picture { width:calc(50% - 5px); max-width:180px; aspect-ratio:1; object-fit:contain; background:#161925; image-rendering:pixelated; border-radius:6px; }
 #room-story [aria-pressed=true] { box-shadow:inset 0 -2px #f1bf83; }
-#room-story[aria-busy=true] { opacity:.7; pointer-events:none; }
+#room-story[aria-busy=true] { cursor:progress; }
 #room-story .mini {white-space:normal;overflow-wrap:anywhere;}
 .wish-card { padding: 9px 11px; background: #20222f; border: 1px solid #34364b; border-radius: 8px; }
 .wish-card > .workshop-row { justify-content: space-between; }

@@ -1101,10 +1101,10 @@ function registerWorkshopIPC(paintTogether) {
 }
 
 let exportTask;
-function exportInBackground(staged) {
+function exportInBackground(staged,options) {
   if (store.locked || chatQueue.importing) return Promise.resolve({ok:false,reason:'正在切换记忆'});
   if (exportTask) return Promise.resolve({ok:false,reason:'已在导出记忆包'});
-  exportTask = backgroundFileJob('export-job.js','导出',{dir:store.dir,staged})
+  exportTask = backgroundFileJob('export-job.js','导出',{dir:store.dir,staged,options})
     .finally(() => { exportTask = null; });
   return exportTask;
 }
@@ -1189,6 +1189,7 @@ app.whenReady().then(() => {
   const dir = dataDir();
   store = new MemoryStore(dir);
   workshop = new Workshop(store);
+  workshop.onPlansChanged=()=>sendVisible('child-living-changed');
   artworks = artworkIndex(store, () => workshop.state.editions);
   const backfill = setTimeout(() => artworks.backfill(),15000);
   app.once('will-quit',()=>{ clearTimeout(backfill); artworks.flush(); });

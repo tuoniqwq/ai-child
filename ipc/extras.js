@@ -30,14 +30,21 @@ function register(ctx) {
     return { ok: true };
   });
 
-  ipcMain.handle('export-pack', async () => {
+  ipcMain.handle('export-pack', async (_event,selection) => {
+    const options={letters:selection?.letters===true,book:selection?.book===true,codes:selection?.codes===true};
+    const selected=[options.letters && '全部信件（包括未拆信）',options.book && '读物和笔记',options.codes && '暗号和本机对话'].filter(Boolean);
+    if(selected.length) {
+      const choice=await askBox({type:'warning',buttons:['取消','确认导出'],defaultId:0,cancelId:0,
+        message:'记忆包未加密，确认包含这些私人内容？',detail:selected.join('、')+'。请只保存到可信位置。'});
+      if(choice.response!==1) return {ok:false,canceled:true};
+    }
     const r = await showSave({
       title: '导出记忆包（可带到另一台电脑）',
       defaultPath: '记忆包-' + localDateKey(new Date()) + '.json',
       filters: [{ name: 'JSON', extensions: ['json'] }]
     });
     if (r.canceled || !r.filePath) return { ok: false, canceled: true };
-    return writeExport(store,r.filePath,exportInBackground);
+    return writeExport(store,r.filePath,file=>exportInBackground(file,options));
   });
 
   ipcMain.handle('import-pack', async () => {

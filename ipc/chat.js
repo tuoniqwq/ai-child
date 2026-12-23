@@ -148,6 +148,7 @@ function createChat({
     textRetry = null;
     job.reminder?.();
     if (job.local) return {ok:true, provider};
+    if(!saveOnly && job.partial) void require('../core/reply-review').check(store,brain,job.userItem,job.partial,job.context,provider).catch(()=>{});
     broadcastExpression(reply, job.context);
     maybeReflect();
     return { ok:true, provider, stats:request.stats };

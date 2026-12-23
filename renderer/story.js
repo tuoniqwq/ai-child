@@ -1,7 +1,9 @@
 // 故事页不把信件、读物和暗号写入 DOM 属性或浏览器存储。
 const storyDesk=(()=>{
   const api=window.child.workshop, root=$('room-story');
-  let section='计划', data, active, revision=0, pending=false;
+  let section='计划', data, active, revision=0, dirty=false, draft=null;
+  const pending=new Set();
+  root.addEventListener('input',()=>{dirty=true;});
   const names=['计划','成长','画廊','收藏','约定','信箱','共读','月册'];
   function node(tag,text,css) {
     const el=document.createElement(tag);
@@ -33,23 +35,35 @@ const storyDesk=(()=>{
   }
   function button(text,fn) {
     const b=node('button',text,'mini');b.type='button';
-    b.onclick=()=>{if(!pending) fn();};
+    b.onclick=fn;
     return b;
   }
   function tell(text){$('workshop-status').textContent=text;}
   function error(e){tell(friendlyError(e));}
   async function run(action,value={},message='') {
-    if(pending || !active()) return;
+    if(!active() || pending.has(action)) return;
+    if(pending.size && !['pause','cancel','resume'].includes(action)) return tell('还有一项操作没结束，请稍等。');
     const token=++revision;
-    pending=true;root.setAttribute('aria-busy','true');
+    pending.add(action);root.setAttribute('aria-busy','true');
     tell(['read','write'].includes(action)?'等待确认和模型回复…':'正在处理…');
     try {
       const result=await api.story(action,value);
+      if(result.cancelled) {
+        if(token===revision && active()) tell('已取消，填写的内容还在。');
+        return;
+      }
+      if(['letter','write'].includes(action) && draft?.text===(value.text??value.topic) && draft.date===value.date) draft=null;
       if(token!==revision || !active()) return;
       if(action==='export') return tell(result.exported?'纪念册已保存，可以离线打开。':'已取消导出。');
       data=result;render();if(message) tell(message);
     } catch(e) { if(active() && token===revision) error(e); }
-    finally {pending=false;root.removeAttribute('aria-busy');}
+    finally {
+      pending.delete(action);
+      if(!pending.size) {
+        root.removeAttribute('aria-busy');
+        if(token!==revision && active()) refresh().catch(error);
+      }
+    }
   }
   function remove(list,id) {
     return button('删除',()=>{if(confirm('确定删除这条记录？')) run('remove',{list,id});});
@@ -91,15 +105,14 @@ const storyDesk=(()=>{
       const chips=row();
       c.append(note('从多次出现的兴趣和你说过的喜好里挑一个'),chips);
       for(const idea of data.ideas) {
-        const b=button(idea.subject,()=>{topic.value=idea.subject;topic.title=idea.source;topic.focus();});
+        const b=button(idea.subject,()=>{dirty=true;topic.value=idea.subject;topic.title=idea.source;topic.focus();});
         b.title=idea.source;chips.append(b);
       }
       topic.oninput=()=>{topic.title='';};
     }
     if(!data.draw || !data.web) c.append(note((data.draw?'':'自主画图或主动联系未开启。')+(data.web?'':'查资料需要自主联网权限。')+'未开启的步骤会等待。'));
     for(const p of data.plans) {
-      const stage=p.paused?'已暂停':p.stage==='done'?'已分享':p.stage==='cancelled'?'已取消':p.stage==='failed'?'查资料或加入队列失败':
-        p.stage==='research'?'等着查资料':p.waiting?'画好了，等着分享':p.wish==='failed'?'上次绘画失败，去「想做的事」查看':'排队等画';
+      const stage=p.label;
       const item=card(p.subject+' · '+stage,[p.origin,p.source?'查到过「'+p.source+'」':'',p.original?'根据旧画题重画，原图保留':''].filter(Boolean).join('\n'));
       const history=row();
       for(const [label,time] of [['建计划',p.time],['查资料',p.studied],['入队',p.queued],['交付',p.finished]]) {
@@ -117,6 +130,28 @@ const storyDesk=(()=>{
       else if(p.stage==='failed') item.append(row(op('重新查资料','retry'),op('移除记录','forgetPlan')));
       else item.append(op('移除计划记录','forgetPlan'));
     }
+    goalCard();
+  }
+  function goalCard() {
+    const g=data.goal;
+    const c=card('长期目标',g?data.goalLabel:'只记录真实活动，同一天算一次。不用连续打卡，也不会自动调用模型。');
+    const span=node('select');span.setAttribute('aria-label','目标天数');
+    for(const n of [7,14,21,28]) if(!g || n>=g.days.length) span.add(new Option(n+' 天',String(n)));
+    span.value=String(g?.target||14);
+    const act=op=>run('goal',{op,target:Number(span.value)});
+    if(!g) {
+      const kind=node('select');kind.setAttribute('aria-label','目标类型');
+      for(const [value,label] of [['reading','一起读书 · 留下笔记'],['drawing','分享画作 · 发到聊天'],['interest','新兴趣 · 独处思考']])
+        kind.add(new Option(label,value));
+      c.append(row(kind,span,button('开始目标',()=>run('goal',{op:'start',kind:kind.value,target:Number(span.value)}))));
+      return;
+    }
+    const meter=node('progress');meter.max=g.target;meter.value=g.days.length;meter.setAttribute('aria-label',data.goalLabel);
+    c.append(meter,note(g.days.join(' · ')||'还没有记录，慢慢来。'));
+    const actions=row(span,button('调整天数',()=>act('target')));
+    if(g.days.length<g.target) actions.append(button(g.paused?'继续目标':'暂停目标',()=>act(g.paused?'resume':'pause')));
+    actions.append(button('清除目标',()=>{if(confirm('清除目标和计数？原来的笔记和画作都会保留。')) act('clear');}));
+    c.append(actions);
   }
   function growth() {
     const s=data.snapshots;
@@ -135,11 +170,13 @@ const storyDesk=(()=>{
     for(const pair of data.conflicts) {
       const item=card('我记得两种说法，哪条更准确？','① '+pair.a+'\n② '+pair.b);
       const keep=(label,key)=>button(label,()=>{
-        if(key==='both' || confirm('只保留所选的记忆？另一条将从事实记忆中删除，聊天原文不变。')) run('resolve',{...pair,keep:key});
+        if(key==='both' || confirm('只保留所选的记忆？将同步移除事实和个人档案中的同一条旧说法，聊天原文不变。')) run('resolve',{...pair,keep:key});
       });
       item.append(row(keep('保留①','a'),keep('保留②','b'),keep('两条都对','both')));
     }
-    card('回复自查',data.audit.join('\n') || '近期记录里暂未发现重复回复、明显报时错误或未核实的到期承诺。');
+    const audit=card('回复自查',data.audit.join('\n') || '近期记录里暂未发现重复回复、明显报时错误或未核实的到期承诺。');
+    audit.append(toggle('用当前对话模型复核部分回复','semantic'),
+      note('遇到追问、质疑或声称操作完成时，可能额外发送本轮纯文字问答，使用性格成长额度。仅提示可能的问题，不会改写聊天。'));
   }
   function toggle(label,key) {return check(label,data[key],value=>run('settings',{key,value}));}
   async function gallery() {
@@ -188,6 +225,8 @@ const storyDesk=(()=>{
     const c=card('给未来留封信','到指定日期才能在这里打开。按电脑日期封存，文件没有加密。写信给孩子可在到期后单独确认让它读。');
     const date=input('开启日期');date.type='date';date.min=data.today;
     const text=input('你写的信，或让孩子写信的主题（最多 100 字）',2000,true);
+    if(draft) {date.value=draft.date;text.value=draft.text;}
+    date.oninput=text.oninput=()=>{draft={date:date.value,text:text.value};};
     c.append(date,text,row(button('封存我的信',()=>run('letter',{date:date.value,text:text.value})),
       button('请孩子写一封',()=>{if(text.value.length>100) return tell('给孩子的写作主题请控制在 100 字内。');run('write',{date:date.value,topic:text.value});})));
     for(const t of data.letters) {
@@ -204,7 +243,7 @@ const storyDesk=(()=>{
   }
   function reading() {
     const b=data.book;
-    card('一起读一本书','本机保存当前读物、书签和每页感想。按章节和篇幅分页，每次只在确认后发送当前页。').append(button(b?'换一本书':'从电脑选书',()=>run('book')));
+    card('一起读一本书','本机保存读物、书签和笔记。确认后发送当前页，可另外勾选带上前文笔记。').append(button(b?'换一本书':'从电脑选书',()=>run('book')));
     if(!b) return;
     const c=card(b.name,(b.page+1)+' / '+b.total+' 页'+(b.truncated?' · 只读到文件前段，请将后续内容分卷导入':''));
     const move=n=>button(n<0?'上一页':'下一页',()=>run('page',{page:b.page+n}));
@@ -213,7 +252,12 @@ const storyDesk=(()=>{
     const page=note(b.text);page.classList.add('story-page');
     c.append(row(prev,next,index,button('跳转',()=>run('page',{page:Number(index.value)-1}))),page);
     if(b.note) c.append(node('strong','孩子的读书笔记'),note(b.note));
-    c.append(row(button(b.note?'再读这页':'请孩子读这页',()=>run('read',{page:b.page})),button('移除读物',()=>{if(confirm('移除正文、书签和笔记？'))run('closeBook');})));
+    const carry=check('这次带上前面最多三页的笔记',false);
+    if(b.previous) {
+      const preview=node('details');preview.append(node('summary','查看将附带的笔记'),note(b.previous));
+      c.append(carry,preview);
+    }
+    c.append(row(button(b.note?'再读这页':'请孩子读这页',()=>run('read',{page:b.page,carry:carry.box.checked})),button('移除读物',()=>{if(confirm('移除正文、书签和笔记？'))run('closeBook');})));
   }
   function month() {
     const c=card('每月成长纪念册','按本机记录自动整理，导出包含日记摘要、收藏和作品缩略图。请保管好导出文件。');
@@ -236,6 +280,7 @@ const storyDesk=(()=>{
     picker.onchange=load;load();
   }
   function render() {
+    dirty=false;
     root.replaceChildren();
     const tabs=row();tabs.classList.add('story-tabs');
     for(const name of names) {
@@ -250,7 +295,15 @@ const storyDesk=(()=>{
     Promise.resolve([plans,growth,gallery,collection,codes,mailbox,reading,month][names.indexOf(section)]())
       .catch(e=>{if(active() && token===revision) error(e);});
   }
-  return {async open(current) {
+  async function refresh() {
+    const token=revision;
+    const idle=()=>active?.() && !pending.size && !dirty && token===revision && !root.querySelector('details[open]');
+    if(!idle() || !['计划','成长','信箱'].includes(section)) return;
+    const result=await api.story('view');
+    if(!idle() || JSON.stringify(data)===JSON.stringify(result)) return;
+    data=result;revision++;render();
+  }
+  return {refresh,async open(current) {
     active=current;
     const token=++revision;
     root.replaceChildren();

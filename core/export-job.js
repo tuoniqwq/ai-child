@@ -2,7 +2,7 @@
 const { stagePack } = require('./pack');
 process.parentPort.once('message', ({data}) => {
   try {
-    const result = stagePack(data.dir, data.staged);
+    const result = stagePack(data.dir, data.staged,data.options);
     process.parentPort.postMessage({ok:true, ...result});
   } catch (err) {
     process.parentPort.postMessage({ok:false, reason:err.message});

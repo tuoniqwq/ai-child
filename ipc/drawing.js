@@ -141,9 +141,9 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     return visionTarget(cfg);
   }
 
-  async function reviewPixel(png,bitmap,plan,subject,size,route,automatic) {
+  async function reviewPixel(png,bitmap,plan,subject,size,route,automatic,stillWanted) {
     const target=extraVision('review',route);
-    const allowed=()=>!!extraVision('review',route) && (!automatic ||
+    const allowed=()=>stillWanted() && !!extraVision('review',route) && (!automatic ||
       (imageCfg().autonomous && store.settings.proactive && !inQuietHours(store.settings.quiet)));
     if(!target || !allowed() || !comfort.canUse(store,'review')) return png;
     const content='检查这张像素画与画题是否相符。画题：'+JSON.stringify(subject || plan.caption || '自由画')+
@@ -166,7 +166,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     } catch { return png; }
   }
 
-  async function makePixelDrawing(subject, vision, maxAttempts = 2, onAttempt, reference) {
+  async function makePixelDrawing(subject, vision, maxAttempts = 2, onAttempt, reference, stillWanted=()=>true) {
     const provider = pixelProvider(vision);
     if (!provider) throw new Error('像素画没画成：请先配置可用的对话服务商。');
     const opts = { providerId: provider.id, onlyPreferred: true, outputLimit: PIXEL_OUTPUT_LIMIT, model: vision?.target.model };
@@ -175,7 +175,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     opts.canContinue = () => {
       const current = store.getProvider(provider.id);
       const cfg = imageCfg();
-      return !store.locked && cfg.enabled && current?.baseUrl === originalRoute[0] && current?.model === originalRoute[1] &&
+      return stillWanted() && !store.locked && cfg.enabled && current?.baseUrl === originalRoute[0] && current?.model === originalRoute[1] &&
         (!reference || (reference.route===fileRoute() && reference.route===providerRoute(current))) &&
         (!vision || initialVision === visionScope(cfg)) && (!onAttempt || (cfg.autonomous && store.settings.proactive && !inQuietHours(store.settings.quiet)));
     };
@@ -187,7 +187,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     let png, saved;
     try {
       png = pixelPNG(bitmap, size, size);
-      if (route) png = await reviewPixel(png,bitmap,plan,subject,size,route,!!onAttempt);
+      if (route) png = await reviewPixel(png,bitmap,plan,subject,size,route,!!onAttempt,stillWanted);
       saved = await saveImage(path.join(store.dir, '图片'), png, '.png', new Date(), '像素画');
       await artworks.index(saved.rel,png);
     } catch (err) {
@@ -283,7 +283,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
 
   // 它自己想画（每天有上限，且要空闲够久）
   function keepDrawingForDelivery(drawn, subject, started, wishId) {
-    if(wishId && store.workshopWishes?.some(w=>w.id===wishId && w.cancelledAt)) return null;
+    if(wishId && !store.workshopWishes?.some(w=>w.id===wishId && !w.cancelledAt && w.status!=='finished')) return null;
     if (drawingStopped(store, subject, started.toISOString(), new Date(), false)) return null;
     const text = drawn.caption || '我刚画了一张。';
     drawn.subject = subject;
@@ -295,7 +295,8 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     }
     store.emotion.undeliveredDrawing = { rel: drawn.rel, pixel: !!drawn.pixel, caption: text, subject, wishId, started:started.toISOString() };
     store.addEvent('draw', '自己画了一张：' + text);
-    return drawingStopped(store,subject,started.toISOString()) ? null : { type: 'draw', text, drawn };
+    return drawingStopped(store,subject,started.toISOString()) || require('../core/plan-state').blocked(store.story?.plans.find(p=>p.id===wishId))
+      ? null : { type: 'draw', text, drawn };
   }
 
   // 暂停只影响对应的画题。另一张成稿需要暂存时，原画仍在待发列表里。
@@ -318,7 +319,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
         return true;
       }
     });
-    const index = kept.findIndex(item=>!deferred.has(item) && !store.story?.plans.some(p=>p.id===item.wishId && p.paused) && !drawingStopped(store,item.subject,item.started,now));
+    const index = kept.findIndex(item=>!deferred.has(item) && !require('../core/plan-state').blocked(store.story?.plans.find(p=>p.id===item.wishId),now) && !drawingStopped(store,item.subject,item.started,now));
     if (index>0) kept.unshift(...kept.splice(index,1));
     if (index>0 || kept.length!==queue.length || kept[0]!==emotion.undeliveredDrawing || emotion.pausedDrawings && !Array.isArray(emotion.pausedDrawings)) {
       emotion.undeliveredDrawing=kept[0];
@@ -337,7 +338,11 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     if(subject && !mayScheduleDrawing(store,subject,wishTime,now)) return null;
     // 暂停之前的成稿不能挡住之后新产生的同名愿望。
     if (!subject && store.emotion.undeliveredDrawing && !drawingStopped(store,store.emotion.undeliveredDrawing.subject,store.emotion.undeliveredDrawing.started,now)) return null;
-    const wishId = wishTime && workshop.state.wishes.find(w => w.time === wishTime && subjectKey(w.subject) === subjectKey(subject))?.id;
+    const wishId = wishTime && workshop.state.wishes.find(w => (w.time===wishTime ||
+      (Date.parse(w.time)>=Date.parse(wishTime) && !w.cancelledAt && w.status!=='finished')) && subjectKey(w.subject)===subjectKey(subject))?.id;
+    const originalPlan=store.story?.plans.find(p=>p.id===wishId);
+    const stillWanted=()=>!drawingStopped(store,subject,wishTime || now.toISOString()) &&
+      (!originalPlan || (store.story?.plans.includes(originalPlan) && !require('../core/plan-state').blocked(originalPlan)));
     const newWish = subject && Date.parse(wishTime) > 0 && !drawingStopped(store,subject,wishTime,now);
     if (subject && [store.emotion.undeliveredDrawing,...(store.emotion.pausedDrawings || [])]
         .some(item=>item && subjectKey(item.subject)===subjectKey(subject) &&
@@ -353,7 +358,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     let attempted=false;
     const countAttempt = () => {
       const current = imageCfg();
-      if(wishId && store.workshopWishes?.some(w=>w.id===wishId && (w.cancelledAt || w.pausedUntil>Date.now() || w.status==='finished')))
+      if(!stillWanted() || (wishId && store.workshopWishes?.some(w=>w.id===wishId && (w.cancelledAt || w.pausedUntil>Date.now() || w.status==='finished'))))
         throw new Error('这项绘画计划已暂停或结束');
       if (store.locked || !store.settings.proactive || !current.enabled || !current.autonomous ||
           inQuietHours(store.settings.quiet) || store.emotion.lastInteraction !== last) throw new Error('自主画图已取消');
@@ -369,7 +374,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     const retryingWish = promptPixel && subjectKey(store.emotion.drawFormatRetry) === subjectKey(subject) &&
       (!store.emotion.drawRetrySource || store.emotion.drawRetrySource===wishTime);
     function rememberFailure(error) {
-      if(!attempted || !subject || !wishTime) return;
+      if(!attempted || !subject || !wishTime || !stillWanted()) return;
       const key=subjectKey(subject),e=store.emotion;
       const previous=Array.isArray(e.drawingFailures)?e.drawingFailures:[];
       const record={key,time:wishTime,failedAt:new Date().toISOString(),failures:retryingWish?2:1};
@@ -393,7 +398,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
       delete store.emotion.drawRetrySource;
       store.saveEmotion();
       try {
-        const drawn = await makePixelDrawing(subject, null, 1, countAttempt);
+        const drawn = await makePixelDrawing(subject, null, 1, countAttempt, undefined, stillWanted);
         if (!drawn) return null;
         return keepDrawingForDelivery(drawn, subject, now, wishId);
       } catch (e) {

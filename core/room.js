@@ -47,6 +47,7 @@ function visitRoom(previous, action, value, now = new Date(), random = Math.rand
   const room = previous ? { ...previous, items:previous.items.slice() } :
     { coins:35, lastVisit:today, lastChoice:'', autoBuy:false, items:[] };
   let message = '';
+  if(action==='peek') return {room,catalog:FURNITURE,slots:SLOTS,message};
   if (room.lastVisit < today) {
     room.coins = Math.min(999, room.coins + 8);
     room.lastVisit = today;

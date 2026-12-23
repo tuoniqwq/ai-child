@@ -34,6 +34,8 @@ function createChatCommands(store, attachmentCharCap, workshop) {
   function localAnswer(clean, fileReply, hasMedia, capabilityQuestion = false, lifeQuery) {
     if (fileReply) return { localReply:fileReply, localProvider:'本机文件' };
     if (hasMedia) return {};
+    if(/^(?:你|你的|咱们的|我们的)?长期目标(?:是什么|有哪些|怎么样了|进度)?[呀呢？?。]*$/u.test(clean))
+      return {localReply:require('./goals').describe(store.story?.goal),localProvider:'本机小屋'};
     const clock = localClockAnswer(clean, new Date(), store.emotion.lastInteraction, store.persona.name);
     if (clock) return { localReply:clock, localProvider:'本机时钟' };
     if (/^(?:你(?:的)?|现在)?(?:还能提醒我吗|能(?:不能)?(?:设置)?提醒(?:我)?吗|提醒功能(?:是不是|是|还)?(?:坏了|失效了|能用|正常)(?:吗|么)?)[？?。！!]*$/.test(clean)) {
@@ -60,8 +62,7 @@ function createChatCommands(store, attachmentCharCap, workshop) {
       if(store.story.frame) room+='墙上还挂着一幅收藏画。';
     }
     if(store.story && /^(?:你|你的|你有|有什么|最近的)?(?:长期计划|画画计划|行动计划)(?:是什么|有哪些|怎么样了|进度)?[呀呢？?。]*$/u.test(clean)) {
-      const labels={draw:'排队等画',research:'等着查资料',done:'已交付',failed:'上次没办成',cancelled:'已取消'};
-      const states=store.story.plans.slice(0,5).map(p=>'「'+p.subject+'」'+(p.paused?'已暂停':labels[p.stage]));
+      const states=require('./plan-state').describe(store).slice(0,5).map(p=>'「'+p.subject+'」'+p.label);
       room=states.length?states.join('，')+'。':'还没安排。可以在「小屋 → 故事 → 计划」里一起选画题。';
     }
     return room ? { localReply:room, localProvider:'本机小屋' } : {};
@@ -82,6 +83,10 @@ function createChatCommands(store, attachmentCharCap, workshop) {
     const original = rawText.trim();
     if (original.length > 9000) throw new Error('消息超过 9000 个字符，请分段发送。本次没有发送文字或附件。');
     let clean = original;
+    if(!withImage && !payload?.file && !payload?.artworkRef) {
+      const code=store.story?.codes.find(c=>c.key===comfort.clean(original,9000));
+      if(code) return {original,clean,withImage,code};
+    }
     if (!payload?.file && /^(?:(?:好[的呀啊]?|行|那|那你|你|现在|就)[，,\s]*)*(?:画吧|画一下吧|开始画吧|画给我看)[啦呀啊！!。\s]*$/.test(original)) {
       const last = fileContext.backgroundRows(store.history.messages,1)[0];
       const subject = last?.role === 'assistant' && !last.image && drawingSubject(last.content);

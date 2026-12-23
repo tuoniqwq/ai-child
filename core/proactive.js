@@ -192,13 +192,14 @@ function stopDrawingWish(store, text, pinned, now = new Date(), workshop) {
   const specific = !!command && !/^(?:[这那](?:一)?[个张幅](?:图|画)?|它|一张图|图|画|一幅画|一下)?$/.test(named);
   const waiting = store.emotion.undeliveredDrawing;
   const subject = specific ? named : waiting?.subject || pendingDrawing(store, now, true)?.subject ||
-    pinned?.subject || [...(store.promises?.items || [])].reverse()
+    pinned?.subject || store.story?.plans.find(require('./plan-state').open)?.subject || [...(store.promises?.items || [])].reverse()
       .map(p => !p.done && !p.expiredAt && !p.cancelledAt && p.by !== 'user' && drawingSubject(p.text, true)).find(Boolean);
   if (!subject) return false;
   const key = subjectKey(subject), before = now.getTime();
   if (!key) return false;
   const matches = value => !!value && subjectKey(value) === key;
   let found = matches(waiting?.subject) || matches(pinned?.subject) ||
+    !!store.story?.plans.some(p=>require('./plan-state').open(p) && matches(p.subject)) ||
     (Array.isArray(store.emotion.pausedDrawings) && store.emotion.pausedDrawings.some(item=>matches(item?.subject))) ||
     !!workshop?.state?.wishes?.some(w=>!w.cancelledAt && w.status !== 'finished' && matches(w.subject)) ||
     !!pendingDrawing(store,now,true,key);
@@ -298,7 +299,7 @@ function markSharedFile(store, key) {
 
 function blockedCueReason(store,hooks,cue) {
   const planId=cue?.planId || cue?.drawn?.wishId;
-  if(planId && (store.story?.plans.some(p=>p.id===planId && (p.paused || p.stage==='cancelled')) ||
+  if(planId && (store.story?.plans.some(p=>p.id===planId && require('./plan-state').blocked(p)) ||
     store.workshopWishes?.some(w=>w.id===planId && w.cancelledAt))) return '这项计划已暂停或取消';
   if (cue?.type==='recollection' && (!canUse(store,'recall') || !canUse(store,'outreach'))) return '回忆或主动选题已关闭';
   if (cue?.type === 'file' && !hooks.fileStillAllowed?.(cue)) return '文件授权已变动';

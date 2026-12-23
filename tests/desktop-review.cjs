@@ -65,6 +65,12 @@ const server=http.createServer((req,res)=>{
     calls.push({draw,image,pixel,max:body.max_tokens,...(['review-047','review-051'].includes(auditMode)?{route:req.url}:{})});
     if (pixel) pixelPrompts.push(body.messages[0].content);
     const send=()=>{
+      if (auditMode==='review-110' && typeof requestText==='string' && requestText.startsWith('以下问答仅供审阅')) {
+        report.replyReview={n:body.messages.length,limit:body.max_tokens};
+        assert.doesNotMatch(JSON.stringify(body.messages),/未公开的特别画题|只在本机回应|明天再看|窗外的燕子/);
+        res.writeHead(200,{'Content-Type':'application/json'});
+        res.end(JSON.stringify({choices:[{message:{content:'OFF_TOPIC'}}]}));return;
+      }
       if (['review-065','review-069','review-070','review-110'].includes(auditMode) && body.messages?.[0]?.content?.startsWith('意图判断。')) {
         const query=JSON.parse(requestText);
         const choice=decisions.get(query.最后一句);
@@ -520,7 +526,14 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await storyPage('暂停');await storyHas('已暂停');
     await storyPage('继续');await storyHas('排队等画');
     await storyPage('取消计划');await storyHas('已取消');
+    await storyPage('开始目标');await storyHas('已完成 0/14 天');
     await storyPage('信箱');
+    dialog.showMessageBox=async()=>({response:0});
+    await js("$('room-story').querySelector('input').value='2026-12-21';$('room-story').querySelector('textarea').value='未寄出的草稿';true");
+    await storyPage('请孩子写一封');
+    await wait(()=>js("!$('room-story').hasAttribute('aria-busy')"));
+    assert.equal(await js("$('room-story').querySelector('textarea').value"),'未寄出的草稿');
+    dialog.showMessageBox=async()=>({response:1});
     await js("$('room-story').querySelector('input').value='2026-12-16';$('room-story').querySelector('textarea').value='明天再看';true");
     await storyPage('封存我的信');await storyHas('等待开启');
     assert.ok(!JSON.stringify(await js("window.child.workshop.story('view')")).includes('明天再看'));
@@ -536,6 +549,8 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.match(JSON.stringify(lastRequest),/窗外的燕子/);
     assert.doesNotMatch(JSON.stringify(lastRequest),/下一章不可发送|星星暗号|明天再看/);
     await storyPage('下一页');await storyHas('下一章不可发送');
+    assert.equal(await js("$('room-story').querySelector('input[type=checkbox]').checked"),false);
+    await storyPage('计划');await storyHas('已完成 1/14 天');
     const monthFile=path.join(base,'album.html');
     dialog.showSaveDialog=async()=>({canceled:false,filePath:monthFile});
     await storyPage('月册');await storyHas('条记录');
@@ -545,6 +560,59 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await sleep(100);
     await click('workshop-close');
     report.story=true;
+    const act=(a,v)=>js('window.child.workshop.story('+JSON.stringify(a)+','+JSON.stringify(v)+')');
+    const beforeCode=calls.length;
+    for(const key of ['画吧','两颗  星']) {
+      await act('code',{key,reply:'只在本机回应'});
+      assert.equal(await say(key),'只在本机回应');
+    }
+    assert.equal(calls.length,beforeCode);
+    await act('plan',{subject:'未公开的特别画题'});
+    await say('聊点其他的吧');
+    assert.doesNotMatch(JSON.stringify(lastRequest),/未公开的特别画题|只在本机回应/);
+    const filtered=path.join(base,'filtered.json'),full=path.join(base,'full.json');
+    dialog.showSaveDialog=async()=>({canceled:false,filePath:filtered});
+    assert.ok((await js('window.child.exportPack()')).ok);
+    assert.doesNotMatch(fs.readFileSync(filtered,'utf8'),/星星暗号|只在本机回应|明天再看|下一章不可发送/);
+    dialog.showSaveDialog=async()=>({canceled:false,filePath:full});
+    assert.ok((await js('window.child.exportPack({codes:true,letters:true,book:true})')).ok);
+    const exported=JSON.parse(JSON.parse(fs.readFileSync(full,'utf8')).files['workshop.json']).story;
+    assert.equal(exported.book.page,1);
+    assert.equal(exported.letters[0].text,'明天再看');
+    assert.ok(exported.codes.some(c=>c.key==='星星暗号'));
+    await act('settings',{key:'semantic',value:true});
+    await say('刚才为什么那样说呢？');
+    await wait(async()=> (await act('view')).audit.some(t=>t.includes('答偏')));
+    assert.equal(report.replyReview.n,1);
+    await click('btn-workshop');await tab('story');await storyPage('计划');
+    await storyHas('未公开的特别画题');
+    const latestPlan=read('workshop.json').story.plans[0];
+    await act('pause',{id:latestPlan.id});
+    await storyHas('未公开的特别画题 · 已暂停');
+    await click('workshop-close');
+    {
+      const st=new (mod('memory').MemoryStore)(fs.mkdtempSync(path.join(base,'audit-')));
+      const home=new (mod('workshop').Workshop)(st);
+      const cfg={enabled:true,autonomous:true,vision:true,drawMode:'pixel',pixelSize:128,maxPerDay:4};
+      Object.assign(st.settings,{image:cfg,quiet:{enabled:false},comfort:{enabled:true,flags:{review:true}},proactive:true});
+      const provider={id:'mock',model:'local',baseUrl:'mock'};
+      st.getProvider=()=>provider;
+      const requests=[],story=mod('story');
+      story.change(home,'plan',{subject:'海边'},new Date(Date.now()-86400000));
+      const {id}=st.story.plans[0];
+      const drawing=require(path.join(pkg,'ipc/drawing')).createDrawing({store:st,workshop:home,
+        brain:{chat:async messages=>{
+          requests.push(Array.isArray(messages[0].content)?'review':'draw');
+          story.change(home,'cancel',{id});
+          return {reply:JSON.stringify(bird)};
+        }},
+        artworks:{index:()=>{}},recipients:{imageCfg:()=>cfg,pixelProvider:()=>provider,currentVisionRoute:()=>'mock',
+          visionTarget:()=>({providerId:'mock',model:'mock'})},notifyNote:()=>{},sendWindow:()=>{}});
+      const wish=home.nextWish(new Date());
+      assert.equal(await drawing.tryAutonomousDraw(new Date(),wish.subject,wish.time),null);
+      assert.deepEqual(requests,['draw']);
+      assert.ok(!st.emotion.undeliveredDrawing);
+    }
     server.close();return finish();
   }
   if (auditMode==='review-071') {

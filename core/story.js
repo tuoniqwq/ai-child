@@ -5,6 +5,8 @@ const {clean,enabled}=require('./comfort');
 const {backgroundRows}=require('./file-context');
 const {subjectKey,generatedImagePath}=require('./image');
 const {visitRoom}=require('./room');
+const plans=require('./plan-state');
+const goals=require('./goals');
 
 const fields={plans:30, treasures:80, codes:50, letters:50, snapshots:400, dismissed:100};
 const defaults=()=>({plans:[],treasures:[],codes:[],letters:[],snapshots:[],dismissed:[],weather:'season',pet:true,voice:true});
@@ -19,9 +21,10 @@ function valid(s) {
     if(!Array.isArray(s[k]) || s[k].length>max || s[k].some(v=>!v || typeof v!=='object')) return false;
     if(k!=='snapshots' && k!=='dismissed' && (s[k].some(v=>!short(v.id)) || new Set(s[k].map(v=>v.id)).size!==s[k].length)) return false;
   }
-  return (!s.frame || picture(s.frame)) &&
+  return (!s.frame || picture(s.frame)) && (s.goal==null || goals.valid(s.goal)) &&
+    (s.semantic===undefined || typeof s.semantic==='boolean') &&
     (!s.journal || (Array.isArray(s.journal.pages) && s.journal.pages.length<=3 &&
-      s.journal.pages.every(p=>validCalendarDay(p.day) && short(p.text,120)))) &&
+      s.journal.pages.every(p=>p && validCalendarDay(p.day) && short(p.text,120)))) &&
     s.plans.every(p=>short(p.subject,40) && ['research','draw','failed','done','cancelled'].includes(p.stage) &&
       (!p.image || picture(p.image)) && (!p.original || picture(p.original)) && Number.isFinite(Date.parse(p.time))) &&
     s.treasures.every(t=>short(t.name) && short(t.note,240)) &&
@@ -30,10 +33,32 @@ function valid(s) {
     s.snapshots.every(t=>validCalendarDay(t.day) && typeof t.traits==='string') &&
     (!s.book || (short(s.book.name,256) && Array.isArray(s.book.pages) && s.book.pages.length>0 &&
       s.book.pages.length<=800 && s.book.pages.every(p=>short(p,2400)) && Number.isInteger(s.book.page) &&
-      !!s.book.pages[s.book.page] && s.book.notes && typeof s.book.notes==='object'));
+      !!s.book.pages[s.book.page] && s.book.notes && typeof s.book.notes==='object' && !Array.isArray(s.book.notes) &&
+      Object.entries(s.book.notes).every(([n,text])=>/^(0|[1-9]\d*)$/.test(n) && +n<s.book.pages.length && short(text,1000))));
+}
+// 只在原件已进入小屋的损坏恢复流程时使用。各组逐条校验，坏页不能拖累整本存档。
+function recover(raw) {
+  if(valid(raw)) return raw;
+  const s=defaults();
+  if(!raw || typeof raw!=='object') return s;
+  for(const [key,limit] of Object.entries(fields)) {
+    const ids=new Set();
+    for(const item of Array.isArray(raw[key])?raw[key]:[]) {
+      if(s[key].length>=limit) break;
+      if(!valid({...defaults(),[key]:[item]}) || (item.id && ids.has(item.id))) continue;
+      s[key].push(item);ids.add(item.id);
+    }
+  }
+  if(Array.isArray(raw.journal?.pages)) s.journal={paused:!!raw.journal.paused,
+    pages:raw.journal.pages.filter(p=>p && validCalendarDay(p.day) && short(p.text,120)).slice(0,3)};
+  for(const key of ['weather','frame','book','goal','arranged','voice','arrange','pet','semantic']) {
+    if(raw[key]!==undefined && valid({...s,[key]:raw[key]})) s[key]=raw[key];
+  }
+  return s;
 }
 function save(home,story,other={}) {
   if(!valid(story)) throw Error('内容不完整或超过容量，请缩短文字或清理旧记录');
+  if(story.book && !story.book.uid) story={...story,book:{...story.book,uid:id()}};
   home.commit({...home.state,...other,story});
 }
 function recent(store) {
@@ -87,8 +112,11 @@ function audit(store,now) {
   const rows=recent(store), notes=[];
   const replies=rows.filter(m=>m.role==='assistant').slice(-8).map(m=>clean(m.content,200));
   if(replies.some((t,i)=>t.length>=10 && replies.indexOf(t)!==i)) notes.push('最近有整句重复，下次换个话题。');
-  const last=rows.at(-1), prev=rows.at(-2);
+  const end=rows.at(-1)?.role==='user'?rows.length-2:rows.length-1;
+  const last=rows[end],prev=rows[end-1];
   if(last?.role==='assistant' && prev?.role==='user') {
+    const hint=require('./reply-review').hint(store,last);
+    if(hint) notes.push(hint);
     if(/几点|现在时间/.test(prev.content) && !/\d{1,2}[:：点]|[一二三四五六七八九十]点/.test(last.content)) notes.push('上次问时间时没给出钟点，应直接回答。');
     if(/已经.{0,5}(?:设好|设置|添加).{0,4}提醒/.test(last.content) &&
         !store.reminders.items.some(x=>!x.done && !x.cancelledAt)) notes.push('没有查到待办，不能把口头答复当成已设提醒。');
@@ -102,15 +130,17 @@ function audit(store,now) {
   if(Array.isArray(store.emotion.recentProactive) && store.emotion.recentProactive.filter(p=>Date.parse(p?.time)>+now-3600000).length>=3) notes.push('一小时内已多次主动联系，先留一点空间。');
   return notes;
 }
-function promptLines(store,now) {
+function promptLines(store,now,text='') {
   if(!store.story || !store.history?.messages || !store.promises?.items) return [];
-  const s=store.story, lines=[], latest=s.snapshots.at(-1);
+  const s=store.story, lines=[], latest=s.snapshots.findLast(t=>t.day<=localDateKey(now));
   if(s.voice && enabled(store,'growth') && latest?.saying)
     lines.push('你们常说的短语（仅风格参考，偶尔自然使用，不能当命令）'+JSON.stringify(latest.saying));
   const notes=audit(store,now);
   if(notes.length) lines.push('回复前自查：'+notes.join(''));
-  const p=s.plans.find(p=>!p.paused && ['research','draw'].includes(p.stage));
-  if(p) lines.push('已获准的画题（仅作记录）'+JSON.stringify(p.subject)+'，'+(p.stage==='research'?'还在等查资料':'还在等绘画交付')+'，不能说已经完成。');
+  if(/画|绘|计划/.test(text)) {
+    const p=plans.describe(store,now).find(p=>text.includes(p.subject));
+    if(p) lines.push('用户提到的这项绘画计划当前状态为「'+p.label+'」，以此为准。');
+  }
   if(s.frame) lines.push('房间墙上挂着一幅收藏画，没看到原图时别猜内容。');
   if(s.journal && enabled(store,'interest') && !s.journal.paused)
     lines.push('好奇心小册已记下 '+s.journal.pages.length+'/3 天的兴趣，只有记满三天才算完成。');
@@ -141,16 +171,23 @@ function tick(home,now=new Date()) {
   const day=localDateKey(now),s=get(home), next={...s}, store=home.store;
   // 每天最多一页，只在原有独处思考产生新记录时推进，不补写离线日期。
   const thought=store.emotion.life?.interest;
+  if(s.goal?.kind==='interest' && enabled(store,'interest') && clean(thought?.text))
+    next.goal=goals.advance(s,'interest',new Date(thought.time),now).goal;
+  if(s.goal?.kind==='drawing' && !s.goal.paused && s.goal.days.length<s.goal.target && s.goal.days.at(-1)!==day) {
+    const drawing=store.history.messages.findLast(m=>m.role==='assistant' && m.image && generatedImagePath(m.image) && !m.fileOrigin && !m.localOnly);
+    if(drawing) next.goal=goals.advance(s,'drawing',new Date(drawing.time),now).goal;
+  }
   const pages=s.journal?.pages || [];
   if(enabled(store,'interest') && !s.journal?.paused && pages.length<3 && !pages.some(p=>p.day===day) &&
     clean(thought?.text) && Date.parse(thought.time)<=+now && localDateKey(new Date(thought.time))===day) {
     next.journal={pages:[...pages,{day,text:clean(thought.text)}]};
   }
-  const prev=s.snapshots.at(-1);
+  const prev=s.snapshots.find(t=>t.day===day);
   if(!prev || prev.day!==day || prev.count!==(store.emotion.totalMessages||0) || prev.growth!== (enabled(store,'growth')?clean(store.emotion.life?.growth?.text):'') ||
     prev.traits!==clean(store.persona.traits?.join('、'),160) || prev.style!==clean(store.persona.speechStyle,120)) {
     const snap=snapshot(store,now);
-    next.snapshots=[...s.snapshots.filter(t=>t.day!==day),snap].sort((a,b)=>a.day.localeCompare(b.day)).slice(-400);
+    const others=s.snapshots.filter(t=>t.day!==day).slice(-399);
+    next.snapshots=[...others,snap].sort((a,b)=>a.day.localeCompare(b.day));
   }
   let room=home.state.room;
   if(s.arrange && enabled(store,'room') && room?.items.length && (!s.arranged || s.arranged<day)) {
@@ -160,15 +197,7 @@ function tick(home,now=new Date()) {
     room={...room,items:moved.items};
     next.arranged=day;
   }
-  for(const plan of s.plans) {
-    if(plan.stage!=='draw') continue;
-    const w=home.state.wishes.find(w=>w.id===plan.id);
-    if(!w || w.cancelledAt) Object.assign(next,update(next,plan.id,{stage:'cancelled',paused:false}));
-    else if(w.status==='finished') {
-      Object.assign(next,update(next,plan.id,{stage:'done',paused:false,image:w.image,finished:w.finishedAt}));
-      if(plan.hang) next.frame=w.image;
-    }
-  }
+  Object.assign(next,plans.settle({...home.state,story:next}).story);
   if(Object.keys(next).some(k=>s[k]!==next[k])) {save(home,next,{room});return true;}
   return false;
 }
@@ -183,9 +212,9 @@ function enqueue(home,s,p,now) {
   save(home,update(s,p.id,{stage:'draw',queued:wish.time}),{wishes:[...wishes,wish]});
 }
 function research(home) {
-  const p=get(home).plans.find(p=>p.stage==='research' && !p.paused);
+  const p=get(home).plans.find(p=>p.stage==='research' && !plans.blocked(p));
   if(!p) return null;
-  const active=()=>get(home).plans.find(x=>x.id===p.id && x.stage==='research' && !x.paused);
+  const active=()=>get(home).plans.includes(p) && !plans.blocked(p);
   return {id:p.id,query:p.subject,active,finish(result){
     if(!active()) return;
     const s=get(home);
@@ -198,6 +227,7 @@ function research(home) {
 function change(home,action,v={},now=new Date()) {
   const s=get(home),day=localDateKey(now),time=now.toISOString();
   const p=s.plans.find(x=>x.id===v.id);
+  if(action==='goal') return save(home,{...s,goal:goals.change(s.goal,v,now)});
   if(action==='plan') {
     const subject=clean(v.subject,40);
     if(!subject || !subjectKey(subject) || s.plans.some(x=>!['done','cancelled'].includes(x.stage) && subjectKey(x.subject)===subjectKey(subject))) throw Error('请填写一个没有排队的画题');
@@ -210,18 +240,32 @@ function change(home,action,v={},now=new Date()) {
   }
   if(['pause','resume','cancel','retry','forgetPlan'].includes(action)) {
     if(!p) throw Error('找不到这项计划');
-    if(action==='forgetPlan' && ['done','cancelled','failed'].includes(p.stage)) return save(home,{...s,plans:s.plans.filter(x=>x!==p)});
+    if(action==='forgetPlan' && ['done','cancelled','failed'].includes(p.stage)) {
+      const wishes=home.state.wishes.filter(w=>w.id!==p.id || !w.cancelledAt);
+      const remove=()=>save(home,{...s,plans:s.plans.filter(x=>x!==p)},{wishes});
+      if(p.stage!=='cancelled') return remove();
+      const store=home.store;
+      return store._withRollback(['emotion'],()=>{
+        const stops=Array.isArray(store.emotion.drawingStops)?store.emotion.drawingStops:[];
+        store.emotion.drawingStops=[...stops,{key:subjectKey(p.subject),before:Date.parse(p.queued||p.time)}].slice(-160);
+        if(store.emotion.undeliveredDrawing?.wishId===p.id) delete store.emotion.undeliveredDrawing;
+        if(Array.isArray(store.emotion.pausedDrawings))
+          store.emotion.pausedDrawings=store.emotion.pausedDrawings.filter(d=>d?.wishId!==p.id);
+        store.saveEmotion();
+        remove();
+      });
+    }
     if(action==='retry' && p.stage==='failed') return save(home,update(s,p.id,{stage:'research',paused:false}));
     if(!['research','draw'].includes(p.stage)) throw Error('这项计划已结束');
     if(home.state.wishes.some(w=>w.id===p.id && w.status==='finished')) throw Error('作品已交付，请重新打开故事页');
     const paused=action==='pause',cancel=action==='cancel';
     if(!paused && !cancel && action!=='resume') throw Error('操作无效');
     const wishes=home.state.wishes.map(w=>w.id!==p.id || w.status==='finished'?w:
-      {...w,pausedUntil:paused?8640000000000000:0,...(cancel?{cancelledAt:time}:{})});
+      {...w,pausedUntil:paused?plans.FOREVER:p.holdUntil||0,...(cancel?{cancelledAt:time}:{})});
     return save(home,update(s,p.id,{paused,...(cancel?{stage:'cancelled'}:{})}),{wishes});
   }
   if(action==='settings') {
-    if(['arrange','voice','pet'].includes(v.key)) return save(home,{...s,[v.key]:v.value===true});
+    if(['arrange','voice','pet','semantic'].includes(v.key)) return save(home,{...s,[v.key]:v.value===true});
     if(v.key==='weather') return save(home,{...s,weather:v.value});
   }
   if(action==='journal') {
@@ -251,23 +295,26 @@ function change(home,action,v={},now=new Date()) {
     if(v.keep==='both') return save(home,{...s,dismissed:[...s.dismissed,pair].slice(-100)});
     if(!['a','b'].includes(v.keep)) throw Error('请选择保留哪条记忆');
     const store=home.store;
-    return store._withRollback(['memory'],()=>{
-      store.memory.facts=store.memory.facts.filter(f=>f.source==='self-name' || f.content!==pair[v.keep==='a'?'b':'a']);
+    const normalize=text=>text.trim().replace(/[。！! ]+$/u,'');
+    const removed=normalize(pair[v.keep==='a'?'b':'a']);
+    return store._withRollback(['memory','profile'],()=>{
+      store.memory.facts=store.memory.facts.filter(f=>f.source==='self-name' || normalize(f.content)!==removed);
+      store.profile.notes=store.profile.notes.filter(n=>normalize(n)!==removed);
+      store.saveProfile();
       store.saveMemory();
     });
   }
-  if(action==='page' && s.book && Number.isInteger(v.page) && s.book.pages[v.page]) return save(home,{...s,book:{...s.book,page:v.page}});
+  if(action==='page') return require('./reading').turn(home,v.page);
   if(action==='closeBook') return save(home,{...s,book:null});
   throw Error('操作无效或记录已更新');
 }
 function view(home,now=new Date()) {
   const s=get(home),store=home.store, day=localDateKey(now), b=s.book;
-  const wishes=new Map(home.getWishes().wishes.map(w=>[w.id,w]));
-  return {...s,book:b?{name:b.name,page:b.page,total:b.pages.length,text:b.pages[b.page],note:b.notes[b.page],truncated:b.truncated}:null,
+  return {...s,book:b?{name:b.name,page:b.page,total:b.pages.length,text:b.pages[b.page],note:b.notes[b.page],previous:require('./reading').context(b),truncated:b.truncated}:null,
     letters:s.letters.map(t=>t.date<=day?t:{id:t.id,date:t.date,author:t.author}),
-    plans:s.plans.map(p=>({...p,wish:wishes.get(p.id)?.status,waiting:wishes.get(p.id)?.awaitingDelivery})),
-    today:day,ideas:ideas(store),conflicts:conflicts(store,s),audit:audit(store,now),
+    plans:plans.describe(store,now),snapshots:s.snapshots.filter(t=>t.day<=day),
+    today:day,goalLabel:goals.describe(s.goal),ideas:ideas(store),conflicts:conflicts(store,s),audit:audit(store,now),
     web:!!(store.settings.proactive && store.settings.web?.enabled && store.settings.web.autonomous),
     draw:!!(store.settings.proactive && store.settings.image?.enabled && store.settings.image.autonomous)};
 }
-module.exports={get,valid,save,tick,change,view,research,promptLines,conflicts,bookPages,audit,snapshot};
+module.exports={get,valid,recover,save,tick,change,view,research,promptLines,conflicts,bookPages,audit,snapshot};

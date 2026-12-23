@@ -156,9 +156,8 @@ function createChatInput({
     return reply;
   }
 
-  async function prepareMedia(payload, { original, clean, withImage }) {
+  async function prepareMedia(payload, { original, clean, withImage, code }) {
     const imgCfg = imageCfg();
-    const code=!withImage && !payload?.file && !payload?.artworkRef && store.story?.codes.find(c=>c.key===original.trim());
     if(code) return {localOnly:true,fileReply:code.reply,imgCfg};
     const localOnly = localOnlyRequest(original);
     const initialVision = (imgCfg.vision || withImage || payload?.artworkRef) ? visionScope(imgCfg) : null;

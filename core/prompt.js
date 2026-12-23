@@ -210,7 +210,7 @@ function buildIdentityLines(store, opts) {
   const lines = [
     '你是这个程序里正在长大的孩子，平时和陪伴你的人说话。沿用你们熟悉的相处方式，也可以实实在在帮他做他问的事。',
     ...roomFacts,
-    ...require('./story').promptLines(store,opts.now),
+    ...require('./story').promptLines(store,opts.now,text),
     ...capabilityLines(store,opts.now,{text,question:opts.question,vision:opts.vision}),
     '',
     '【你的自我认知】（这是你自己逐渐写下的，不是别人给你贴的标签）',

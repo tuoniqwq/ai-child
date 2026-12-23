@@ -8,6 +8,7 @@ const { subjectKey, drawingStopped, mayScheduleDrawing, generatedImagePath, save
 const { storedImagePath } = require('./imagefs');
 const {backgroundRows} = require('./file-context');
 const { validRoom, visitRoom, plantView } = require('./room');
+const plans=require('./plan-state');
 
 const WORKSHOP_FILE = 'workshop.json';
 const POTS = ['clay','green','blue'];
@@ -60,7 +61,7 @@ function loadWorkshop(store) {
   const source = { ...defaults, ...store._load(WORKSHOP_FILE, defaults) };
   if (validWorkshop(source)) return source;
   const repaired = { ...source, autoWater:source.autoWater===true,
-    story:require('./story').valid(source.story)?source.story:undefined,
+    story:require('./story').recover(source.story),
     plant: validPlant(source.plant) ? source.plant : null, room: validRoom(source.room) ? source.room : null,
     wishes:recoverList(source.wishes, validWish, 'id'), editions:recoverList(source.editions, validEdition, 'image'),
     topics:recoverList(source.topics, validTopic, 'id').slice(0,50)
@@ -105,6 +106,7 @@ class Workshop {
   constructor(store) {
     this.store = store;
     this.state = loadWorkshop(store);
+    require('./reading').restore(store.dir,this.state.story?.book);
     this.publish();
     this.dir = path.join(store.dir, IMAGE_DIR_NAME);
     // 作品已落到聊天、但更新心愿时中断的情况，只补状态，不再生成图片。
@@ -192,6 +194,7 @@ class Workshop {
 
   furnishRoom(action, value, now=new Date()) {
     const result = visitRoom(this.state.room, action, value, now);
+    if(action==='peek') return result;
     const previous=this.state.room?.items.length || 0;
     if(result.room.items.length>previous) result.room.items.at(-1).acquired=now.toISOString();
     if (JSON.stringify(this.state.room) !== JSON.stringify(result.room)) {
@@ -203,19 +206,17 @@ class Workshop {
   commit(next) {
     if (this.store.locked) throw new Error('正在切换记忆，请重新打开程序');
     if (this.store.workshopSaveBlocked) throw new Error('小屋记录损坏且暂时无法留底，已暂停保存');
+    if(next.wishes!==this.state.wishes) next=plans.settle(next);
+    const planChanged=next.story?.plans!==this.state.story?.plans;
     this.store._save(WORKSHOP_FILE, next, true);
     this.state = next;
     this.publish();
+    if(planChanged) this.onPlansChanged?.();
   }
 
   stopWish(key, before, until) {
-    let changed = false;
-    const wishes = this.state.wishes.map(w => {
-      if (w.status === 'finished' || w.cancelledAt || Date.parse(w.time) > before || subjectKey(w.subject) !== key) return w;
-      changed = true;
-      return until ? {...w,pausedUntil:until} : {...w,cancelledAt:new Date(before).toISOString()};
-    });
-    if (changed) this.commit({...this.state,wishes});
+    const next=plans.stop(this.state,key,before,until);
+    if(next!==this.state) this.commit(next);
   }
 
   getWishes(limit=12) {
@@ -227,7 +228,7 @@ class Workshop {
     const withPause = w => {
       if (w.status === 'finished' || !Array.isArray(pauses)) return w;
       const pause = pauses.findLast(s => s?.until > now.getTime() && s.before >= Date.parse(w.time) && s.key === subjectKey(w.subject));
-      return pause ? {...w,pausedUntil:pause.until} : w;
+      return pause ? {...w,pausedUntil:Math.max(w.pausedUntil||0,pause.until)} : w;
     };
     const queued=[this.store.emotion.undeliveredDrawing,...(Array.isArray(this.store.emotion.pausedDrawings)?this.store.emotion.pausedDrawings:[])];
     const wishes=this.state.wishes.filter(w=>w.status==='finished' || visible(w)).map(withPause).map(w=>({

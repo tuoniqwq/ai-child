@@ -1875,7 +1875,7 @@ async function fillUsage() {
 
 async function exportPack() {
   try {
-    const r = await window.child.exportPack();
+    const r = await window.child.exportPack({letters:$('pack-letters').checked,codes:$('pack-codes').checked,book:$('pack-book').checked});
     if (!r || r.canceled) return;
     if (!r.ok) { addBubble('note', '导出失败——' + (r.reason || '未知原因')); return; }
     addBubble('note', `记忆包已导出（${r.count} 个文件，含 ${r.archiveMonths} 份月份归档）：${r.path}`);

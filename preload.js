@@ -83,7 +83,7 @@ contextBridge.exposeInMainWorld('child', {
   growthAlbum: () => ipcRenderer.invoke('growth-album'),
   teachFact: (text) => ipcRenderer.invoke('teach-fact', text),
   onboardedDone: () => ipcRenderer.invoke('onboarded-done'),
-  exportPack: () => ipcRenderer.invoke('export-pack'),
+  exportPack: selection => ipcRenderer.invoke('export-pack',selection),
   importPack: () => ipcRenderer.invoke('import-pack'),
   onNote: (cb) => ipcRenderer.on('child-note', (_e, msg) => cb(msg)),
   onProactive: (cb) => ipcRenderer.on('child-proactive', (_e, msg) => cb(msg)),

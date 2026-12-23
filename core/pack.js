@@ -8,6 +8,8 @@ const { restoredOrigin } = require('./file-context');
 const { normalizeUsageDay, localDateKey, validCalendarDay, parseDueDate } = require('./util');
 const { localMonth } = require('./historyview');
 const { WORKSHOP_FILE, validWorkshop } = require('./workshop');
+const reading=require('./reading');
+const {MARKER,archiveMeta}=require('./archive-text');
 
 const PACK_FILES = [
   'persona.json', 'emotion.json', 'memory.json', 'diary.json', 'profile.json',
@@ -74,17 +76,17 @@ function exportNames(dir) {
 }
 
 function exportVersion(dir) {
-  return JSON.stringify(exportNames(dir).map(name => {
+  return JSON.stringify([...exportNames(dir),reading.FILE].map(name => {
     const st = fs.lstatSync(targetPath(dir,name),{throwIfNoEntry:false});
     return [name,st && archiveFingerprint(st)];
   }));
 }
 
-function stagePack(dir, staged) {
+function stagePack(dir, staged, options) {
   // 主程序仍可聊天。读取期间如果有文件替换，只重取一次完整快照。
   for (let attempt=0; attempt<2; attempt++) {
     const version = exportVersion(dir);
-    const pack = packForExport({dir});
+    const pack = packForExport({dir},options);
     if (version !== exportVersion(dir)) continue;
     const json = JSON.stringify(pack,null,2);
     if (Buffer.byteLength(json) > MAX_PACK_BYTES) throw new Error('记忆包超过可导入的 50MB 上限');
@@ -95,7 +97,22 @@ function stagePack(dir, staged) {
   throw new Error('记忆正在更新，请稍后再试');
 }
 
-function packForExport(store) {
+function omitLocalRecords(text) {
+  if(!text.includes('<!-- ai-child-meta:')) return text;
+  const parts=[];
+  let start=0,skip=false;
+  for(const match of text.matchAll(/^<!-- ai-child:[a-f0-9]{64}:\d+ -->\r?\n/gm)) {
+    if(!MARKER.test(match[0].trimEnd())) continue;
+    if(!skip) parts.push(text.slice(start,match.index));
+    start=match.index;
+    const metaStart=start+match[0].length;
+    const end=text.indexOf('\n',metaStart);
+    skip=!!archiveMeta(text.slice(metaStart,end<0?undefined:end).trimEnd())?.localOnly;
+  }
+  if(!skip) parts.push(text.slice(start));
+  return parts.join('');
+}
+function packForExport(store,options={}) {
   const files = {};
   let size = 0;
   for (const name of exportNames(store.dir)) {
@@ -108,11 +125,29 @@ function packForExport(store) {
       if (archiveName(name) || err.code !== 'ENOENT') throw new Error('无法读取 ' + name + '：' + err.message);
     }
   }
+  if(files[WORKSHOP_FILE]) {
+    const home=JSON.parse(files[WORKSHOP_FILE]),s=home.story;
+    if(s && typeof s==='object') {
+      reading.restore(store.dir,s.book);
+      if(options.letters===false) s.letters=[];
+      if(options.book===false) s.book=null;
+      if(options.codes===false) s.codes=[];
+      files[WORKSHOP_FILE]=JSON.stringify(home);
+    }
+  }
+  if(options.codes===false) {
+    if(files['chat-history.json']) {
+      const h=JSON.parse(files['chat-history.json']);
+      h.messages=h.messages.filter(m=>!m.localOnly);
+      files['chat-history.json']=JSON.stringify(h);
+    }
+    for(const n of Object.keys(files)) if(archiveName(n)) files[n]=omitLocalRecords(files[n]);
+  }
   const pack = {
     app: PACK_APP,
     version: PACK_VERSION,
     exportedAt: new Date().toISOString(),
-    note: 'AI 孩子的记忆包。含故事时请用 0.12.0 或更新版本导入。可能含未拆信件、暗号和读物，请妥善保管。图片文件需要另行复制，服务商钥匙需要重新填写。',
+    note: 'AI 孩子的记忆包。含故事时请用 0.12.1 或更新版本导入。可能含未拆信件、暗号和读物，请妥善保管。图片文件需要另行复制，服务商钥匙需要重新填写。',
     files
   };
   const checked = validatePack(pack);
@@ -266,6 +301,8 @@ function preparePack(store, obj) {
     if(writes.has(WORKSHOP_FILE)) {
       const home=readPackEntry(obj,WORKSHOP_FILE);
       if(home.story) {
+        home.story.semantic=false;
+        if(home.story.book) home.story.book.uid=require('node:crypto').randomUUID();
         const ids=new Set();
         for(const p of home.story.plans) if(['research','draw'].includes(p.stage)) {p.paused=true;ids.add(p.id);}
         for(const w of home.wishes) if(ids.has(w.id)) w.pausedUntil=8640000000000000;
