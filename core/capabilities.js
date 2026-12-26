@@ -79,7 +79,8 @@ function capabilityLines(store,now,{question=false,text='',vision=false,proactiv
     lines.push('点「文件」或拖入可预览文本、PDF和常见办公文档，送出才读正文。点名查找需同时授权允许读取和主动阅读。');
   }
   if (web.enabled && /上网|联网|搜索/.test(text)) lines.push('可请求搜索或读公开网页，'+(web.allowedDomains.length?'有域名限制，':'')+'有本轮网页结果才能说查到。');
-  if (/看图|识图|画画|自己画|一起画|共创/.test(text)) {
+  if (/看图|识图|画画|自己画|一起画|共创|你的画|你画的|重发|画作/.test(text)) {
+    lines.push('说“重发最近一幅画”可在聊天中查看旧画，只有实际出现图片才算发出。');
     lines.push('点开原画可选「就这张画提问」，看图可单次授权。一起画可选像素画和区域，点「轮到它」，另存修改版。');
     if (image.enabled && image.vision && comfort.canUse(store,'canvas')) lines.push('共创看图已开，可将整张画布交给看图服务。');
   }

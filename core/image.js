@@ -150,7 +150,7 @@ function recentArtwork(text, messages, now = new Date()) {
     if (generatedImagePath(lastImage?.image)) return messages.findLast(m => m?.role === 'assistant' && m.image === lastImage.image) || {image:lastImage.image};
     return pointsAtPicture ? { reason:'这张图没有和我的作画记录对上，暂时不能确定作者。' } : null;
   }
-  let works = messages.filter(m => m?.role === 'assistant' && generatedImagePath(m.image));
+  let works = messages.filter(m => m?.role === 'assistant' && !m.localOnly && generatedImagePath(m.image));
   const day = String(text).match(/前天|昨天|今天/);
   if (day) {
     const date = new Date(now);

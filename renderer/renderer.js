@@ -342,7 +342,7 @@ window.child.onImage((p) => {
     cap.textContent = p.caption;
     el.appendChild(cap);
   }
-  setMeta(el, fmtTime(new Date().toISOString()) + ' · 它画的');
+  setMeta(el, fmtTime(new Date().toISOString()) + (p.kind==='replay'?' · 原画重发':' · 它画的'));
   messagesEl.appendChild(el);
   if (!p.dataUrl) loadThumbInto(holder, p.rel);
   trimBubbles();

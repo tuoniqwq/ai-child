@@ -142,12 +142,13 @@ function createChat({
         textRetry = job;
         return { ok:false, retryText:job.id, saveOnly:true, reason:'回复已生成，但未能保存：' + err.message };
       }
-      if (saveOnly) delivery.send('chat-delta', reply);
+      if (job.replay) delivery.send('child-image',{kind:'replay',rel:job.replay.image,dataUrl:job.replay.dataUrl,caption:reply});
+      else if (saveOnly) delivery.send('chat-delta', reply);
       delivery.persisted(job.partial);
     }
     textRetry = null;
     job.reminder?.();
-    if (job.local) return {ok:true, provider};
+    if (job.local) return {ok:true, provider,...(job.replay?{imageOnly:true}:{})};
     if(!saveOnly && job.partial) void require('../core/reply-review').check(store,brain,job.userItem,job.partial,job.context,provider).catch(()=>{});
     broadcastExpression(reply, job.context);
     maybeReflect();
@@ -208,6 +209,10 @@ function createChat({
     const reminderContext=userItem.localOnly?{localOnly:true}:{};
     const reminderStatus=turn.timed ? saveChatReminder(turn.timed,reminderContext) : '';
     try {
+      if(turn.replay?.image) {
+        return await streamTextJob({id:userItem.archiveId,userItem,local:true,replay:turn.replay,
+          context:{localOnly:true,image:turn.replay.image},result:{reply:localReply,provider:localProvider}},delivery);
+      }
       if (localReply || (reminderStatus && !drawRequested)) {
         const reply=[localReply,reminderStatus].filter(Boolean).join('\n');
         const result=await answerLocally(userItem, reply, artwork ? '本地画作记录' : localProvider, delivery, reminderContext);

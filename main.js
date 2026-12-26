@@ -708,7 +708,7 @@ function setupIPC() {
   const web = createWeb({ store, brain, askBox, notifyNote });
   const drawing = createDrawing({ store, brain, workshop, artworks, recipients, notifyNote, sendWindow });
   const input = createChatInput({
-    store, brain, workshop, artworks, recipients, web, queue:chatQueue, sendVisible,
+    store, brain, workshop, artworks, recipients, web, queue:chatQueue, sendVisible, nativeImage,
     attachmentCharCap, fileReadSettings, notifyNote, askBox, remindersChanged
   });
   const requests = createChatRequest({ store, recipients, notifyNote, getWin:() => win });

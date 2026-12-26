@@ -6,6 +6,7 @@ const { localOnlyRequest, LOCAL_ONLY_NOTICE, readMentionedAttachment } = require
 const { imageAbs, storedImagePath } = require('../core/imagefs');
 const { imageDimensions, checkPixels } = require('../core/image-size');
 const { archivedArtworks } = require('../core/historyview');
+const {replayRequest,replayArtwork}=require('../core/artwork-replay');
 const {
   looksLikeDrawAsk, drawingInquiry, simpleDrawCancellation, recentArtwork, artworkMemoryReply, generatedImagePath,
   artworkQuestion, decodeDataUrl, extForMime, saveImage
@@ -27,7 +28,7 @@ function localQuestion(text) {
 }
 
 function createChatInput({
-  store, brain, workshop, artworks, recipients, queue, web, sendVisible,
+  store, brain, workshop, artworks, recipients, queue, web, sendVisible, nativeImage,
   attachmentCharCap, fileReadSettings, notifyNote, askBox, remindersChanged
 }) {
   const { fileRoute, imageCfg, visionScope, currentVisionRoute } = recipients;
@@ -159,6 +160,10 @@ function createChatInput({
   async function prepareMedia(payload, { original, clean, withImage, code }) {
     const imgCfg = imageCfg();
     if(code) return {localOnly:true,fileReply:code.reply,imgCfg};
+    if(!withImage && !payload?.file) {
+      const request=replayRequest(original,payload?.artworkRef || '');
+      if(request) return {localOnly:true,replay:await replayArtwork(store,request,nativeImage),imgCfg};
+    }
     const localOnly = localOnlyRequest(original);
     const initialVision = (imgCfg.vision || withImage || payload?.artworkRef) ? visionScope(imgCfg) : null;
     const initialFileRoute = fileRoute();
@@ -202,6 +207,8 @@ function createChatInput({
   }
 
   async function routeTurn(payload, { clean, withImage }, media) {
+    if(media.replay) return {localReply:media.replay.reply,localProvider:'本机画册',replay:media.replay,
+      hasAttachment:false,directDraw:false};
     const {capabilityQuestion}=media;
     const { fileReply, artwork, localOnly, initialFileRoute, visionOn } = media;
     let { attachment } = media;

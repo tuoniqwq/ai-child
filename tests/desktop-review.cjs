@@ -590,6 +590,18 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await act('pause',{id:latestPlan.id});
     await storyHas('未公开的特别画题 · 已暂停');
     await click('workshop-close');
+    const beforeReplay=calls.length;
+    const replayText='我看不到你的画呢，你看看能不能发出来';
+    await js("$('input').value="+JSON.stringify(replayText)+";$('btn-send').click();true");
+    await wait(()=>js("!sendBtn.disabled && Array.from(document.querySelectorAll('.msg.child')).some(el=>el.textContent.includes('原画重发') && el.querySelector('img')?.naturalWidth>0)"));
+    const replayPair=read('chat-history.json').messages.slice(-2);
+    assert.ok(replayPair.every(m=>m.localOnly));
+    assert.equal(replayPair[1].image,oldPixel);
+    assert.match(replayPair[1].content,/再发一次/);
+    assert.match(await say(replayText+' 12/15 09:00'),/再发一次/);
+    assert.match(await say('把你今天画的小鸟再发一次'),/没找到/);
+    assert.equal(calls.length,beforeReplay);
+    assert.ok(!read('chat-history.json').messages.at(-1).image);
     {
       const st=new (mod('memory').MemoryStore)(fs.mkdtempSync(path.join(base,'audit-')));
       const home=new (mod('workshop').Workshop)(st);
