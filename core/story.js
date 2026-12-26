@@ -4,7 +4,8 @@ const {localDateKey,validCalendarDay}=require('./util');
 const {clean,enabled}=require('./comfort');
 const {backgroundRows}=require('./file-context');
 const {subjectKey,generatedImagePath}=require('./image');
-const {visitRoom}=require('./room');
+const {visitRoom,SLOTS}=require('./room');
+const agency=require('./agency');
 const plans=require('./plan-state');
 const goals=require('./goals');
 
@@ -191,11 +192,17 @@ function tick(home,now=new Date()) {
   }
   let room=home.state.room;
   if(s.arrange && enabled(store,'room') && room?.items.length && (!s.arranged || s.arranged<day)) {
-    const item=room.items[now.getDate()%room.items.length];
-    // 后台搬家不算进屋，不应代领零钱或挤掉当天的家具自选。
-    const moved=visitRoom(room,'move',{id:item.id,slot:(item.slot+1+now.getDay()%5)%6},now).room;
-    room={...room,items:moved.items};
-    next.arranged=day;
+    const pref=agency.preference(store,now);
+    const item=room.items.find(row=>row.id===pref?.id);
+    const slot=SLOTS.indexOf(pref?.place);
+    // 同一个想法只落实一次。用户后来移动家具，次日也不会照旧想法搬回去。
+    if(item && slot>=0 && (!s.arranged || localDateKey(new Date(pref.time))>s.arranged)) {
+      if(slot!==item.slot) {
+        const moved=visitRoom(room,'move',{id:item.id,slot},now).room;
+        room={...room,items:moved.items};
+      }
+      next.arranged=day;
+    }
   }
   Object.assign(next,plans.settle({...home.state,story:next}).story);
   if(Object.keys(next).some(k=>s[k]!==next[k])) {save(home,next,{room});return true;}

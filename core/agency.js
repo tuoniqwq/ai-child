@@ -1,0 +1,82 @@
+'use strict';
+
+const {enabled,canUse}=require('./comfort');
+const {FURNITURE,SLOTS}=require('./room');
+
+// 独处记录只能选择已经开放的活动，不能指定网址、路径、画题或执行参数。
+const activities={
+  plant:'养植物',stool:'坐坐',table:'构思画',lamp:'灯下发呆',sofa:'休息',shelf:'读书',
+  bird:'窗边看鸟',walk:'散步',save:'攒零钱'
+};
+
+function questions(store,due,now) {
+  const {settings}=store;
+  const fields={};
+  const choices=[];
+  if(!due.some(k=>k!=='dream')) return {fields,choices};
+  if(canUse(store,'outreach')) {
+    choices.push('chat');
+    if(settings.sulk?.enabled!==false) choices.push('quiet');
+    if(settings.image?.enabled && settings.image.autonomous) choices.push('draw');
+    if(settings.web?.enabled && settings.web.autonomous) choices.push('web');
+    if(settings.fileAccess?.enabled && settings.fileAccess.autonomousDirs?.length) choices.push('file');
+    if(store.skills?.invitation(now)) choices.push('bedtime');
+    fields.next='只为这一次选一项 '+choices.join('/')+'，结合你自己的念头。'+
+      (choices.includes('quiet')?'quiet 表示想独处。':'')+
+      (choices.includes('bedtime')?'bedtime 表示邀请听连载。':'')+'不确定就留空。';
+  }
+  if(enabled(store,'room')) {
+    const owned=(store.workshopRoom?.items || []).map(item=>item.id);
+    const prices=FURNITURE.filter(item=>!owned.includes(item.id)).map(item=>item.id+' '+item.price);
+    fields.focus='从近况选在小屋想做的事，填一个英文键。已有家具 '+(owned.join('/')||'无')+'。'+
+      (store.workshopRoom?'零钱 '+store.workshopRoom.coins+'，可选家具价格 '+(prices.join('/')||'已添齐')+'。':'')+
+      (roomNote(store,now)||'')+
+      '未拥有的家具可以作为想攒钱买的目标。兴趣变了可改选，没想法就留空。'+JSON.stringify(activities);
+    if(store.story?.arrange) fields.place='想搬动 focus 对应的家具时，填'+SLOTS.join('、')+'之一，不想搬就留空。';
+  }
+  if(due.includes('mood') && settings.moodDrift?.enabled!==false)
+    fields.feeling='若本次 mood 有具体经历支持，用两到六个字描述现在的感受，否则留空。不要因对方没来而预设感受。';
+  return {fields,choices};
+}
+
+function interpret(store,options,result,changes,now) {
+  const {fields,choices}=options;
+  const next=enabled(store,'outreach') && choices.includes(result?.next) ? result.next : undefined;
+  // 梦境、空结果和资料中的单独指令不能充当新经历。
+  const grounded=['thought','interest','growth','mood'].some(k=>changes[k]?.text);
+  if(!grounded) return next==='quiet'?next:undefined;
+  if(fields.focus && enabled(store,'room') && typeof result.focus==='string' && Object.hasOwn(activities,result.focus)) {
+    changes.focus={id:result.focus,time:now.toISOString()};
+    if(fields.place && store.story?.arrange && SLOTS.includes(result.place))
+      changes.focus.place=result.place;
+  }
+  if(fields.feeling && changes.mood && typeof result.feeling==='string' && /^[\p{Script=Han}]{2,6}$/u.test(result.feeling))
+    changes.mood.feeling=result.feeling;
+  return next;
+}
+
+function preference(store,now) {
+  if(!enabled(store,'room')) return;
+  const item=store.emotion.life?.focus;
+  const age=+now-Date.parse(item?.time);
+  if(age>=0 && age<7*86400000 && typeof item.id==='string' && Object.hasOwn(activities,item.id)) return item;
+}
+
+function roomNote(store,now) {
+  const pref=preference(store,now);
+  if(!pref) return '';
+  const furniture=FURNITURE.find(f=>f.id===pref.id);
+  const missing=furniture && !store.workshopRoom?.items.some(item=>item.id===pref.id);
+  return '前些时候想'+activities[pref.id]+(missing?'，还没买'+furniture.name+'，要攒到'+furniture.price+'零钱':'')+'。这只是想法，可以改变。';
+}
+
+function focus(store,now) {
+  const pref=preference(store,now);
+  if(pref) return pref.id;
+  if(!enabled(store,'room')) return '';
+  if(store.workshopWishes?.some(w=>w.status==='waiting' && !w.cancelledAt && !(w.pausedUntil>+now))) return 'table';
+  if(store.story?.book && store.story?.goal?.kind==='reading' && !store.story.goal.paused) return 'shelf';
+  return '';
+}
+
+module.exports={questions,interpret,focus,preference,roomNote};

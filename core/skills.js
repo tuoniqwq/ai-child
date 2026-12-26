@@ -19,7 +19,8 @@ function valid(data) {
     ids.add(s.id);
   }
   return Object.entries(data.progress).every(([id,p])=>ids.has(id) && p &&
-    Object.keys(p).every(k=>['done','failed','tries','recent','retry','off','pending','preferredLength','lastLength'].includes(k)) &&
+    Object.keys(p).every(k=>['done','failed','tries','recent','retry','off','pending','preferredLength','lastLength','lastForm','likedForm'].includes(k)) &&
+    [p.lastForm,p.likedForm].every(f=>f==null || forms.includes(f)) &&
     (p.preferredLength==null || isCount(p.preferredLength)) && isCount(p.done) &&
     isCount(p.failed) && isCount(p.tries) && Array.isArray(p.recent) && p.recent.length<=3 &&
     p.recent.every(r=>typeof r?.day==='string' && typeof r.label==='string'));
@@ -31,8 +32,14 @@ function progress(data,id) {
 function note(p,label,now=new Date()) {
   p.recent=[{day:localDateKey(now),label},...p.recent].slice(0,3);
 }
-function rank(n) {
-  return n>=20?'熟练':n>=5?'上手':n?'初试':'刚学';
+// 只记表达形式，不把原话和人物细节另存进练习记录。
+const forms=['分段写','用对话推进','用例子解释','用一个问题收尾','一段短话'];
+function formOf(text) {
+  if(/[“「][^”」\n]+[”」]/u.test(text)) return forms[1];
+  if(/比如|例如|举个例子/.test(text)) return forms[2];
+  if(/[?？]$/.test(text)) return forms[3];
+  if(text.includes('\n')) return forms[0];
+  return text.length<=80?forms[4]:undefined;
 }
 const skipEpisode=/别讲|不想听|不讲|不要|停止|先不|算了|取消|提醒|怎么|为什么|功能|什么是|是什么意思|不用讲|别再/;
 
@@ -63,7 +70,7 @@ class SkillBook {
     return [...this.data.custom,...builtins].map(s=>{
       const p=this.data.progress[s.id] || {done:0,failed:0,tries:0,recent:[]};
       const fixed=!!builtin(s.id);
-      return {...s,fixed,enabled:!this.readOnly && (fixed?!p.off:s.enabled),...p,level:rank(p.done)};
+      return {...s,fixed,enabled:!this.readOnly && (fixed?!p.off:s.enabled),...p};
     });
   }
   view() {
@@ -111,14 +118,14 @@ class SkillBook {
         p.pending=false;
         p.retry=action==='again';
         if(p.retry) p.failed++;
-        else { p.done++; p.preferredLength=p.lastLength; }
+        else { p.done++; p.preferredLength=p.lastLength; p.likedForm=p.lastForm; }
         note(p,p.retry?'你希望再练练':'你觉得有帮助');
       } else throw Error('这次操作已失效，请刷新技能本');
     });
   }
   command(text) {
     if(/^(?:孩子[，, ]*)?(?:你会哪些技能|你有什么技能|看看技能本|技能进度|你的技能)[？?！!。]?$/.test(text.trim())) {
-      const names=this.rows().filter(s=>s.enabled).map(s=>s.name+'（'+s.level+'）');
+      const names=this.rows().filter(s=>s.enabled).map(s=>s.name+(s.recent[0]?'（'+s.recent[0].label+'）':''));
       return (names.length?'技能本里有'+names.join('、')+'。':'技能暂时都关了。')+'在「小屋 → 技能本」里可以教我新做法。';
     }
     const draft=lesson(text);
@@ -164,7 +171,8 @@ class SkillBook {
       if(!score) continue;
       const guide=row.fixed?this.hint(row.id):row.guide;
       const tip=row.retry?'上次没做好，这次分小步，先确认关键细节。':
-        row.preferredLength?'上次对方认可的回复约'+row.preferredLength+'字，若合适可参考这个篇幅。':'';
+        row.preferredLength?'上次有帮助的回答约'+row.preferredLength+'字'+(row.likedForm?'，当时'+row.likedForm:'')+
+          '。篇幅和做法仅供参考，这次可以换一种。':'';
       found.push({id:row.id,score,guide,tip,serial:!!row.serial,chapter:row.chapter,
         practice:!row.fixed || ['writing','company'].includes(row.id)});
     }
@@ -196,6 +204,7 @@ class SkillBook {
         const p=progress(next,s.id);
         p.pending=true;
         p.tries++;
+        p.lastForm=formOf(reply.trim());
         p.lastLength=Math.min(2000,Math.max(10,Math.round(reply.trim().length/10)*10));
         note(p,'练习回复约 '+p.lastLength+' 字');
         if(s.serial && reply.trim().length>=40) {

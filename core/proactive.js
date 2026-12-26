@@ -6,32 +6,17 @@ const {canUse}=require('./comfort');
 const { subjectKey, drawingStopped, mayScheduleDrawing } = require('./image');
 const { Brain } = require('./brain');
 const { buildProactivePrompt, collectCues } = require('./prompt');
-const { localDateKey, recordedDate, inQuietHours, proactiveInterval } = require('./util');
+const { inQuietHours, proactiveInterval } = require('./util');
 
-function hasBeenAway(store, now, hours) {
-  const last = recordedDate(store.emotion.lastInteraction, now);
-  return !!last && now - last >= hours * 3600000;
+// 沿用旧开关。只响应本轮独处时的选择，离开时长本身不改变关系。
+function driftPlan(store, now = new Date(), observation) {
+  if(store.settings.moodDrift?.enabled===false || !observation?.text || !observation.feeling ||
+      Date.parse(observation.time)!==+now) return null;
+  return {mood:observation.feeling};
 }
 
-// 太久没说话会有点失落：48 小时起，每天最多 1 点，不低于 0
-function driftPlan(store, now = new Date()) {
-  const cfg = Object.assign({ enabled: true }, store.settings.moodDrift || {});
-  if (!cfg.enabled) return null;
-  if (!hasBeenAway(store, now, 48)) return null;
-  const today = localDateKey(now);
-  if (store.emotion.lastDriftDate === today) return null;
-  if (Number(store.emotion.intimacy) <= 0) return null;
-  return { drop: 1, today };
-}
-
-// 太久不理它会闹别扭：48 小时起。亲密度不扣（用户定过），只是"不太想主动"。
-// 你一开口就过去了（清理在 memory.js 的 addMessage 里）。
-function sulkPlan(store, now = new Date()) {
-  const cfg = Object.assign({ enabled: true }, store.settings.sulk || {});
-  if (!cfg.enabled) return null;
-  if (!hasBeenAway(store, now, 48)) return null;
-  if (store.emotion.sulkSince) return null; // 已经在别扭了
-  return { since: now.toISOString(), mood: '有点别扭' };
+function sulkPlan(store, now = new Date(), next) {
+  return next==='quiet' && store.settings.sulk?.enabled!==false ? {since:now.toISOString()} : null;
 }
 
 // 有话题时使用设置中的最短间隔。没有新内容时降低评估频率。
@@ -238,24 +223,6 @@ function stopDrawingWish(store, text, pinned, now = new Date(), workshop) {
   return found;
 }
 
-function updateLocalMood(store, now) {
-  // 太久不理它：先低落一点（纯本地，不花请求）。勿扰只是别吵，不代表关系冻结，所以放在勿扰判断之前
-  const drift = driftPlan(store, now);
-  if (drift) {
-    store.emotion.intimacy = Math.max(0, Number(store.emotion.intimacy) - drift.drop);
-    store.emotion.lastDriftDate = drift.today;
-    if (store.emotion.intimacy < 20) store.emotion.mood = '有点失落';
-    store.addEvent('drift', '好久没说话了，有点失落');
-  }
-  // 别扭：只在本地改心情与标记，不扣亲密度，也不多发消息
-  const sulk = sulkPlan(store, now);
-  if (sulk) {
-    store.emotion.sulkSince = sulk.since;
-    store.emotion.mood = sulk.mood;
-    store.addEvent('sulk', '好久没人理，有点别扭');
-  }
-}
-
 function repairClock(store, now) {
   let changed = false;
   const emotion = store.emotion;
@@ -280,13 +247,15 @@ function repairClock(store, now) {
   if (changed) store.saveEmotion();
 }
 
-function chooseSource(store, sources, hooks, now) {
-  // 一轮普通聊天与各个工具轮流执行。
+function chooseSource(store, sources, hooks, now, next, pending) {
+  // 只允许在已经通过设置检查的来源中选择。没有新意向时保留轮换，避免某项长期独占。
   sources.push(null);
-  const index = Math.max(0, Math.trunc(Number(store.emotion.proactiveSource) || 0)) % sources.length;
+  const preferred={chat:null,web:hooks.tryWebCue,file:hooks.tryFileCue,draw:hooks.tryDrawCue};
+  const which=sources.indexOf(preferred[next]);
+  const index=which>=0 ? which : Math.max(0, Math.trunc(Number(store.emotion.proactiveSource) || 0)) % sources.length;
   const selected = sources[index];
   const wish = selected && selected === hooks.tryDrawCue
-    ? pendingDrawing(store, now) || hooks.nextDrawingWish?.(now) : null;
+    ? pending || hooks.nextDrawingWish?.(now) : null;
   return {index, selected, wish};
 }
 
@@ -359,7 +328,6 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
       repairClock(store, now);
       if (typeof store.expirePromises === 'function') store.expirePromises(now);
       if (!store.settings.proactive) return '设置里的主动联系已关闭';
-      updateLocalMood(store, now);
       const lastTalk = store.emotion.lastInteraction;
       const unavailable = () => {
         if (store.locked) return '正在切换记忆';
@@ -374,17 +342,27 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
       if (blocked) return blocked;
       const minimumGap = proactiveGate(store, now, [true]);
       if (!minimumGap.ask) return minimumGap.why;
+      let next;
       if (hooks.live) {
-        try { await hooks.live(now,()=>!unavailable()); }
+        try { next=await hooks.live(now,()=>!unavailable()); }
         catch (err) { log('[生活] 本轮未记录：'+err.message); }
         const after=unavailable();
         if(after) return after;
       }
       const { recent, keyOf, priorTries, cues, sources } = proactiveChoices(store, hooks, now);
-      let source = store.skills?.invitation(now) || null;
+      const drawing=sources.includes(hooks.tryDrawCue);
+      const pending=drawing ? pendingDrawing(store,now) : null;
+      const wantsQuiet=sulkPlan(store,now,next);
+      // 暂停或被占用的旧图由绘画轮次重试，不能一直抢走下一次说话机会。
+      if(pending?.promise) next='draw';
+      else if(wantsQuiet) {
+        recordAttempt(store,now,null,priorTries);
+        return '这次想安静一会儿';
+      }
+      let source=(!next || next==='bedtime') ? store.skills?.invitation(now) : null;
       let wish = null;
       if (!source && sources.length) {
-        const choice = chooseSource(store, sources, hooks, now);
+        const choice = chooseSource(store,sources,hooks,now,next,pending);
         const {index, selected} = choice;
         wish = choice.wish;
         if (selected) {
@@ -393,6 +371,10 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
         }
         const blockedAfterTool = unavailable();
         if (blockedAfterTool) return blockedAfterTool;
+        if(wantsQuiet && !source) {
+          recordAttempt(store,now,null,priorTries);
+          return '这次想安静一会儿';
+        }
         if (source?.type === 'draw' && !(store.settings.image?.enabled && store.settings.image.autonomous)) return '自主画图已关闭';
         store.emotion.proactiveSource = (index + 1) % sources.length;
         const plainGap = proactiveGate(store, now, []);
@@ -430,8 +412,8 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
         const options = {canContinue,task:'proactive'};
         if (cue?.type === 'file') Object.assign(options,{providerId:store.settings.active,onlyPreferred:true});
         // 选题、查资料期间可能已经跨过整点或午夜，发请求时重新读取本机时间。
-        const tip=!source && store.skills?.hint('company');
-        const prompt=buildProactivePrompt(store,new Date(),list,options)+(tip?'\n'+tip:'');
+        if(!source) options.companyHint=store.skills?.hint('company');
+        const prompt=buildProactivePrompt(store,new Date(),list,options);
         const { reply } = await brain.chat([{ role:'user',content:prompt }],null,options);
         const blockedAfterReply = unavailable() || cueBlocked();
         if (blockedAfterReply) return blockedAfterReply;

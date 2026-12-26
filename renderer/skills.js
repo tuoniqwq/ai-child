@@ -53,7 +53,7 @@ const skillDesk=(()=>{
       serial.checked=!!skill.serial;
       const label=node('label','睡前连载 · 保存前情，晚上 20–23 点可以邀请我听','skill-tick');
       label.prepend(serial);
-      card.append(label,node('p','匹配时会把做法和连载前情发给聊天服务。请先去掉私人信息和不需要的指令。改写做法会重新计算熟练度。'));
+      card.append(label,node('p','匹配时会把做法和连载前情发给聊天服务。请先去掉私人信息和不需要的指令。改写后会重新记录练习。'));
       const controls=node('div','','workshop-row skill-tools');
       controls.append(button('检查并启用',()=>act('save',{id:skill.id,name:name.value,keys:keys.value,guide:guide.value,serial:serial.checked})),
         button('返回',()=>act('list')));
@@ -66,22 +66,16 @@ const skillDesk=(()=>{
       box.dataset.skill=row.id;
       const heading=node('div','','workshop-row');
       heading.append(node('strong',row.name),node('span',row.draft?'待确认':!row.enabled?'已暂停':
-        row.level+' · 完成 '+row.done+' 次','wish-status'));
+        row.recent[0]?.label || '还没试过','wish-status'));
       box.append(heading);
-      if(!row.draft) {
-        const progress=node('progress');
-        progress.max=row.done<1?1:row.done<5?5:20;
-        progress.value=Math.min(progress.max,row.done);
-        progress.setAttribute('aria-label',row.name+'熟练度');
-        box.append(progress);
-      }
       const details=node('details');
       details.open=row.draft;
       details.append(node('summary',row.fixed?row.keys.slice(0,3).join(' · '):'查看做法与记录'),
         node('p','触发词 · '+row.keys.join('、')),node('p',row.guide));
       if(row.serial) details.append(node('p',row.hasChapter?'睡前连载 · 已记下上一次的前情':'睡前连载 · 等待第一集'));
       if(row.retry) details.append(node('p','下次试试 · '+(row.retryText || '先确认关键细节，再分步尝试。'),'wish-status'));
-      if(row.tries || row.failed) details.append(node('p','练习回复 '+row.tries+' 次 · 还要练 '+row.failed+' 次'));
+      if(row.likedForm) details.append(node('p','上次觉得有帮助的回答用了「'+row.likedForm+'」。'));
+      if(row.done || row.tries || row.failed) details.append(node('p','完成或收到好评 '+row.done+' 次 · 练习回复 '+row.tries+' 次 · 还要练 '+row.failed+' 次'));
       for(const log of row.recent) details.append(node('p',log.day+'　'+log.label,'wish-progress'));
       box.append(details);
       const tools=node('div','','workshop-row skill-tools');
@@ -108,7 +102,7 @@ const skillDesk=(()=>{
       const templates=node('div','','workshop-row skill-tools');
       for(const sample of data.starters) templates.append(button(sample.name,()=>editor(sample)));
       picks.append(templates);
-      host.replaceChildren(bar,node('p','完成真实操作或收到「有帮助」才会升级。练习记录留在这台电脑，不随记忆包导出。','skill-quiet'),
+      host.replaceChildren(bar,node('p','这里记下最近的尝试。你可以告诉它哪次有帮助，下一次它也可以换个做法。记录留在这台电脑。','skill-quiet'),
         ...(data.starters.length?[picks]:[]),
         ...rows.filter(s=>!s.fixed).map(card),node('strong','已有的本领'),...rows.filter(s=>s.fixed).map(card));
     }

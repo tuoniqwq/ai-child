@@ -401,14 +401,41 @@ server.listen(0,'127.0.0.1',async()=>{try {
     for(const id of ['other','third']) settings.providers.push({...settings.providers[0],id,name:id,
       baseUrl:'http://127.0.0.1:'+server.address().port+'/'+id+'/v1'});
   }
-  if(auditMode==='skills') {
+  if(auditMode==='skills' || auditMode==='agency') {
     settings.proactive=false;settings.onboarded=true;settings.image.autonomous=false;
     settings.comfort={enabled:false};
+  }
+  if(auditMode==='agency') {
+    settings.comfort={enabled:true,flags:{room:true}};
+    settings.quiet={enabled:false};
+    save('emotion.json',{...read('emotion.json'),intimacy:37,mood:'好奇',lastInteraction:new Date(+now-6*86400000).toISOString(),
+      life:{focus:{id:'shelf',time:now.toISOString()}}});
+    save('skills.json',{version:1,custom:[],progress:{art:{done:20,failed:1,tries:0,recent:[{day:day(yesterday),label:'画作已保存'}]}}});
   }
   save('settings.json',settings);
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if(auditMode==='agency') {
+    w.showInactive();
+    const before=calls.length;
+    await js("$('btn-workshop').click();document.querySelector('[data-room=skills]').click();true");
+    await wait(()=>js("$('room-skills').querySelector('[data-skill=art]')?.textContent.includes('画作已保存')"));
+    assert.equal(await js("$('room-skills').querySelectorAll('progress').length"),0);
+    assert.doesNotMatch(await js("$('room-skills').textContent"),/熟练度|熟练 ·/);
+    await js("document.querySelector('[data-room=home]').click();true");
+    await wait(()=>js("$('room-coins').textContent.includes('35') && $('workshop-status').textContent.includes('书架')"));
+    await js("$('room-catalog').querySelector('button').click();true");
+    await wait(()=>js("$('room-coins').textContent.includes('23')"));
+    await js("$('room-choose').click();true");
+    await wait(()=>js("$('workshop-status').textContent.includes('还差 5')"));
+    assert.equal(read('workshop.json').room.items.length,1);
+    assert.equal(read('skills.json').progress.art.done,20);
+    assert.equal(read('emotion.json').intimacy,37);
+    assert.equal(read('emotion.json').mood,'好奇');
+    assert.equal(calls.length,before);
+    report.agency=true;server.close();return finish();
+  }
   if(auditMode==='skills') {
     w.showInactive();
     const act=(a,v)=>js('window.child.workshop.skills('+JSON.stringify(a)+','+JSON.stringify(v)+')');

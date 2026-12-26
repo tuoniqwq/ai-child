@@ -42,7 +42,7 @@ function buy(room, item) {
   return item.name;
 }
 
-function visitRoom(previous, action, value, now = new Date(), random = Math.random) {
+function visitRoom(previous, action, value, now = new Date(), random = Math.random, preference='') {
   const today = localDateKey(now);
   const room = previous ? { ...previous, items:previous.items.slice() } :
     { coins:35, lastVisit:today, lastChoice:'', autoBuy:false, items:[] };
@@ -64,15 +64,26 @@ function visitRoom(previous, action, value, now = new Date(), random = Math.rand
     message = other >= 0 ? '两件家具已经互换位置。' : '家具搬好啦。';
   } else if (action === 'auto') {
     room.autoBuy = value === true;
-    message = room.autoBuy ? '下次进房间时，它可以挑一件。当天已经挑过就等第二天。' : '已暂停自己添家具。';
+    message = room.autoBuy ? '每天可以自己挑一件，也可以把零钱攒起来。' : '已暂停自己添家具。';
   } else if (action !== 'visit' && action !== 'choose') {
     throw new Error('不认识这项房间操作');
   }
   const mayChoose = action === 'choose' || (action === 'visit' && room.autoBuy && room.lastChoice < today);
+  const desired=FURNITURE.find(item=>item.id===preference);
+  const wanted=desired && !room.items.some(item=>item.id===desired.id);
+  if(action==='visit' && !mayChoose) {
+    if(wanted) message='最近想添一件'+desired.name+'，需要 '+desired.price+' 个零钱。';
+    else if(preference==='save') message='最近想把零钱攒起来。';
+    if(message && !room.autoBuy) message+=' 自动购买已关闭。';
+  }
   if (mayChoose) {
     const options = pickFurniture(room);
-    if (options.length) {
-      const chosen = options[Math.floor(random() * options.length)];
+    if(preference && !wanted) {
+      message='暂时没有想添的家具，先攒着零钱。';
+    } else if(wanted && room.coins<desired.price) {
+      message='在攒钱买'+desired.name+'，还差 '+(desired.price-room.coins)+' 个零钱。';
+    } else if (options.length) {
+      const chosen = desired || options[Math.floor(random() * options.length)];
       const name = buy(room, chosen);
       if (room.lastChoice < today) room.lastChoice = today;
       message = '它给房间挑了一件' + name + '。';

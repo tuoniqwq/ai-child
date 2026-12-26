@@ -41,7 +41,9 @@ test('八种本领按需匹配，关闭后不计数，点名查询留在本机',
   assert.doesNotMatch(book.command('技能进度'),/画画/);
   book.update('on','art');
   for(let i=0;i<4;i++) book.result('art');
-  assert.equal(row(book,'art').level,'上手');
+  assert.equal(row(book,'art').done,5);
+  assert.doesNotMatch(book.command('技能进度'),/上手|熟练|初试/);
+  assert.match(book.command('技能进度'),/画作已保存/);
   assert.equal(row(book,'art').recent.length,3);
 });
 

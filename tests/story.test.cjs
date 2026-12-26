@@ -339,12 +339,18 @@ test('模拟天气和房间一致，自动布置每天一次，不花零钱',t=>
   change('settings',{key:'weather',value:'snow'});
   const old=home.state.room.items[0].slot,coins=home.state.room.coins;
   story.tick(home,now);
+  assert.equal(home.state.room.items[0].slot,old,'没有新打算时不随日期挪动家具');
+  store.emotion.life={focus:{id:'plant',place:'左墙',time:now.toISOString()}};
+  story.tick(home,now);
   const pos=home.state.room.items[0].slot;
   assert.notEqual(old,pos);
+  assert.equal(pos,1);
   story.tick(home,now);
   assert.equal(home.state.room.items[0].slot,pos);
   assert.equal(home.state.room.coins,coins);
+  home.furnishRoom('move',{id:'plant',slot:3},now);
   story.tick(home,later);
+  assert.equal(home.state.room.items[0].slot,3);
   assert.equal(home.state.room.coins,coins);
   assert.equal(home.furnishRoom('visit',null,later).room.coins,coins+8);
   assert.equal(roomWeather(now,store.story.weather),'snow');

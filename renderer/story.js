@@ -187,7 +187,7 @@ const storyDesk=(()=>{
     for(const [key,name] of Object.entries({season:'随季节变化',clear:'晴天',rain:'下雨',snow:'下雪'})) sky.add(new Option(name,key));
     sky.value=data.weather;
     sky.onchange=()=>run('settings',{key:'weather',value:sky.value});
-    wall.append(row('窗外 · 模拟天气',sky),row(toggle('每天自己挪一件家具','arrange'),toggle('桌面小动作','pet')));
+    wall.append(row('窗外 · 模拟天气',sky),row(toggle('每天可以挪一件家具','arrange'),toggle('桌面小动作','pet')));
     const g=await api.gallery();
     if(token!==revision || !active()) return;
     const list=[...g.originals,...g.editions.map(t=>({rel:t.image,title:t.note||'一起画的作品'}))];

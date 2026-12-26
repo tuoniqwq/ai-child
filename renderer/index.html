@@ -166,7 +166,7 @@
           <strong id="room-coins">房间零钱</strong>
           <button type="button" id="room-motion" class="mini" aria-pressed="false">走动</button>
           <button type="button" id="room-choose" class="mini">让它挑一件</button>
-          <label><input id="room-auto" type="checkbox">进房间时每天让它挑一件</label>
+          <label><input id="room-auto" type="checkbox">每日自选 · 可以买一件，也可以攒钱</label>
         </div>
         <div id="room-catalog" class="room-catalog" aria-label="家具"></div>
       </section>
@@ -470,7 +470,7 @@
         <label class="comfort-row"><span>兴趣与收藏<small>延续自己的兴趣，获准自主联网时收藏查到的资料。</small></span><input type="checkbox" data-extra="interest"></label>
         <label class="comfort-row"><span>性格成长<small>从多次聊天中整理有依据的新偏好和习惯。</small></span><input type="checkbox" data-extra="growth"></label>
         <label class="comfort-row"><span>梦境<small>晚上或次日上午记一次梦，与真实经历分开。</small></span><input type="checkbox" data-extra="dream"></label>
-        <label class="comfort-row"><span>房间自主生活<small>按作息在小屋活动。自动浇水可在「生活手记」单独开启，自动买家具需要打开「每日自选」。</small></span><input type="checkbox" data-extra="room"></label>
+        <label class="comfort-row"><span>房间自主生活<small>结合近况和作息选择活动。自动浇水在「生活手记」开启，买家具需要打开「每日自选」。</small></span><input type="checkbox" data-extra="room"></label>
         <h3>像素画与共创</h3>
         <label class="comfort-row"><span>精细画画<small>按模式画 20～50 笔，补上层次和细节。</small></span><input type="checkbox" data-extra="detail"></label>
         <label class="comfort-row"><span>画后检查<small>将新像素画交给看图服务检查，最多补画一次。</small></span><input type="checkbox" data-extra="review"></label>
@@ -671,11 +671,11 @@
         <input type="number" id="set-quiet-to" min="0" max="23">
       </div>
       <div class="field-row">
-        <label>太久不理它会有点失落</label>
+        <label>独处时根据经历更新心情</label>
         <input type="checkbox" id="set-mooddrift">
       </div>
       <div class="field-row">
-        <label>太久不理它会闹别扭（不扣亲密度）</label>
+        <label>主动选题前可以先独处一会儿</label>
         <input type="checkbox" id="set-sulk">
       </div>
       <div class="field-row">
@@ -686,7 +686,7 @@
         <label>语速</label>
         <input type="number" id="set-voice-rate" min="0.5" max="2" step="0.05">
       </div>
-      <p class="hint">失落：48 小时不理它，每天掉 1 点亲密度（不会低于 0）。别扭：48 小时起它就不太主动了，但不会扣亲密度，你一开口就过去了。朗读用 Windows 自带语音，句子不出本机；有些系统没装中文语音就不出声。</p>
+      <p class="hint">这两项分别配合陪伴增强的心情记录和主动选题使用。暂时没聊天不会扣亲密度。独处时定时提醒照常运行。朗读用 Windows 自带语音，句子不出本机；有些系统没装中文语音就不出声。</p>
 
       </details>
 

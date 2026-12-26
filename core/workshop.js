@@ -8,6 +8,8 @@ const { subjectKey, drawingStopped, mayScheduleDrawing, generatedImagePath, save
 const { storedImagePath } = require('./imagefs');
 const {backgroundRows} = require('./file-context');
 const { validRoom, visitRoom, plantView } = require('./room');
+const agency=require('./agency');
+const {enabled}=require('./comfort');
 const plans=require('./plan-state');
 
 const WORKSHOP_FILE = 'workshop.json';
@@ -193,7 +195,9 @@ class Workshop {
   }
 
   furnishRoom(action, value, now=new Date()) {
-    const result = visitRoom(this.state.room, action, value, now);
+    const preference=agency.focus(this.store,now) ||
+      (action==='visit' && this.state.room?.autoBuy && enabled(this.store,'room')?'save':'');
+    const result = visitRoom(this.state.room, action, value, now,Math.random,preference);
     if(action==='peek') return result;
     const previous=this.state.room?.items.length || 0;
     if(result.room.items.length>previous) result.room.items.at(-1).acquired=now.toISOString();

@@ -107,7 +107,6 @@
 #room-skills .wish-status { font-variant-numeric:tabular-nums; }
 #room-skills p { margin:0; line-height:1.6; }
 #room-skills .skill-quiet { color:#adb3c9; }
-#room-skills progress { width:100%; height:5px; accent-color:#f2c98a; }
 #room-living { font-size: 13px; line-height: 1.65; color: #c7cce0; }
 .day-cover {
   display: flex; gap: 15px; align-items: center; padding: 15px 16px;

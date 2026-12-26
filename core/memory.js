@@ -49,8 +49,8 @@ const DEFAULT_SETTINGS = {
   avatar: { enabled: true, side: 'right', size: 160, expressionMode: 'keyword' }, // 聊天窗内的形象（expressionMode：keyword=关键词 / api=模型判断）
   pet: { enabled: false, size: 160 },                  // 桌面小人（尺寸 120/160/200/280，位置拖动后记住）
   quiet: { enabled: false, from: 23, to: 8 }, // 勿扰时段（不主动找你，不弹通知）
-  moodDrift: { enabled: true },    // 太久不理它会慢慢失落
-  sulk: { enabled: true },         // 太久不理它会闹别扭（不扣亲密度，只是不太主动）
+  moodDrift: { enabled: true },    // 独处时从实际经历更新心情
+  sulk: { enabled: true },         // 沿用旧字段，允许主动选题时选择独处
   voice: { enabled: false, rate: 1.05 }, // 朗读：用系统自带语音，离线，不出网
   onboarded: false,                // 第一次打开的三步引导看过没有
   warnedPlaintext: false,          // 已经提示过"钥匙将以明文保存"（只在第一次提示）
@@ -881,7 +881,7 @@ class MemoryStore {
       this.emotion.totalMessages++;
       this.emotion.lastInteraction = item.time;
       this.history.userProgress = {id:item.archiveId, count:this.emotion.totalMessages};
-      // 你一开口，别扭就过去了（亲密度本来也没扣，见 proactive.js 的 sulkPlan）
+      // 兼容旧存档中的别扭标记。
       this._clearSulk();
     }
     // 连续消息暂留在近期记录并随每条消息落盘，最多多留 15 条再合并归档。

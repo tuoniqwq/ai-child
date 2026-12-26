@@ -1314,8 +1314,9 @@ app.whenReady().then(() => {
   }, console.log, {
     live:async(now,allowed) => {
       const interest=store.emotion.life?.interest;
-      await life.reflectLife(store,brain,now,allowed);
+      const next=await life.reflectLife(store,brain,now,allowed);
       if(interest!==store.emotion.life?.interest && windowOpen()) win.webContents.send('child-living-changed');
+      return next;
     },
     planContact:life.planContact,
     tryDrawCue: drawing.tryAutonomousDraw, tryWebCue: now=>web.tryAutonomousWeb(now,story.research(workshop)),
