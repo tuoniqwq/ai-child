@@ -42,6 +42,7 @@
     try {
       if (name === 'wishes') await refreshWishes(turn);
       if (name === 'living') await journal.showLife(()=>currentTab(turn,name));
+      if (name === 'skills') await skillDesk.open(()=>currentTab(turn,name));
       if (name === 'story') await storyDesk.open(()=>currentTab(turn,name));
       if (name === 'plant') {
         const plant = await api.plant();

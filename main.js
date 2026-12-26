@@ -1070,6 +1070,7 @@ function registerImageIPC() {
 }
 
 function registerWorkshopIPC(paintTogether) {
+  require('./ipc/skills')({handleIPC,store,showOpen,askBox});
   require('./ipc/story')({handleIPC,workshop,store,brain,showOpen,showSave,askBox,fileReadSettings,nativeImage});
   handleIPC('workshop-wishes', () => workshop.getWishes());
   handleIPC('workshop-pin', (_event, id) => workshop.pin(id));
@@ -1191,6 +1192,7 @@ app.whenReady().then(() => {
   const dir = dataDir();
   store = new MemoryStore(dir);
   workshop = new Workshop(store);
+  store.skills = new (require('./core/skills').SkillBook)(store);
   workshop.onPlansChanged=()=>sendVisible('child-living-changed');
   artworks = artworkIndex(store, () => workshop.state.editions);
   const backfill = setTimeout(() => artworks.backfill(),15000);

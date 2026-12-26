@@ -381,9 +381,9 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
         if(after) return after;
       }
       const { recent, keyOf, priorTries, cues, sources } = proactiveChoices(store, hooks, now);
-      let source = null;
+      let source = store.skills?.invitation(now) || null;
       let wish = null;
-      if (sources.length) {
+      if (!source && sources.length) {
         const choice = chooseSource(store, sources, hooks, now);
         const {index, selected} = choice;
         wish = choice.wish;
@@ -415,7 +415,10 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
       recordAttempt(store, now, cue, priorTries);
       let message;
       let reason;
-      if (cue?.type === 'draw') {
+      if (cue?.type === 'bedtime') {
+        message=cue.text;
+        reason='睡前故事邀请';
+      } else if (cue?.type === 'draw') {
         message = cue.text;
         reason = '自己画了一张';
       } else {
@@ -427,7 +430,8 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
         const options = {canContinue,task:'proactive'};
         if (cue?.type === 'file') Object.assign(options,{providerId:store.settings.active,onlyPreferred:true});
         // 选题、查资料期间可能已经跨过整点或午夜，发请求时重新读取本机时间。
-        const prompt=buildProactivePrompt(store,new Date(),list,options);
+        const tip=!source && store.skills?.hint('company');
+        const prompt=buildProactivePrompt(store,new Date(),list,options)+(tip?'\n'+tip:'');
         const { reply } = await brain.chat([{ role:'user',content:prompt }],null,options);
         const blockedAfterReply = unavailable() || cueBlocked();
         if (blockedAfterReply) return blockedAfterReply;
@@ -438,6 +442,8 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
         }
       }
       if (await deliver(message, cue) === false) return '本轮还没有投递成功';
+      if(cue?.type==='bedtime') store.skills?.invited(now);
+      else if(!source) store.skills?.result('company');
       rememberDelivery(store,cue,wish,recent,keyOf,message,reason,saveDeliveryState);
       log('[冒泡] 已发送' + (cue?.type === 'draw' ? '图片' : '文字'));
     } catch (e) {

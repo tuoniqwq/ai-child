@@ -163,8 +163,10 @@ function createWeb({ store, brain, askBox, notifyNote }) {
       const intent = suggested || await webIntent(text, allowed, options.signal);
       if (!intent || !canContinue()) return null;
       const got = await gatherWeb(intent, options, allowed);
-      if (!got || !canContinue()) return null;
+      if (!canContinue()) return null;
+      if (!got) { store.skills?.result('web',false); return null; }
       const sec = buildWebSection(got);
+      store.skills?.result('web',!!sec);
       if (!sec) notifyNote('查到了结果，但没有能用的内容');
       return sec;
     }, request);

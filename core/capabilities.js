@@ -71,6 +71,8 @@ function capabilityLines(store,now,{question=false,text='',vision=false,proactiv
   if (question) lines.push('仅询问能力，本轮没执行操作。只聊问到的事，笼统问时举两三个生活例子，不照念设置。');
   lines.push('开关只表示许可。以本轮结果为准，不凭旧聊天声称已操作、看过内容或功能损坏。');
   const general=/功能|能力|本事|技能|工具|会什么|能做什么|能干嘛/.test(text);
+  if(store.skills && (general || /技能本|连载|教你/.test(text)))
+    lines.push('小屋的「技能本」可教新做法、导入文字、评价和暂停。说“教你一个技能：名称，做法”只生成草稿，需本人确认启用。问“你会哪些技能”能查进度。');
   if (general || /主动|自己(?:画|上网)|找我聊天/.test(text)) {
     lines.push('主动联系最短间隔'+proactiveInterval(s)+'分钟，勿扰时不发，不保证到点就发。');
   }

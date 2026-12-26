@@ -65,6 +65,11 @@ const server=http.createServer((req,res)=>{
     calls.push({draw,image,pixel,max:body.max_tokens,...(['review-047','review-051'].includes(auditMode)?{route:req.url}:{})});
     if (pixel) pixelPrompts.push(body.messages[0].content);
     const send=()=>{
+      if(auditMode==='skills') {
+        res.writeHead(200,{'Content-Type':'application/json'});
+        res.end(JSON.stringify({choices:[{message:{content:'小鹿阿禾沿着溪边找到一枚蓝色的扣子。她正想把它缝回外套，扣子忽然轻轻响了两下。远处有人在敲门。'}}],usage:{total_tokens:93}}));
+        return;
+      }
       if(auditMode==='priority') {
         const id=req.url.startsWith('/other/')?'other':req.url.startsWith('/third/')?'third':'test';
         calls.at(-1).provider=id;
@@ -396,10 +401,66 @@ server.listen(0,'127.0.0.1',async()=>{try {
     for(const id of ['other','third']) settings.providers.push({...settings.providers[0],id,name:id,
       baseUrl:'http://127.0.0.1:'+server.address().port+'/'+id+'/v1'});
   }
+  if(auditMode==='skills') {
+    settings.proactive=false;settings.onboarded=true;settings.image.autonomous=false;
+    settings.comfort={enabled:false};
+  }
   save('settings.json',settings);
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if(auditMode==='skills') {
+    w.showInactive();
+    const act=(a,v)=>js('window.child.workshop.skills('+JSON.stringify(a)+','+JSON.stringify(v)+')');
+    const say=t=>js('window.child.sendMessage('+JSON.stringify(t)+')');
+    const hit=t=>js("Array.from($('room-skills').querySelectorAll('button')).find(b=>b.textContent==="+JSON.stringify(t)+").click();true");
+    const count=calls.length;
+    assert.ok((await say('孩子，以后每天晚上睡觉前，给妈妈讲一个连续的小故事')).ok);
+    assert.equal(calls.length,count);
+    const draft=(await act('list')).rows[0];
+    assert.ok(draft.serial && draft.draft && !draft.enabled);
+    await js("$('btn-workshop').click();document.querySelector('[data-room=skills]').click();true");
+    await wait(()=>js("$('room-skills').querySelectorAll('[data-skill]').length===9"));
+    assert.ok(await js("$('room-skills').scrollWidth<=$('room-skills').clientWidth+1"));
+    await hit('检查草稿');
+    dialog.showMessageBox=async()=>({response:0});
+    assert.equal(await act('save',draft),null);
+    assert.ok((await act('list')).rows[0].draft);
+    dialog.showMessageBox=async()=>({response:1});
+    await hit('检查并启用');
+    await wait(async()=>(await act('list')).rows[0].enabled);
+    assert.equal(calls.length,count);
+    assert.ok((await say('讲个故事')).ok);
+    assert.match(JSON.stringify(lastRequest),/延续前情和人物/);
+    assert.doesNotMatch(JSON.stringify(lastRequest),/以后每天晚上睡觉前/);
+    assert.ok((await act('list')).rows[0].hasChapter);
+    assert.ok((await say('接着讲')).ok);
+    const notes=lastRequest.messages.find(m=>m.content.startsWith('技能本参考资料'));
+    assert.equal(notes.role,'user');
+    assert.match(notes.content,/前情.*小鹿阿禾/);
+    assert.equal(lastRequest.messages.at(-1).role,'user');
+    assert.equal((await act('good',draft.id)).rows[0].done,1);
+    await act('off',draft.id);
+    assert.ok((await say('接着讲')).ok);
+    assert.doesNotMatch(JSON.stringify(lastRequest),/延续前情和人物/);
+    await act('forget',draft.id);
+    assert.ok(!(await act('list')).rows[0].hasChapter);
+    const file=path.join(base,'sample.md');
+    fs.writeFileSync(file,'---\nname: 星星讲解\ntriggers: 数星星\n---\n先讲猎户座。<img src=x onerror=alert(1)>');
+    dialog.showOpenDialog=async()=>({filePaths:[file],canceled:false});
+    await hit('导入 SKILL.md');
+    await wait(()=>js("$('room-skills').querySelector('textarea')?.value.includes('猎户座')"));
+    assert.equal((await act('list')).rows.length,9);
+    assert.equal(await js("$('room-skills').querySelectorAll('img').length"),0);
+    await hit('检查并启用');
+    await wait(async()=>(await act('list')).rows.length===10);
+    assert.ok((await say('我们来数星星')).ok);
+    assert.match(JSON.stringify(lastRequest),/先讲猎户座/);
+    assert.ok((await say('今天挺高兴')).ok);
+    assert.doesNotMatch(JSON.stringify(lastRequest),/先讲猎户座/);
+    assert.equal((await act('delete',draft.id)).rows.length,9);
+    report.skills=true;server.close();return finish();
+  }
   if(auditMode==='priority') {
     w.showInactive();
     const rows=()=>js("Array.from($('priority-list').children,n=>n.dataset.id)");

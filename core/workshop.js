@@ -198,7 +198,9 @@ class Workshop {
     const previous=this.state.room?.items.length || 0;
     if(result.room.items.length>previous) result.room.items.at(-1).acquired=now.toISOString();
     if (JSON.stringify(this.state.room) !== JSON.stringify(result.room)) {
+      const changed=JSON.stringify(this.state.room?.items || [])!==JSON.stringify(result.room.items);
       this.commit({ ...this.state, room:result.room });
+      if(changed) this.store.skills?.result('room');
     }
     return result;
   }

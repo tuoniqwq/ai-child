@@ -93,6 +93,21 @@
 #room-story .workshop-row {font-size:13px;}
 #room-story .wish-card > div:not(.workshop-row) > input {margin:10px 0; width:100%;}
 .wish-card .wish-progress { color: #a2b7ce; font-size: 12px; }
+#room-skills { display:grid; gap:9px; grid-template-columns:minmax(0,1fr); }
+#room-skills.hidden { display:none; }
+#room-skills .wish-card { display:grid; gap:8px; min-width:0; overflow-wrap:anywhere; }
+#room-skills .skill-tools { justify-content:flex-start; gap:6px; }
+#room-skills summary { cursor:pointer; color:#c6cce1; font-size:13px; }
+#room-skills label { display:grid; gap:6px; color:#d5daec; }
+#room-skills input:not([type=checkbox]), #room-skills textarea {
+  width:100%; min-width:0; box-sizing:border-box; font:inherit; padding:8px; resize:vertical;
+  color:#e3e4ee; background:#191b28; border:1px solid #4a4a63; border-radius:7px;
+}
+#room-skills .skill-tick { display:flex; align-items:center; }
+#room-skills .wish-status { font-variant-numeric:tabular-nums; }
+#room-skills p { margin:0; line-height:1.6; }
+#room-skills .skill-quiet { color:#adb3c9; }
+#room-skills progress { width:100%; height:5px; accent-color:#f2c98a; }
 #room-living { font-size: 13px; line-height: 1.65; color: #c7cce0; }
 .day-cover {
   display: flex; gap: 15px; align-items: center; padding: 15px 16px;

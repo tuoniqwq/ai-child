@@ -56,6 +56,7 @@ function createChatInput({
           return;
         }
         store.addReminder(r);
+        store.skills?.result('time');
         remindersChanged();
         notifyNote(`记下了：${r.text}（${new Date(r.dueAt).toLocaleString('zh-CN')}）`);
       }).catch(err => notifyNote('提醒未保存：' + err.message));
@@ -94,7 +95,11 @@ function createChatInput({
         const item=store.addReminder(timed);
         if (timed.askTime) context.pendingTodoId=item.id;
       }
-    } catch (err) { return '提醒没有保存：'+err.message; }
+    } catch (err) {
+      store.skills?.result('time',false);
+      return '提醒没有保存：'+err.message;
+    }
+    if(!timed.askTime && (timed.dueAt || timed.items?.some(t=>t.dueAt))) store.skills?.result('time');
     if (timed.updateId) delete context.pendingTodoId;
     remindersChanged();
     return reminderReply(timed);
@@ -160,6 +165,10 @@ function createChatInput({
   async function prepareMedia(payload, { original, clean, withImage, code }) {
     const imgCfg = imageCfg();
     if(code) return {localOnly:true,fileReply:code.reply,imgCfg};
+    if(!withImage && !payload?.file && !payload?.artworkRef) {
+      const reply=store.skills?.command(original);
+      if(reply) return {localOnly:true,skillReply:reply,imgCfg};
+    }
     if(!withImage && !payload?.file) {
       const request=replayRequest(original,payload?.artworkRef || '');
       if(request) return {localOnly:true,replay:await replayArtwork(store,request,nativeImage),imgCfg};
@@ -207,6 +216,7 @@ function createChatInput({
   }
 
   async function routeTurn(payload, { clean, withImage }, media) {
+    if(media.skillReply) return {localReply:media.skillReply,localProvider:'本机技能本',hasAttachment:false,directDraw:false};
     if(media.replay) return {localReply:media.replay.reply,localProvider:'本机画册',replay:media.replay,
       hasAttachment:false,directDraw:false};
     const {capabilityQuestion}=media;

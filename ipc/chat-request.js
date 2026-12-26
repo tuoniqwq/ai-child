@@ -158,8 +158,14 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
       try { await enhanceChat(request,turn,webSections); }
       catch (err) { console.log('[陪伴] 沿用普通聊天：'+err.message); }
     }
+    // 工具选择、授权、联网和增强都已结束。只给普通文字回复附上本轮的做法。
+    if(store.skills && !drawn && !turn.artwork && !turn.withImage && !turn.hasAttachment &&
+        !turn.capabilityQuestion && !turn.userItem.localOnly && !turn.decision?.unavailable) {
+      store.skills.attach(request,turn.clean,!!webSections.length);
+    }
     const canContinue = request.options.canContinue;
-    request.options.canContinue = () => canContinue() && scope === retryScope(context);
+    request.options.canContinue = () => canContinue() && scope === retryScope(context) &&
+      (!request.skills || store.skills.current(request.skills));
     return request;
   }
 

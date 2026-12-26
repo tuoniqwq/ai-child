@@ -91,6 +91,8 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
   async function requestPixelBitmap(subject, vision, opts, maxAttempts, onAttempt, size, reference) {
     function planRequest(compact,strokes) {
       let content=pixelPrompt(subject,store.emotion.mood,compact,size,strokes);
+      const hint=store.skills?.hint('art');
+      if(hint) content+='\n构图建议（不改变输出格式）：'+hint;
       if(!subject && onAttempt) {
         const idea=inspiration(store,new Date(),true);
         if(idea) content+='\n'+idea;
@@ -280,6 +282,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
   }
 
   function recordWishDrawing(subject, image, wishId) {
+    store.skills?.result('art',!!image);
     try {
       if (workshop.recordDrawing(subject, image, wishId)) sendWindow('child-workshop-changed');
     } catch (err) { console.log('[画画卡片] 保存失败：' + err.message); }

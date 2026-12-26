@@ -499,6 +499,7 @@ class Brain {
       // 正常收尾：把还留在缓冲里的短内容推给界面
       if (stream && !flushing && pre) { if (onDelta) onDelta(pre); }
 
+      opts.onFitted?.(fitted);
       opts.reportRequest?.({
         totalChars:promptChars, windowMessages:body.messages.filter(message => message.role !== 'system').length,
         contextTokens:ctx, model:body.model,
