@@ -195,8 +195,8 @@ class Workshop {
   }
 
   furnishRoom(action, value, now=new Date()) {
-    const preference=agency.focus(this.store,now) ||
-      (action==='visit' && this.state.room?.autoBuy && enabled(this.store,'room')?'save':'');
+    const preference=action==='choose' || action==='visit' ? agency.focus(this.store,now) ||
+      (action==='visit' && this.state.room?.autoBuy && enabled(this.store,'room')?'save':'') : '';
     const result = visitRoom(this.state.room, action, value, now,Math.random,preference);
     if(action==='peek') return result;
     const previous=this.state.room?.items.length || 0;

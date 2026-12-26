@@ -3,6 +3,7 @@
 const {backgroundRows} = require('./file-context');
 const {reminisce}=require('./life-links');
 const {canUse}=require('./comfort');
+const agency=require('./agency');
 const { subjectKey, drawingStopped, mayScheduleDrawing } = require('./image');
 const { Brain } = require('./brain');
 const { buildProactivePrompt, collectCues } = require('./prompt');
@@ -158,10 +159,11 @@ function proactiveChoices(store, hooks, now) {
   candidates.push(...topics.filter(topic => !tried.has(topic.id) && !seen.has('topic:' + topic.text)));
   const cues = candidates.filter(c => !seen.has(keyOf(c)));
   const sources = [];
-  if (hooks.tryWebCue && store.settings.web?.enabled && store.settings.web.autonomous) sources.push(hooks.tryWebCue);
-  if (hooks.tryFileCue && store.settings.fileAccess?.enabled && store.settings.fileAccess.autonomousDirs?.length) sources.push(hooks.tryFileCue);
-  if (hooks.tryDrawCue && store.settings.image?.enabled && store.settings.image.autonomous) sources.push(hooks.tryDrawCue);
-  return { recent, keyOf, priorTries, cues, sources };
+  const available=agency.tools(store,now);
+  if (hooks.tryWebCue && available.web) sources.push(hooks.tryWebCue);
+  if (hooks.tryFileCue && available.file) sources.push(hooks.tryFileCue);
+  if (hooks.tryDrawCue && available.draw) sources.push(hooks.tryDrawCue);
+  return { recent, keyOf, priorTries, cues, sources, generate:available.generate };
 }
 
 // 只停止这次指令以前的画题，之后新提的同名愿望仍可执行。
@@ -323,15 +325,17 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
     if (running) return '已经在评估了';
     running = true;
     try {
-      const now = new Date();
+      let now = new Date();
       for (const method of [...pendingSaves]) saveDeliveryState(method);
       repairClock(store, now);
       if (typeof store.expirePromises === 'function') store.expirePromises(now);
       if (!store.settings.proactive) return '设置里的主动联系已关闭';
       const lastTalk = store.emotion.lastInteraction;
+      const settings=store.settings;
       const unavailable = () => {
         if (store.locked) return '正在切换记忆';
         if (stopped || !store.settings.proactive) return '主动联系已关闭';
+        if (store.settings!==settings) return '设置已改变，等下一轮再试';
         if (Date.parse(store.emotion.contactPausedUntil)>Date.now()) return '你暂时不想被打扰';
         if (inQuietHours(store.settings.quiet)) return '目前是勿扰时段';
         if (store.emotion.lastInteraction !== lastTalk) return '刚收到你的消息';
@@ -348,10 +352,17 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
         catch (err) { log('[生活] 本轮未记录：'+err.message); }
         const after=unavailable();
         if(after) return after;
+        now=new Date();
       }
-      const { recent, keyOf, priorTries, cues, sources } = proactiveChoices(store, hooks, now);
+      const { recent, keyOf, priorTries, cues, sources, generate } = proactiveChoices(store, hooks, now);
       const drawing=sources.includes(hooks.tryDrawCue);
-      const pending=drawing ? pendingDrawing(store,now) : null;
+      let pending=drawing ? pendingDrawing(store,now) : null;
+      if(pending?.promise && !generate) {
+        const paused=Array.isArray(store.emotion.pausedDrawings)?store.emotion.pausedDrawings:[];
+        const queued=[store.emotion.undeliveredDrawing,...paused];
+        if(!queued.some(d=>d && subjectKey(d.subject)===subjectKey(pending.subject) &&
+          !drawingStopped(store,d.subject,d.started,now))) pending=null;
+      }
       const wantsQuiet=sulkPlan(store,now,next);
       // 暂停或被占用的旧图由绘画轮次重试，不能一直抢走下一次说话机会。
       if(pending?.promise) next='draw';
@@ -366,7 +377,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
         const {index, selected} = choice;
         wish = choice.wish;
         if (selected) {
-          try { source = await selected(now, wish?.subject || '',wish?.time); }
+          try { source = await selected(now, wish?.subject || '',wish?.time,!!wish?.promise); }
           catch { log('[冒泡] 本轮工具不可用，继续尝试文字聊天'); }
         }
         const blockedAfterTool = unavailable();

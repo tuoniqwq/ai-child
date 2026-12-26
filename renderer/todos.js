@@ -1,5 +1,5 @@
 // 待办列表和聊天里的提醒卡片共用完成操作。只在卡片还显示时保留它的引用。
-function createTodoView({ $, messagesEl, addBubble, fmtTime, friendlyError, openModal, closeModal, trimBubbles, scrollBottom, dismissReminder }) {
+function createTodoView({ $, messagesEl, addBubble, fmtTime, friendlyError, openModal, closeModal, trimBubbles, scrollBottom, dismissReminder, earlyReminders }) {
   const cards = new Map();
   const list = $('todos-list');
   const displayFields = ['text', 'done', 'dueAt', 'targetDate', 'cancelled', 'deliveredAt', 'overdue'];
@@ -30,7 +30,11 @@ function createTodoView({ $, messagesEl, addBubble, fmtTime, friendlyError, open
     button.textContent = item.cancelled ? '已取消' : '已改期';
   }
   window.child.onTodosChanged(item => {
-    if (item) retireCard(item);
+    if (item) {
+      const pending=earlyReminders.get(item.id);
+      if(pending && (item.cancelled || pending.dueAt!==item.dueAt)) earlyReminders.delete(item.id);
+      retireCard(item);
+    }
     scheduleRefresh();
   });
 

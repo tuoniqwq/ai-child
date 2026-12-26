@@ -1783,7 +1783,7 @@ function speak(text) {
 // ============ 待办 / 提醒 ============
 
 const { openTodos, refreshTodos, todoRow, appendReminder, forgetReminder } = createTodoView({
-  $, messagesEl, addBubble, fmtTime, friendlyError, openModal, closeModal, trimBubbles, scrollBottom, dismissReminder
+  $, messagesEl, addBubble, fmtTime, friendlyError, openModal, closeModal, trimBubbles, scrollBottom, dismissReminder, earlyReminders
 });
 
 window.child.onReminder(r => {

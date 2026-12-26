@@ -307,7 +307,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
   }
 
   // 暂停只影响对应的画题。另一张成稿需要暂存时，原画仍在待发列表里。
-  function pendingArtwork(now) {
+  function pendingArtwork(now,requiredSubject) {
     const emotion = store.emotion;
     const paused = Array.isArray(emotion.pausedDrawings) ? emotion.pausedDrawings : [];
     const queue = [emotion.undeliveredDrawing,...paused].filter(Boolean);
@@ -326,7 +326,10 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
         return true;
       }
     });
-    const index = kept.findIndex(item=>!deferred.has(item) && !require('../core/plan-state').blocked(store.story?.plans.find(p=>p.id===item.wishId),now) && !drawingStopped(store,item.subject,item.started,now));
+    const index = kept.findIndex(item=>!deferred.has(item) &&
+      (!requiredSubject || subjectKey(item.subject)===subjectKey(requiredSubject)) &&
+      !require('../core/plan-state').blocked(store.story?.plans.find(p=>p.id===item.wishId),now) &&
+      !drawingStopped(store,item.subject,item.started,now));
     if (index>0) kept.unshift(...kept.splice(index,1));
     if (index>0 || kept.length!==queue.length || kept[0]!==emotion.undeliveredDrawing || emotion.pausedDrawings && !Array.isArray(emotion.pausedDrawings)) {
       emotion.undeliveredDrawing=kept[0];
@@ -336,11 +339,11 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     return index<0 ? null : kept[0];
   }
 
-  async function tryAutonomousDraw(now, subject = '', wishTime) {
+  async function tryAutonomousDraw(now, subject = '', wishTime, promised=false) {
     const cfg = imageCfg();
     if (!cfg.enabled || !cfg.autonomous || cfg.maxPerDay <= 0) return null;
     if (inQuietHours(store.settings.quiet, now)) return null;
-    const pending = pendingArtwork(now);
+    const pending = pendingArtwork(now,promised?subject:'');
     if (pending) return {type:'draw',text:pending.caption,drawn:pending};
     if(subject && !mayScheduleDrawing(store,subject,wishTime,now)) return null;
     // 暂停之前的成稿不能挡住之后新产生的同名愿望。

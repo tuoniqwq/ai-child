@@ -2,6 +2,26 @@
 
 const {enabled,canUse}=require('./comfort');
 const {FURNITURE,SLOTS}=require('./room');
+const {localDateKey}=require('./util');
+const {cfgOf:imageConfig,mayScheduleDrawing}=require('./image');
+const {cfgOf:webConfig}=require('./web');
+
+// 选题和实际调度共享当天的可用范围。已画好的图不需要再花一次生成额度。
+function tools(store,now) {
+  const {settings,emotion}=store;
+  const image=imageConfig(settings.image);
+  const web=webConfig(settings.web);
+  const day=localDateKey(now);
+  const used=item=>item?.date===day?Number(item.count)||0:0;
+  const queued=emotion.undeliveredDrawing || (Array.isArray(emotion.pausedDrawings) && emotion.pausedDrawings.length);
+  const drawing=image.enabled && image.autonomous && image.maxPerDay>0;
+  const generate=drawing && used(emotion.drawAutonomous)<image.maxPerDay;
+  return {
+    generate,draw:generate || (drawing && !!queued),
+    web:web.enabled && web.autonomous && used(emotion.webAutonomous)<web.maxAutonomousPerDay,
+    file:!!(settings.fileAccess?.enabled && settings.fileAccess.autonomousDirs?.length)
+  };
+}
 
 // 独处记录只能选择已经开放的活动，不能指定网址、路径、画题或执行参数。
 const activities={
@@ -17,9 +37,8 @@ function questions(store,due,now) {
   if(canUse(store,'outreach')) {
     choices.push('chat');
     if(settings.sulk?.enabled!==false) choices.push('quiet');
-    if(settings.image?.enabled && settings.image.autonomous) choices.push('draw');
-    if(settings.web?.enabled && settings.web.autonomous) choices.push('web');
-    if(settings.fileAccess?.enabled && settings.fileAccess.autonomousDirs?.length) choices.push('file');
+    const available=tools(store,now);
+    for(const key of ['draw','web','file']) if(available[key]) choices.push(key);
     if(store.skills?.invitation(now)) choices.push('bedtime');
     fields.next='只为这一次选一项 '+choices.join('/')+'，结合你自己的念头。'+
       (choices.includes('quiet')?'quiet 表示想独处。':'')+
@@ -74,9 +93,11 @@ function focus(store,now) {
   const pref=preference(store,now);
   if(pref) return pref.id;
   if(!enabled(store,'room')) return '';
-  if(store.workshopWishes?.some(w=>w.status==='waiting' && !w.cancelledAt && !(w.pausedUntil>+now))) return 'table';
-  if(store.story?.book && store.story?.goal?.kind==='reading' && !store.story.goal.paused) return 'shelf';
+  if(store.workshopWishes?.some(w=>w.status==='waiting' && !w.cancelledAt && !(w.pausedUntil>+now) &&
+    mayScheduleDrawing(store,w.subject,w.time,now))) return 'table';
+  const goal=store.story?.goal;
+  if(store.story?.book && goal?.kind==='reading' && !goal.paused && goal.days?.length<goal.target) return 'shelf';
   return '';
 }
 
-module.exports={questions,interpret,focus,preference,roomNote};
+module.exports={questions,interpret,focus,preference,roomNote,tools};

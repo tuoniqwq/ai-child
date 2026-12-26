@@ -13,6 +13,7 @@ function valid(data) {
   const ids=new Set(builtins.map(s=>s.id));
   for(const s of data.custom) {
     if(!/^user-[a-f0-9-]{36}$/.test(s?.id) || ids.has(s.id) || !Array.isArray(s.keys) ||
+       s.keys.some(k=>typeof k!=='string' || !k.trim()) ||
        typeof s.enabled!=='boolean' || typeof s.serial!=='boolean' || typeof s.draft!=='boolean' ||
        (s.enabled && s.draft) || (s.chapter!=null && (typeof s.chapter!=='string' || s.chapter.length>500))) return false;
     try { fields(s); } catch { return false; }
@@ -41,7 +42,12 @@ function formOf(text) {
   if(text.includes('\n')) return forms[0];
   return text.length<=80?forms[4]:undefined;
 }
-const skipEpisode=/别讲|不想听|不讲|不要|停止|先不|算了|取消|提醒|怎么|为什么|功能|什么是|是什么意思|不用讲|别再/;
+const declineStory=/(?:别|不想|不用|不必|不需要|不要|不)(?:再|继续|给我|接着)*(?:听|讲|说故事)|(?:不要|停止|取消|暂停)(?:今晚的|今天的)?(?:睡前故事|连载)|先不|算了|别再/;
+const skipEpisode=/提醒|怎么|为什么|功能|什么是|是什么意思|开关|设置|(?:上次|昨天|之前|刚才).{0,12}(?:讲了什么|讲到哪|讲的什么)|(?:打开|关闭|暂停|删除|清除).{0,8}(?:连载|故事)/;
+function chapterExcerpt(reply) {
+  const text=reply.trim();
+  return text.length<=480?text:text.slice(0,150)+'…'+text.slice(-320);
+}
 
 class SkillBook {
   constructor(store) {
@@ -124,15 +130,20 @@ class SkillBook {
     });
   }
   command(text) {
+    return this.prepareCommand(text)?.() || '';
+  }
+  prepareCommand(text) {
     if(/^(?:孩子[，, ]*)?(?:你会哪些技能|你有什么技能|看看技能本|技能进度|你的技能)[？?！!。]?$/.test(text.trim())) {
       const names=this.rows().filter(s=>s.enabled).map(s=>s.name+(s.recent[0]?'（'+s.recent[0].label+'）':''));
-      return (names.length?'技能本里有'+names.join('、')+'。':'技能暂时都关了。')+'在「小屋 → 技能本」里可以教我新做法。';
+      return ()=>(names.length?'技能本里有'+names.join('、')+'。':'技能暂时都关了。')+'在「小屋 → 技能本」里可以教我新做法。';
     }
     const draft=lesson(text);
-    if(!draft) return '';
-    try { this.save(draft,true); }
-    catch(err) { return '没有新增技能。'+err.message; }
-    return '我把「'+draft.name+'」写成草稿了。去「小屋 → 技能本」检查做法，确认启用后我才会用。';
+    if(!draft) return;
+    return ()=>{
+      try { this.save(draft,true); }
+      catch(err) { return '没有新增技能。'+err.message; }
+      return '我把「'+draft.name+'」写成草稿了。去「小屋 → 技能本」检查做法，确认启用后我才会用。';
+    };
   }
   enabled(id) { return !this.readOnly && !!builtin(id) && !this.data.progress[id]?.off; }
   hint(id) {
@@ -160,11 +171,16 @@ class SkillBook {
     const accepted=previous?.role==='assistant' && previous.content===last?.message &&
       last?.cue?.startsWith?.('bedtime:') && elapsed>=0 && elapsed<1800000 &&
       /^(?:好|好呀|好啊|可以|想听|讲吧|嗯嗯|继续讲)[呀啊哦呢~～！!。]*$/.test(query);
+    const followUp=previous?.role==='assistant' && !previous.localOnly && !previous.fileOrigin &&
+      typeof previous.content==='string' && /^继续讲(?:吧|呀|下去)?[。！!～~]*$/.test(query.trim());
+    const declined=declineStory.test(query);
     const found=[];
     for(const row of this.rows()) {
       if(!row.enabled || (web && !row.fixed)) continue;
+      if((row.serial || row.id==='writing') && declined) continue;
       const matches=row.keys.filter(k=>query.includes(k.toLowerCase()));
-      if(row.serial && !accepted && (!matches.length || skipEpisode.test(query) ||
+      const continuing=row.serial && followUp && row.chapter && chapterExcerpt(previous.content)===row.chapter;
+      if(row.serial && !accepted && !continuing && (!matches.length || skipEpisode.test(query) ||
          (matches.every(k=>k==='接着讲') && !/^(?:那|请|好呀|孩子|好|你|我们|再|继续|[，, ])*接着讲(?:吧|呀|哦|啊|下去|故事|下一集|[。！!～~？? ])*$/.test(query)))) continue;
       const score=row.serial?100:web && row.id==='web'?90:matches.length?
         Math.max(...matches.map(k=>k.length))+(row.fixed?0:25):0;
@@ -173,7 +189,7 @@ class SkillBook {
       const tip=row.retry?'上次没做好，这次分小步，先确认关键细节。':
         row.preferredLength?'上次有帮助的回答约'+row.preferredLength+'字'+(row.likedForm?'，当时'+row.likedForm:'')+
           '。篇幅和做法仅供参考，这次可以换一种。':'';
-      found.push({id:row.id,score,guide,tip,serial:!!row.serial,chapter:row.chapter,
+      found.push({id:row.id,score,guide,tip,keys:row.keys,serial:!!row.serial,chapter:row.chapter,
         practice:!row.fixed || ['writing','company'].includes(row.id)});
     }
     return found.sort((a,b)=>b.score-a.score).slice(0,2);
@@ -194,7 +210,8 @@ class SkillBook {
     return selected.every(s=>{
       if(builtin(s.id)) return this.enabled(s.id);
       const row=this.data.custom.find(x=>x.id===s.id);
-      return row?.enabled && row.guide===s.guide && row.serial===s.serial && row.chapter===s.chapter;
+      return row?.enabled && row.guide===s.guide && row.serial===s.serial && row.chapter===s.chapter &&
+        row.keys.length===s.keys.length && row.keys.every((key,i)=>key===s.keys[i]);
     });
   }
   finish(selected,reply) {
@@ -209,8 +226,7 @@ class SkillBook {
         note(p,'练习回复约 '+p.lastLength+' 字');
         if(s.serial && reply.trim().length>=40) {
           const item=next.custom.find(row=>row.id===s.id);
-          const text=reply.trim();
-          item.chapter=text.length<=480?text:text.slice(0,150)+'…'+text.slice(-320);
+          item.chapter=chapterExcerpt(reply);
           if(new Date().getHours()>=20) next.invited=localDateKey(new Date());
         }
       }

@@ -405,6 +405,18 @@ server.listen(0,'127.0.0.1',async()=>{try {
     settings.proactive=false;settings.onboarded=true;settings.image.autonomous=false;
     settings.comfort={enabled:false};
   }
+  if(auditMode==='review-141') {
+    settings.onboarded=true;settings.comfort={enabled:false};
+    settings.image.maxPerDay=1;
+    const queued=subject=>{
+      const rel='图片/像素画-'+subject+'.png';
+      fs.copyFileSync(path.join(data,oldPixel),path.join(data,rel));
+      return {rel,subject,started:pixelAgo,caption:'已画好'+subject,pixel:true};
+    };
+    save('emotion.json',{...read('emotion.json'),drawAutonomous:{date:day(now),count:1},
+      undeliveredDrawing:queued('小猫'),pausedDrawings:[queued('海鸥')]});
+    save('promises.json',{items:[{by:'child',text:'给你画一只海鸥',saidAt:pixelAgo,dueAt:new Date(+now-60000).toISOString(),done:false}]});
+  }
   if(auditMode==='agency') {
     settings.comfort={enabled:true,flags:{room:true}};
     settings.quiet={enabled:false};
@@ -416,6 +428,34 @@ server.listen(0,'127.0.0.1',async()=>{try {
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if(auditMode==='review-141') {
+    w.showInactive();
+    const before=calls.length;
+    await js("window.child.proactiveNow()");
+    assert.equal(read('chat-history.json').messages.at(-1).drawingSubject,'海鸥');
+    assert.equal(read('emotion.json').undeliveredDrawing.subject,'小猫');
+    assert.equal(read('promises.json').items[0].done,true);
+    await js("historyReady=false;true");
+    try {
+      w.webContents.send('child-reminder',{id:'early',text:'已取消的提醒',dueAt:pixelAgo});
+      await wait(()=>js("earlyReminders.has('early')"));
+      w.webContents.send('child-todos-changed',{id:'early',dueAt:pixelAgo,cancelled:true});
+      await wait(()=>js("!earlyReminders.has('early')"));
+    } finally {await js("historyReady=true;true");}
+    const say=text=>js('window.child.sendMessage('+JSON.stringify(text)+')');
+    const proto=mod('memory').MemoryStore.prototype,add=proto.addChatMessage;
+    proto.addChatMessage=async()=>{throw Error('模拟用户原话写盘失败');};
+    try {
+      await assert.rejects(say('教你一个技能：编儿歌，先写月亮'),/写盘失败/);
+    } finally {proto.addChatMessage=add;}
+    assert.equal((await js("window.child.workshop.skills('list')")).rows.length,8);
+    assert.ok((await say('提醒我明天下午三点一起吃饭，四点散步')).ok);
+    const todos=(await js('window.child.todosList()')).items.filter(r=>['一起吃饭','散步'].includes(r.text));
+    assert.equal(todos.length,2);
+    assert.deepEqual(todos.map(t=>new Date(t.dueAt).toTimeString().slice(0,5)).sort(),['15:00','16:00']);
+    assert.equal(calls.length,before);
+    report.review141=true;server.close();return finish();
+  }
   if(auditMode==='agency') {
     w.showInactive();
     const before=calls.length;

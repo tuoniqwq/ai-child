@@ -166,8 +166,8 @@ function createChatInput({
     const imgCfg = imageCfg();
     if(code) return {localOnly:true,fileReply:code.reply,imgCfg};
     if(!withImage && !payload?.file && !payload?.artworkRef) {
-      const reply=store.skills?.command(original);
-      if(reply) return {localOnly:true,skillReply:reply,imgCfg};
+      const skillCommand=store.skills?.prepareCommand(original);
+      if(skillCommand) return {localOnly:true,skillCommand,imgCfg};
     }
     if(!withImage && !payload?.file) {
       const request=replayRequest(original,payload?.artworkRef || '');
@@ -216,7 +216,7 @@ function createChatInput({
   }
 
   async function routeTurn(payload, { clean, withImage }, media) {
-    if(media.skillReply) return {localReply:media.skillReply,localProvider:'本机技能本',hasAttachment:false,directDraw:false};
+    if(media.skillCommand) return {localProvider:'本机技能本',hasAttachment:false,directDraw:false};
     if(media.replay) return {localReply:media.replay.reply,localProvider:'本机画册',replay:media.replay,
       hasAttachment:false,directDraw:false};
     const {capabilityQuestion}=media;
@@ -282,6 +282,8 @@ function createChatInput({
     const media = await prepareMedia(payload,input);
     const route = await routeTurn(payload,input,media);
     const saved = await recordInput(input,media,route.attachmentText);
+    // 用户原话写盘成功后才允许建立草稿，避免发送失败时留下幽灵技能。
+    if(media.skillCommand) route.localReply=media.skillCommand();
     const { plan, decision, timed, localReply, directDraw, drawText, ...fields } = route;
     const { artwork, imgCfg, initialVision, initialFileRoute } = media;
     const { clean, withImage } = input;

@@ -22,6 +22,8 @@ function createChatCommands(store, attachmentCharCap, workshop) {
       const other=parts[1-i];
       const second=localReminder(other,now);
       if (second) {
+        const combined=localReminder(parts.join('，'),now);
+        if(combined?.items || combined?.error) return {timed:combined};
         if (timed.error || second.error) return {timed:timed.error ? timed : second};
         return {timed:{items:[...(timed.items || [timed]),...(second.items || [second])]}};
       }

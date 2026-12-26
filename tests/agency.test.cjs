@@ -48,6 +48,17 @@ function scenario(title,verify) {
 }
 const model=reply=>({hasUsable:()=>true,chat:async()=>({reply:JSON.stringify(reply)})});
 
+scenario('主动回复生成期间切换设置，丢弃按旧设置生成的消息',async({s,loop})=>{
+  const messages=[];
+  const brain={hasUsable:()=>true,chat:async()=>{
+    s.settings={...s.settings,active:'other'};
+    return {reply:'刚才看到了一只小鸟。'};
+  }};
+  const job=loop(brain,message=>messages.push(message),{live:async()=>'chat'});
+  assert.match(await job.tickNow(),/设置已改变/);
+  assert.deepEqual(messages,[]);
+});
+
 scenario('离开多天不自动扣分或改心情，想独处时不发动工具，定时提醒照常只送一次',async({s,loop,cleanup})=>{
   s.settings.image={enabled:true,autonomous:true};
   s.settings.web={enabled:true,autonomous:true};
