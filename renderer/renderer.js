@@ -472,6 +472,13 @@ async function init() {
 
 let providers = [];   // 正在编辑的列表（保存时整体提交）
 let activeId = null;  // 标为"默认"的那家
+const priorityEditor=createPriorityEditor({
+  providers:()=>providers,active:()=>activeId,
+  choose:id=>{activeId=id;markDefaultCards();},
+  sync:syncProvidersFromDOM,
+  canUse:p=>!!(p?.baseUrl?.trim() && (p.hasKey || p.apiKey?.trim() || isLocal(p.baseUrl))),
+  updateVision:()=>{refreshImageOptions();updateComfort();}
+});
 
 // 界面用本机地址判断是否提示填写钥匙。实际请求仍由主进程校验。
 const LOCAL_HOSTS = ['localhost', '127.0.0.1', '0.0.0.0', '::1', '[::1]'];
@@ -554,6 +561,7 @@ function fillSettingsForm(s) {
   fillQuietForm(s);
   fillImageForm(s);
   fillComfortForm(s);
+  priorityEditor.load(s);
   fillBackupInfo(s);
 }
 
@@ -664,7 +672,7 @@ function visionRecipient(list, cfg) {
     return resolved ? resolved.name || resolved.id : '服务商不可用';
   }
   const id = cfg.visionProviderId || cfg.providerId;
-  const usable = p => p?.baseUrl?.trim() && (p.hasKey || p.apiKey?.trim() || isLocal(p.baseUrl));
+  const usable = p => !p?.disabled && p?.baseUrl?.trim() && (p.hasKey || p.apiKey?.trim() || isLocal(p.baseUrl));
   const p = id ? list.find(item => item.id === id) : list.find(usable);
   return usable(p) ? (p.name || p.id) : '服务商不可用';
 }
@@ -689,9 +697,9 @@ function refreshImageOptions() {
 }
 $('set-image-provider').addEventListener('change', refreshImageOptions);
 $('provider-list').addEventListener('change', e => {
-  if (!e.target.matches('.p-name,.p-url,.p-key')) return;
+  if (!e.target.matches('.p-name,.p-url,.p-key,.p-model')) return;
   syncProvidersFromDOM();
-  refreshImageOptions();
+  priorityEditor.render();
 });
 
 function showDrawingOptions() {
@@ -843,7 +851,10 @@ function markDefaultCards() {
     const on = c.dataset.id === activeId;
     c.classList.toggle('is-default', on);
     const radio = c.querySelector('.radio input');
-    if (radio) radio.checked = on;
+    if (radio) {
+      radio.checked = on;
+      radio.disabled=!!providers.find(p=>p.id===c.dataset.id)?.disabled;
+    }
   }
 }
 
@@ -886,6 +897,7 @@ function buildProviderCard(p) {
   if (preset && preset.site) card.dataset.site = preset.site; else siteBtn.classList.add('hidden');
 
   card.querySelector('.radio input').checked = isDefault;
+  card.querySelector('.radio input').disabled=!!p.disabled;
   card.querySelector('.p-name').value = p.name || '';
   card.querySelector('.p-url').value = p.baseUrl || '';
   card.querySelector('.p-key').value = p.apiKey || '';
@@ -963,6 +975,7 @@ $('btn-add-provider').addEventListener('click', () => {
   const card = buildProviderCard(providers[providers.length - 1]);
   $('provider-list').appendChild(card);
   refreshImageOptions();
+  priorityEditor.render();
   markDefaultCards(); // 第一家添加时它自动成为默认，标记要跟着走
   card.scrollIntoView({ block: 'nearest' });
   card.querySelector('.p-key').focus();
@@ -975,10 +988,11 @@ $('provider-list').addEventListener('click', async (e) => {
     syncProvidersFromDOM();
     const id = card.dataset.id;
     providers = providers.filter(p => p.id !== id);
-    if (activeId === id) activeId = providers.length ? providers[0].id : null;
+    if (activeId === id) activeId = priorityEditor.value().global?.find(k=>providers.some(p=>!p.disabled && p.id===k)) || providers.find(p=>!p.disabled)?.id || null;
     // 只摘这一张卡片，别的卡片不重建；删掉默认那家后把新默认的标记刷一遍
     card.remove();
     refreshImageOptions();
+    priorityEditor.remove(id);
     markDefaultCards(); // 只是从编辑列表里拿掉，点"保存"才真正生效
   } else if (e.target.classList.contains('p-site')) {
     window.child.openExternal(card.dataset.site);
@@ -1006,6 +1020,8 @@ $('provider-list').addEventListener('change', (e) => {
   if (e.target.classList.contains('p-model-pick')) {
     // 下拉框里选了哪个模型，就把左边的模型框填成哪个
     if (e.target.value) card.querySelector('.p-model').value = e.target.value;
+    syncProvidersFromDOM();
+    priorityEditor.render();
     return;
   }
   if (e.target.name !== 'default-provider') return;
@@ -1013,6 +1029,7 @@ $('provider-list').addEventListener('change', (e) => {
   // 把所有卡片重勾一遍，用户选第二家会被立刻弹回第一家，保存时也仍是旧值。
   activeId = card.dataset.id;
   markDefaultCards();
+  priorityEditor.render();
   // 立刻写盘生效。以前只改界面上的单选，必须再点一次"保存"才算数，
   // 直接关掉设置页就又回到原来那家，看起来就是"这个按钮没用"。
   (async () => {
@@ -1610,6 +1627,7 @@ function numOrUndef(v) {
 function collectSettings() {
   return {
     active: activeId,
+    routes: priorityEditor.value(),
     comfort: comfortSettings(),
     intent: Object.fromEntries(intentBoxes.map(el=>[el.dataset.intent,el.checked])),
     resident: $('set-resident').checked,
@@ -1687,6 +1705,12 @@ $('btn-save-settings').addEventListener('click', async () => {
   let r;
   try {
     // 只有"保存本身失败"才叫没保存上
+    const nextVision=s.image.visionProviderId || s.image.providerId || providers.find(p=>
+      !p.disabled && p.baseUrl && (p.hasKey || p.apiKey || isLocal(p.baseUrl)))?.id;
+    if(s.image.vision && settings.image?.vision && settings.image.resolvedVisionId &&
+        nextVision && nextVision!==settings.image.resolvedVisionId &&
+        (s.routes.vision || providers.find(p=>p.id===settings.image.resolvedVisionId)?.disabled) &&
+        !confirm('看图服务将改为「'+visionRecipient(providers,s.image)+'」。已开启的画后检查和共创看图也会使用它，确认保存？')) return;
     r = await window.child.saveSettings(s);
   } catch (e) {
     addBubble('note', '设置没保存上——' + friendlyError(e));

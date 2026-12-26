@@ -757,6 +757,7 @@ function registerChatIPC(sendMessageFlow, publicSettings) {
   handleIPC('paper-history-location', (_event, note) => locateHistoryMessage(store, note));
   handleIPC('get-state', (_event, consumePending) => {
     if (consumePending === 'settings') return {settings:publicSettings()};
+    if (consumePending === 'health') return {health:brain.health.snapshot()};
     if (consumePending === 'comfort') return {spent:comfort.spent(store),notes:comfort.lines(store)};
     if (consumePending === 'pet') return {settings:{pet:{...store.settings.pet}}};
     const pending = consumePending === false ? [] : pendingProactive;
@@ -1163,6 +1164,7 @@ function registerSettingsIPC(settings, web) {
 // 持久化完成后再切换联网权限、桌面小人和托盘。先前的状态由设置模块保留。
 function applySettings(incoming, settings, web) {
   const { previous, petState, webAccessChanged } = settings.commitSettings(incoming);
+  brain.health.changed(previous);
   if (!store.settings.proactive || !store.settings.fileAccess.enabled ||
       JSON.stringify(previous.fileAccess.autonomousDirs) !== JSON.stringify(store.settings.fileAccess.autonomousDirs)) resetFileWalk();
   web.settingsChanged(webAccessChanged);

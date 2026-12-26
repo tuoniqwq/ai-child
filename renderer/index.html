@@ -363,8 +363,26 @@
         <button id="btn-add-provider" class="mini">添加</button>
       </div>
 
+      <section id="priority-panel" aria-label="服务商优先级">
+        <div class="priority-title"><strong>服务商优先级</strong><button type="button" class="mini" id="priority-reset">跟随全局</button></div>
+        <select id="priority-task" aria-label="设置哪项功能的优先级">
+          <option value="global">全局顺序</option><option value="chat">日常聊天</option>
+          <option value="proactive">主动聊天</option><option value="diary">独处思考与日记</option>
+          <option value="memory">记忆整理</option><option value="pixel">文字生成像素画</option>
+          <option value="vision">图片识别</option>
+        </select>
+        <p id="priority-tip" class="hint"></p>
+        <div id="priority-list"></div>
+        <p class="hint">拖动行或点箭头调整顺序，点「保存」生效。连续两次连接、权限、限流或服务异常后暂时跳过，冷却结束再用正常请求尝试。已开始显示的回复不会换家续写。</p>
+        <details id="provider-health">
+          <summary>服务商健康与用量</summary>
+          <div class="priority-title"><small>本次运行的模型请求</small><button class="mini" type="button" id="health-refresh">刷新</button></div>
+          <div id="health-rows" aria-live="polite"></div>
+          <p class="hint">按服务商尝试统计成功率与平均耗时。仅累计服务商返回的 token，未报告的另计。刷新只读本机统计，不发测试请求。</p>
+        </details>
+      </section>
+      <p class="hint">下方是各家的接口配置。「默认」会立即设为全局首选，也用于文件等指定接收方的任务。地址是本机的（如 Ollama）不用填钥匙。</p>
       <div id="provider-list"></div>
-      <p class="hint">想接哪家就加哪家。标「默认」的那家连不上时，会自动按列表顺序换下一家。地址是本机的（如 Ollama）不用填钥匙。</p>
 
       <div class="field-row">
         <label>托盘常驻（关窗不退出）</label>
@@ -715,6 +733,7 @@
   <script src="../core/image-size.js"></script>
   <script src="todos.js"></script>
   <script src="history.js"></script>
+  <script src="provider-priority.js"></script>
   <script src="renderer.js"></script>
   <script src="sound.js"></script>
   <script src="../core/room-time.js"></script>

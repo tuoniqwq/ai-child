@@ -723,7 +723,7 @@ class MemoryStore {
 
   // 这家服务商能不能用：有地址，并且（有钥匙 或者 地址是本机）
   isUsableProvider(p) {
-    if (!p || !String(p.baseUrl || '').trim()) return false;
+    if (!p || p.disabled || !String(p.baseUrl || '').trim()) return false;
     return !!this.getApiKey(p.id) || isLocalUrl(p.baseUrl);
   }
 

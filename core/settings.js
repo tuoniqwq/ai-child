@@ -8,6 +8,7 @@ const { mirrorRoot } = require('./backup');
 const { cfgOf: imageCfgOf } = require('./image');
 const comfort = require('./comfort');
 const intent = require('./intent');
+const {normalizeRoutes,orderFor}=require('./provider-routing');
 const { AVATAR_SIZES, normalizePetSize, petHeight } = require('./avatar');
 const { cfgOf: webCfgOf } = require('./web');
 
@@ -100,10 +101,12 @@ function createSettings(store, recipients, petPosition) {
   // 设置按域拆开改：每加一个设置项只动对应那一段，不用再读一个 100 行的函数
   function applyProviderSettings(inc) {
     store.settings.providers = sanitizeProviders(mergeProviderKeys(inc.providers));
+    store.settings.routes=normalizeRoutes(inc.routes??store.settings.routes,store.settings.providers);
     // 默认服务商：界面选的那家还在列表里就用它；不然退到第一家能用的
     const chosen = String(inc.active || '');
-    const fallback = store.settings.providers.find(p => store.isUsableProvider(p)) || store.settings.providers[0];
-    store.settings.active = store.settings.providers.some(p => p.id === chosen)
+    const fallback = orderFor(store.settings,'global').map(id=>store.getProvider(id)).find(p=>store.isUsableProvider(p)) ||
+      store.settings.providers.find(p=>!p.disabled);
+    store.settings.active = store.settings.providers.some(p => p.id === chosen && !p.disabled)
       ? chosen : (fallback ? fallback.id : 'agnes');
     store.settings.resident = !!inc.resident;
     for (const key of ['lowMemory','sleepWhenHidden','hardwareAcceleration']) {
@@ -262,6 +265,15 @@ function createSettings(store, recipients, petPosition) {
       petState = applyAvatarSettings(inc);
       webAccessChanged = applyWebSettings(inc);
       applyImageSettings(inc);
+      // 图片接收方只在保存时选定。后续请求和重试不能因冷却而把图转给别人。
+      const visionOrder=store.settings.routes.vision;
+      if(visionOrder) {
+        const id=visionOrder.find(id=>store.isUsableProvider(store.getProvider(id)));
+        // 全部停用时仍绑定原列表，避免空值触发跨服务商的默认选择。
+        const target=id||visionOrder[0];
+        if(store.settings.image.visionProviderId!==target) store.settings.image.visionModel='';
+        store.settings.image.visionProviderId=target;
+      }
       if (inc.comfort) store.settings.comfort = comfort.normalize(inc.comfort);
       if (inc.intent) store.settings.intent = intent.normalize(inc.intent);
       applyBackupSettings(inc);

@@ -160,6 +160,7 @@ async function generateDiary(store, brain, now, log, opts) {
   const messageCount = todayUserMessages(store, now);
   let truncated = false;
   const { reply } = await brain.chat([{ role: 'user', content: buildDiaryPrompt(store, now) }], null, {
+    task:'diary',
     canContinue, reportRequest: info => { if (info.outputLimit) truncated = true; }
   });
   if (truncated) throw new Error('日记输出未完成，原日记已保留');

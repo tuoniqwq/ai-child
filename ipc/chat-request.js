@@ -63,7 +63,7 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
     const { target, artworkData } = vision;
     const stats = {};
     turn.promptCache = {};
-    const options = { canContinue:() => !store.locked, reportRequest:sent => fillPromptStats(stats, sent) };
+    const options = { task:'chat', canContinue:() => !store.locked, reportRequest:sent => fillPromptStats(stats, sent) };
     const now=new Date();
     const system = buildSystemPrompt(store, textForHistory, { now, requestOptions:options, turnCache:turn.promptCache,
       previousInteraction, stats, web:webSections, draw:drawn?.caption || '', question:turn.capabilityQuestion,

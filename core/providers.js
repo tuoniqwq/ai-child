@@ -82,6 +82,7 @@ function sanitizeProviders(list) {
     seen.add(id);
     out.push({
       id,
+      ...(raw.disabled===true?{disabled:true}:{}),
       name: String(raw.name || '').trim().slice(0, 40) || id,
       baseUrl: String(raw.baseUrl || '').trim().slice(0, 300),
       apiKey: typeof raw.apiKey === 'string' ? raw.apiKey : '',
@@ -111,10 +112,11 @@ function normalizeSettings(settings) {
     list = defaultProviders();
   }
   s.providers = sanitizeProviders(list);
-  if (!s.providers.some(p => p.id === s.active)) {
+  if(s.routes) s.routes=require('./provider-routing').normalizeRoutes(s.routes,s.providers);
+  if (!s.providers.some(p => p.id === s.active && !p.disabled)) {
     // 与 save-settings 的回退口径一致：密文解不开的钥匙不算能用（decrypt 延迟引入避免循环依赖）
     const { decrypt } = require('./secure');
-    const first = s.providers.find(p => decrypt(p.apiKey || '') || isLocalUrl(p.baseUrl)) || s.providers[0];
+    const first = s.providers.find(p => !p.disabled && (decrypt(p.apiKey || '') || isLocalUrl(p.baseUrl))) || s.providers.find(p=>!p.disabled);
     s.active = first ? first.id : 'agnes';
   }
   return s;

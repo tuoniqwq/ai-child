@@ -189,7 +189,7 @@ function createWeb({ store, brain, askBox, notifyNote }) {
     let idea = null;
     try {
       const fitBackground = budget => buildWebTopicPrompt(store, now, budget);
-      const { reply } = await brain.chat([{ role:'user', content:fitBackground() }], null, { canContinue, fitBackground, deadline:Date.now()+10000 });
+      const { reply } = await brain.chat([{ role:'user', content:fitBackground() }], null, { task:'proactive',canContinue, fitBackground, deadline:Date.now()+10000 });
       idea = Brain.extractJSON(reply);
     } catch (e) {
       console.log('[联网] 选题失败：' + e.message);

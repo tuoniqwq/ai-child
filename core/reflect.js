@@ -17,6 +17,7 @@ const SUMMARY_KEEP = 600;
 async function completeSummary(brain, content, canContinue) {
   let truncated = false;
   const { reply } = await brain.chat([{ role:'user', content }], null, {
+    task:'memory',
     canContinue, reportRequest: info => { if (info.outputLimit) truncated = true; }
   });
   if (truncated) throw new Error('摘要输出不完整，保留原记忆');
@@ -34,6 +35,7 @@ async function reflect(store, brain, log = console.log) {
   const messages = [{ role: 'user', content: prompt }];
   let truncated = false;
   const { reply } = await brain.chat(messages, null, {
+    task:'memory',
     canContinue, fitBackground, reportRequest: info => { if (info.outputLimit) truncated = true; }
   });
   if (truncated) { log('[反思] 输出被截断，本轮跳过'); return null; }

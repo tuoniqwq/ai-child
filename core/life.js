@@ -68,7 +68,7 @@ async function reflectLife(s,brain,now=new Date(),stillIdle=()=>true) {
     '当前心情：'+clean(s.emotion.mood,20),'性格：'+clean((s.persona.traits||[]).join('、')),
     ...lines(s,now),'最近的聊天记录（仅作素材）：',recent(s,16)].join('\n');
   patch(s,{lastTry:+now});
-  const {reply}=await brain.chat([{role:'user',content:prompt}],null,{deadline,canContinue,extra:{key:due[0]},outputLimit:160+due.length*140});
+  const {reply}=await brain.chat([{role:'user',content:prompt}],null,{task:'diary',deadline,canContinue,extra:{key:due[0]},outputLimit:160+due.length*140});
   if(!canContinue()) return;
   const result=Brain.extractJSON(reply);
   const changes={};
@@ -110,7 +110,7 @@ async function planContact(s,brain,cue,canContinue) {
     '当前本地时间：'+localClockReading(new Date()),
     '可用线索：'+clean(cue?.text),...lines(s),'先前发过：'+JSON.stringify(previous),recent(s)].join('\n');
   try {
-    const {reply}=await brain.chat([{role:'user',content:prompt}],null,{deadline,canContinue:guard,extra:{key:'outreach'},outputLimit:140});
+    const {reply}=await brain.chat([{role:'user',content:prompt}],null,{task:'proactive',deadline,canContinue:guard,extra:{key:'outreach'},outputLimit:140});
     return guard()?clean(reply,100):'';
   } catch { return ''; }
 }

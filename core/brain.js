@@ -6,6 +6,7 @@ const { estimateContentTokens, estimateTokens } = require('./util');
 
 const comfort = require('./comfort');
 const {forRecipient} = require('./file-context');
+const {Health,orderFor}=require('./provider-routing');
 const MESSAGE_OVERHEAD = 4;
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const MAX_STREAM_MS = 180000;
@@ -125,6 +126,7 @@ function trimSystem(message, room, minPrefix = 0) {
 class Brain {
   constructor(store) {
     this.store = store;
+    this.health=new Health(store);
   }
 
   // 某家服务商能不能用（有地址，且有钥匙或地址是本机）
@@ -147,11 +149,8 @@ class Brain {
     };
   }
 
-  // 尝试顺序：默认那家排第一，其余按列表顺序（连不上就自动换下一家）
-  _candidateOrder() {
-    const active = this.store.settings.active;
-    const ids = this.store.settings.providers.map(p => p.id);
-    return [active, ...ids.filter(k => k !== active)];
+  _candidateOrder(task) {
+    return orderFor(this.store.settings,task);
   }
 
   // 请求头：有钥匙就带上，本机模型没钥匙就不带
@@ -163,8 +162,11 @@ class Brain {
 
   // 报一次用量（界面上的"今天几次、多少字"靠它；缺少 usage 时只累计请求与字数，增强预留另计）
   _emitUsage(id, cfg, usage, promptChars, replyChars) {
-    if (typeof this.onUsage !== 'function') return;
     const u = comfort.usageParts(usage);
+    const row=this.health.entry(id);
+    row.tokens+=u.total;
+    if(!u.total) row.unknown++;
+    if (typeof this.onUsage !== 'function') return;
     try {
       this.onUsage({
         provider: id,
@@ -514,25 +516,34 @@ class Brain {
 
 
   async _withFallback(messages, suffix, stream, onDelta, opts = {}) {
-    const base = this._candidateOrder();
+    const settings=this.store.settings;
+    const base = this._candidateOrder(opts.task);
     const preferred = opts.providerId;
-    const order = opts.onlyPreferred ? [preferred] : preferred && this.isUsable(preferred)
+    const candidates = opts.onlyPreferred ? [preferred] : preferred && this.isUsable(preferred)
       ? [preferred, ...base.filter(id => id !== preferred)] : base;
+    const order=opts.onlyPreferred?candidates:this.health.available(candidates,id=>this.isUsable(id));
     const fails = [];
     for (const id of order) {
-      if (opts.canContinue && !opts.canContinue()) throw new Error('本轮模型请求已取消');
+      if(settings!==this.store.settings) throw new Error('服务商设置已改变，请重新发送');
+      if (opts.signal?.aborted || opts.canContinue && !opts.canContinue()) throw new Error('本轮模型请求已取消');
+      if(opts.deadline && Date.now()>=opts.deadline) throw new Error('本次后台任务已超时');
       if (!this.isUsable(id)) continue;
+      if(fails.length) opts.beforeFallback?.();
       let emitted = false;
       const push = chunk => {
         if (!chunk) return;
         emitted = true;
         if (onDelta) onDelta(chunk);
       };
+      const row=this.health.entry(id),started=Date.now();
       try {
         const reply = await this._request(id, messages, suffix, stream, stream ? push : null, opts);
+        this.health.record(row,started);
         return { reply, provider: id };
       } catch (e) {
         if (e.extraUnavailable) throw e;
+        if(opts.signal?.aborted || opts.canContinue && !opts.canContinue()) throw e;
+        if(!/上下文|已取消|本次后台任务已超时|不允许发送/.test(e.message)) this.health.record(row,started,e);
         fails.push('[' + this._label(id) + '] ' + e.message);
         if (emitted || e.damagedStream || e.incomplete) break;
       }
@@ -576,7 +587,7 @@ class Brain {
 
   // 便捷方法：带完整系统提示词的一轮
   async talk(systemSuffix) {
-    const now=new Date(), requestOptions={};
+    const now=new Date(), requestOptions={task:'chat'};
     const {messages} = this.store._chatWindow(buildSystemPrompt(this.store,'',{now,requestOptions}),now,null);
     return this.chat(messages, systemSuffix, requestOptions);
   }
@@ -584,7 +595,7 @@ class Brain {
   // 连通测试：用这家发一句最短的话，看能不能通（不计入对话）
   async testConnection(id) {
     const t0 = Date.now();
-    const reply = await this._request(id, [{ role: 'user', content: '只回一个字：好' }], null, false, null);
+    const {reply} = await this.chat([{ role: 'user', content: '只回一个字：好' }],null,{providerId:id,onlyPreferred:true});
     return { ok: true, ms: Date.now() - t0, reply: String(reply || '').slice(0, 40) };
   }
 

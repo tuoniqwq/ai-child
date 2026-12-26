@@ -306,6 +306,27 @@ footer {
 .add-row select { flex: 1; }
 
 /* 服务商卡片 */
+#priority-panel { border:1px solid #393d55; border-radius:12px; padding:12px; margin:12px 0; background:#202231; }
+.priority-title,.priority-line { display:flex; align-items:center; gap:6px; }
+.priority-title { justify-content:space-between; color:#f2c98a; margin-bottom:8px; }
+#priority-panel select { width:100%; color:inherit; background:#292c40; border:1px solid #41465e; border-radius:7px; padding:7px; }
+#priority-panel .hint,#priority-panel small { color:#b2bad2; font-size:12px; line-height:1.55; margin:6px 0; overflow-wrap:anywhere; }
+.priority-line { padding:8px 4px; border-top:1px solid #383c52; cursor:grab; }
+.priority-line.drag-over { background:#35374a; box-shadow:inset 0 2px #f2c98a; }
+.priority-line .rank { width:21px; text-align:center; color:#f2c98a; font-size:13px; }
+.priority-line .mini { padding:4px 7px; min-width:28px; }
+.priority-line .mini:disabled { opacity:.35; cursor:default; }
+.priority-line input { accent-color:#f2c98a; }
+.priority-name { flex:1; min-width:0; font-size:13px; }
+.priority-name span,.priority-name small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#priority-panel .priority-name small { margin:1px 0 0; font-size:11px; }
+.priority-line.off .priority-name { color:#989fb6; }
+#provider-health { border-top:1px solid #41465e; margin-top:9px; padding-top:9px; font-size:13px; }
+#provider-health summary { color:#f2c98a; cursor:pointer; }
+#provider-health .priority-title { margin:8px 0 0; }
+#health-rows article { padding:8px; background:#292c40; border-radius:7px; margin:6px 0; overflow-wrap:anywhere; }
+#health-rows small { display:block; }
+#health-rows .warn { color:#ffca97; }
 .provider-card {
   border: 1px solid #2a2c3a;
   border-radius: 10px;

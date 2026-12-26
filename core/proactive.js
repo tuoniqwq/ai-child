@@ -424,7 +424,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
         if(!canContinue()) return unavailable() || cueBlocked();
         if(silentReply(plan)) return '这次没有合适的新话题';
         if(plan) list.push({type:'plan',text:plan});
-        const options = {canContinue};
+        const options = {canContinue,task:'proactive'};
         if (cue?.type === 'file') Object.assign(options,{providerId:store.settings.active,onlyPreferred:true});
         // 选题、查资料期间可能已经跨过整点或午夜，发请求时重新读取本机时间。
         const prompt=buildProactivePrompt(store,new Date(),list,options);

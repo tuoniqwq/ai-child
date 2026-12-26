@@ -114,10 +114,10 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
       try {
         if (opts.canContinue && !opts.canContinue()) throw new Error('绘图接收方或授权已变更，请重新发起画图');
         onAttempt?.();
-        const { reply } = await brain.chat(messages, null, requestOptions);
+        const { reply,provider } = await brain.chat(messages, null, requestOptions);
         const plan = decodePixelPlan(reply);
         if (!subject && plan?.draw === false) return null;
-        return { plan, bitmap:renderBitmap(plan, {size}) };
+        return { plan, provider, bitmap:renderBitmap(plan, {size}) };
       } catch (err) {
         const empty = String(err.message || '').includes('响应中没有可用的 content 字段');
         if (!empty && !(err instanceof PixelPlanError)) throw pixelServiceError(err);
@@ -167,15 +167,17 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
   }
 
   async function makePixelDrawing(subject, vision, maxAttempts = 2, onAttempt, reference, stillWanted=()=>true) {
-    const provider = pixelProvider(vision);
+    const provider = reference ? store.getProvider(store.settings.active) : pixelProvider(vision);
     if (!provider) throw new Error('像素画没画成：请先配置可用的对话服务商。');
-    const opts = { providerId: provider.id, onlyPreferred: true, outputLimit: PIXEL_OUTPUT_LIMIT, model: vision?.target.model };
+    const opts = { task:'pixel',providerId:provider.id, onlyPreferred:!!(reference || vision), beforeFallback:onAttempt,
+      outputLimit:PIXEL_OUTPUT_LIMIT, model:vision?.target.model };
+    const settings=store.settings;
     const initialVision = vision && visionScope(imageCfg());
     const originalRoute = [provider.baseUrl,provider.model];
     opts.canContinue = () => {
       const current = store.getProvider(provider.id);
       const cfg = imageCfg();
-      return stillWanted() && !store.locked && cfg.enabled && current?.baseUrl === originalRoute[0] && current?.model === originalRoute[1] &&
+      return settings===store.settings && stillWanted() && !store.locked && cfg.enabled && current?.baseUrl === originalRoute[0] && current?.model === originalRoute[1] &&
         (!reference || (reference.route===fileRoute() && reference.route===providerRoute(current))) &&
         (!vision || initialVision === visionScope(cfg)) && (!onAttempt || (cfg.autonomous && store.settings.proactive && !inQuietHours(store.settings.quiet)));
     };
@@ -195,7 +197,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
       throw new Error('像素画没画成：图片保存失败。请检查磁盘空间和图片文件夹的写入权限。');
     }
     const caption = String(plan.caption || subject || '我画了一张像素画。').trim().slice(0, 80) || '我画了一张像素画。';
-    return { rel: saved.rel, dataUrl: toDataUrl(png, 'image/png'), caption, pixel: true, provider: provider.id };
+    return { rel: saved.rel, dataUrl: toDataUrl(png, 'image/png'), caption, pixel: true, provider: artwork.provider || provider.id };
   }
 
   let paintingTogether = false;
@@ -223,7 +225,9 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     paintingTogether = true;
     try {
       const normal = [{ role:'user',content }];
-      const opts = {providerId:provider.id, onlyPreferred:true, outputLimit:PIXEL_OUTPUT_LIMIT};
+      const settings=store.settings;
+      const opts = {task:'pixel',providerId:provider.id,onlyPreferred:!!edit.canvas,outputLimit:PIXEL_OUTPUT_LIMIT,
+        canContinue:()=>!store.locked && settings===store.settings};
       let result;
       const target=extraVision('canvas',edit.route);
       if(target && edit.canvas && comfort.canUse(store,'canvas')) {
@@ -365,9 +369,10 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
       const date = localDateKey(new Date());
       const count = store.emotion.drawAutonomous?.date === date ? Number(store.emotion.drawAutonomous.count) || 0 : 0;
       if (count >= current.maxPerDay) throw new Error('今天的自主画图尝试次数已用完');
+      const previous=store.emotion.drawAutonomous;
       store.emotion.drawAutonomous = { date, count: count + 1 };
       try { store.saveEmotion(); }
-      catch (err) { store.emotion.drawAutonomous = st; throw err; }
+      catch (err) { store.emotion.drawAutonomous = previous; throw err; }
       attempted=true;
     };
     const lastTry = store.emotion.lastDrawTry ? new Date(store.emotion.lastDrawTry).getTime() : 0;
@@ -417,7 +422,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     let idea = { draw: true, prompt: subject, caption: '画好啦，这是我之前想画的' + subject + '。' };
     if (!subject) {
       try {
-        const { reply } = await brain.chat([{ role: 'user', content: buildDrawTopicPrompt(store, now) }]);
+        const { reply } = await brain.chat([{ role: 'user', content: buildDrawTopicPrompt(store, now) }],null,{task:'pixel'});
         idea = Brain.extractJSON(reply);
       } catch (e) {
         console.log('[画图] 选题失败：' + e.message);

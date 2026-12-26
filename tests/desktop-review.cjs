@@ -65,6 +65,14 @@ const server=http.createServer((req,res)=>{
     calls.push({draw,image,pixel,max:body.max_tokens,...(['review-047','review-051'].includes(auditMode)?{route:req.url}:{})});
     if (pixel) pixelPrompts.push(body.messages[0].content);
     const send=()=>{
+      if(auditMode==='priority') {
+        const id=req.url.startsWith('/other/')?'other':req.url.startsWith('/third/')?'third':'test';
+        calls.at(-1).provider=id;
+        if(id==='other') {res.writeHead(429);res.end('fixture rate limit');return;}
+        res.writeHead(200,{'Content-Type':'application/json'});
+        res.end(JSON.stringify({choices:[{message:{content:'这次由'+id+'回复'}}],usage:{total_tokens:123}}));
+        return;
+      }
       if (auditMode==='review-110' && typeof requestText==='string' && requestText.startsWith('以下问答仅供审阅')) {
         report.replyReview={n:body.messages.length,limit:body.max_tokens};
         assert.doesNotMatch(JSON.stringify(body.messages),/未公开的特别画题|只在本机回应|明天再看|窗外的燕子/);
@@ -383,10 +391,60 @@ server.listen(0,'127.0.0.1',async()=>{try {
       role:'assistant',archiveId:'paper-'+i,time:new Date(2026,5,12,9,0,i).toISOString(),content:'纸条'+i
     }))});
   }
+  if(auditMode==='priority') {
+    settings.proactive=false;settings.onboarded=true;settings.image.autonomous=false;
+    for(const id of ['other','third']) settings.providers.push({...settings.providers[0],id,name:id,
+      baseUrl:'http://127.0.0.1:'+server.address().port+'/'+id+'/v1'});
+  }
   save('settings.json',settings);
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if(auditMode==='priority') {
+    w.showInactive();
+    const rows=()=>js("Array.from($('priority-list').children,n=>n.dataset.id)");
+    const task=value=>js("$('priority-task').value="+JSON.stringify(value)+";$('priority-task').dispatchEvent(new Event('change'));true");
+    const saveOrder=async()=>{
+      await js("$('btn-save-settings').click();true");
+      await wait(()=>js("$('settings-modal').classList.contains('hidden')"));
+    };
+    await js("$('btn-settings').click();$('priority-list').children[1].querySelector('button').click();true");
+    assert.deepEqual(await rows(),['other','test','third']);
+    await task('chat');
+    await js("(()=>{const a=$('priority-list').children,d=new DataTransfer();a[2].dispatchEvent(new DragEvent('dragstart',{dataTransfer:d}));a[1].dispatchEvent(new DragEvent('drop',{dataTransfer:d}));})()");
+    assert.deepEqual(await rows(),['other','third','test']);
+    await task('diary');
+    await js("$('priority-list').children[0].querySelector('input').click();true");
+    await task('vision');
+    await js("$('priority-list').children[2].querySelector('button').click();$('priority-list').children[1].querySelector('button').click();true");
+    assert.equal(await js("$('set-image-vision-provider').value"),'third');
+    assert.equal(await js("$('set-image-vision-model').value"),'');
+    assert.equal(await js("$('set-image-vision-provider').disabled"),true);
+    await saveOrder();
+    const saved=read('settings.json');
+    assert.equal(saved.active,'other');assert.deepEqual(saved.routes.chat,['other','third','test']);
+    assert.deepEqual(saved.routes.diary,['test','third']);assert.equal(saved.image.visionProviderId,'third');
+    assert.equal(saved.image.visionModel,'');
+    for(let i=0;i<3;i++) {
+      const result=await js("window.child.sendMessage('今天的天气挺舒服"+i+"')");
+      assert.ok(result.ok,result.reason);
+      assert.equal(result.provider,'third');
+    }
+    assert.deepEqual(calls.map(c=>c.provider),['other','third','other','third','third']);
+    await js("$('btn-settings').click();$('provider-health').open=true;true");
+    await wait(()=>js("$('health-rows').textContent.includes('冷却') && $('health-rows').textContent.includes('369 token')"));
+    await task('chat');assert.deepEqual(await rows(),['other','third','test']);
+    assert.equal(await js("$('set-image-vision-provider').value"),'third');
+    await js("$('priority-reset').click();true");
+    assert.deepEqual(await rows(),['other','test','third']);
+    await task('global');
+    await js("$('priority-list').children[0].querySelector('input').click();true");
+    await saveOrder();
+    assert.equal(read('settings.json').active,'test');
+    assert.equal(read('settings.json').providers.find(p=>p.id==='other').disabled,true);
+    assert.equal(calls.length,5);
+    report.priority=true;server.close();return finish();
+  }
   if (auditMode==='review-110') {
     w.showInactive();
     const click=id=>js("$('"+id+"').click();true");

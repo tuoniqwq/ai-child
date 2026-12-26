@@ -2,6 +2,7 @@
 const { isLocalUrl } = require('./providers');
 const { cfgOf: imageCfgOf } = require('./image');
 const { hostOf } = require('./web');
+const {orderFor}=require('./provider-routing');
 
 function createRecipients(store) {
   function imageCfg() { return imageCfgOf(store.settings.image); }
@@ -11,7 +12,7 @@ function createRecipients(store) {
     const wantId = forVision ? (cfg.visionProviderId || cfg.providerId) : cfg.providerId;
     const list = store.settings.providers || [];
     const pick = wantId ? list.find(p => p.id === wantId) : (list.find(p => store.isUsableProvider(p)) || list[0]);
-    if (!pick) return null;
+    if (!pick || pick.disabled) return null;
     const key = store.getApiKey(pick.id);
     const local = isLocalUrl(pick.baseUrl);
     if (!key && !local) return null;
@@ -20,9 +21,8 @@ function createRecipients(store) {
   }
 
   function pixelProvider(vision) {
-    const active = store.getProvider(store.settings.active);
     const provider = vision ? store.getProvider(vision.target.providerId) :
-      store.isUsableProvider(active) ? active : store.settings.providers.find(item => store.isUsableProvider(item));
+      orderFor(store.settings,'pixel').map(id=>store.getProvider(id)).find(p=>store.isUsableProvider(p));
     return store.isUsableProvider(provider) ? provider : null;
   }
 
@@ -57,7 +57,7 @@ function createRecipients(store) {
     const image = turn.decoded || turn.artwork?.image;
     const dirs = s.fileAccess;
     return JSON.stringify([
-      image ? null : [s.active, s.providers.map(p => [p.id,p.baseUrl,p.model])],
+      image ? null : [s.active, s.providers.map(p => [p.id,p.baseUrl,p.model,!!p.disabled]),s.routes],
       image ? visionScope(imageCfg()) : null,
       turn.hasAttachment ? [dirs.enabled, dirs.allowedDirs, dirs.autonomousDirs, dirs.maxKB] : null
     ]);
