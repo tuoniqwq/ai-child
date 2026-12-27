@@ -74,7 +74,7 @@ async function reflect(store, brain, log = console.log) {
         if (!mem || typeof mem !== 'object') continue;
         const c = typeof mem.content === 'string' ? mem.content.trim().slice(0, 200) : ''; // 只收文字，最长 200 字
         if (!c) continue;
-        const how = store.addFact(c, Math.max(1, Math.min(5, Number(mem.importance) || 2)), { deferSave: true });
+        const how = store.addFact(c, Math.max(1, Math.min(5, Number(mem.importance) || 2)), { deferSave:true,source:'reflected' });
         if (how === 'added' || how === 'updated') factsChanged = true;
       }
     }

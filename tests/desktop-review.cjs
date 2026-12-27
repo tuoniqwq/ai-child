@@ -453,6 +453,15 @@ server.listen(0,'127.0.0.1',async()=>{try {
     const todos=(await js('window.child.todosList()')).items.filter(r=>['一起吃饭','散步'].includes(r.text));
     assert.equal(todos.length,2);
     assert.deepEqual(todos.map(t=>new Date(t.dueAt).toTimeString().slice(0,5)).sort(),['15:00','16:00']);
+    assert.ok((await say('提醒我明天下午三点看电影，两小时后接孩子')).ok);
+    assert.ok((await say('提醒我明晚十点睡觉，第二天早上七点起床')).ok);
+    const timed=(await js('window.child.todosList()')).items;
+    const stamp=text=>new Date(timed.find(t=>t.text===text).dueAt);
+    assert.equal(stamp('接孩子')-stamp('看电影'),7200000);
+    const next=new Date(stamp('睡觉'));
+    next.setDate(next.getDate()+1);
+    next.setHours(7,0,0,0);
+    assert.equal(+stamp('起床'),+next);
     assert.equal(calls.length,before);
     report.review141=true;server.close();return finish();
   }
@@ -501,6 +510,10 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.match(JSON.stringify(lastRequest),/延续前情和人物/);
     assert.doesNotMatch(JSON.stringify(lastRequest),/以后每天晚上睡觉前/);
     assert.ok((await act('list')).rows[0].hasChapter);
+    const chapter=read('skills.json').custom[0].chapter;
+    assert.ok((await say('今天换妈妈给你讲个故事')).ok);
+    assert.doesNotMatch(JSON.stringify(lastRequest),/延续前情和人物/);
+    assert.equal(read('skills.json').custom[0].chapter,chapter);
     assert.ok((await say('接着讲')).ok);
     const notes=lastRequest.messages.find(m=>m.content.startsWith('技能本参考资料'));
     assert.equal(notes.role,'user');

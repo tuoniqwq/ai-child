@@ -2,7 +2,7 @@
 const {localDateKey,localMinute}=require('./util');
 const {subjectKey,generatedImagePath,drawingInquiry}=require('./image');
 const {clean,enabled,fresh}=require('./comfort');
-const {receipts,interests}=require('./keepsakes');
+const {receipts,recentInterests}=require('./keepsakes');
 const {backgroundRows}=require('./file-context');
 
 function stripAddress(text,name) {
@@ -88,7 +88,7 @@ function queryLife(store,workshop,query,text,now=new Date()) {
     }
     case 'interests': {
       if(!enabled(store,'interest')) return '「兴趣与收藏」还没开。';
-      const topics=interests(store.emotion.life,now).slice(-3).reverse();
+      const topics=recentInterests(store.emotion.life,now).slice(-3).reverse();
       return topics.length?'最近我一直在想这些事：'+topics.map(t=>t.text).join('、')+'。':'最近还没有记下新的兴趣。';
     }
     case 'plant': {

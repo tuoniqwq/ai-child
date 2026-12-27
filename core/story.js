@@ -97,9 +97,9 @@ function conflicts(store,s) {
   }
   return pairs.slice(-6);
 }
-function ideas(store) {
+function ideas(store,now) {
   const list=[];
-  if(enabled(store,'interest')) for(const item of require('./keepsakes').interests(store.emotion.life,new Date()).slice(-6)) {
+  if(enabled(store,'interest')) for(const item of require('./keepsakes').recentInterests(store.emotion.life,now).slice(-6)) {
     if(item.countDays>=2) list.push({subject:clean(item.text,40),source:'反复出现的兴趣 · '+item.countDays+' 天'});
   }
   for(const m of recent(store).reverse()) {
@@ -304,8 +304,10 @@ function change(home,action,v={},now=new Date()) {
     const store=home.store;
     const normalize=text=>text.trim().replace(/[。！! ]+$/u,'');
     const removed=normalize(pair[v.keep==='a'?'b':'a']);
+    const kept=normalize(pair[v.keep]);
     return store._withRollback(['memory','profile'],()=>{
-      store.memory.facts=store.memory.facts.filter(f=>f.source==='self-name' || normalize(f.content)!==removed);
+      store.memory.facts=store.memory.facts.filter(f=>f.source==='self-name' || normalize(f.content)!==removed)
+        .map(f=>f.source!=='self-name' && normalize(f.content)===kept ? {...f,source:'confirmed'} : f);
       store.profile.notes=store.profile.notes.filter(n=>normalize(n)!==removed);
       store.saveProfile();
       store.saveMemory();
@@ -320,7 +322,7 @@ function view(home,now=new Date()) {
   return {...s,book:b?{name:b.name,page:b.page,total:b.pages.length,text:b.pages[b.page],note:b.notes[b.page],previous:require('./reading').context(b),truncated:b.truncated}:null,
     letters:s.letters.map(t=>t.date<=day?t:{id:t.id,date:t.date,author:t.author}),
     plans:plans.describe(store,now),snapshots:s.snapshots.filter(t=>t.day<=day),
-    today:day,goalLabel:goals.describe(s.goal),ideas:ideas(store),conflicts:conflicts(store,s),audit:audit(store,now),
+    today:day,goalLabel:goals.describe(s.goal),ideas:ideas(store,now),conflicts:conflicts(store,s),audit:audit(store,now),
     web:!!(store.settings.proactive && store.settings.web?.enabled && store.settings.web.autonomous),
     draw:!!(store.settings.proactive && store.settings.image?.enabled && store.settings.image.autonomous)};
 }

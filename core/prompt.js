@@ -58,9 +58,14 @@ function indexPairs(tokens) {
 
 // 继续只匹配正文前 2000 字。命中数相同时，沿用存档中的先后顺序。
 const RECALL_SCAN_CHARS = 2000;
+// 时间和寒暄只能提供语境，不能单独把一段无关的原话带回聊天。
+const commonWords=new Set('你还 还记 记得 之前 上次 以前 那次 我们 那个 什么 时候 说的 最近 刚才 现在 这个 那些 这些 怎么 一下 一起 我想 你想 想要 是不 不是 是的 可以 了吗 还是 真的 觉得 知道 喜欢'.split(' '));
+function recallWords(text) {
+  return tokenize(text.replace(/今天|明天|昨天|有没有|你还记得|什么时候/g,' ')).filter(word=>!commonWords.has(word));
+}
 function recallFacts(facts, text, limit = 5) {
   if (!Array.isArray(facts) || !facts.length || limit < 1) return [];
-  const toks = tokenize(String(text || '').slice(0, RECALL_SCAN_CHARS));
+  const toks = recallWords(String(text || '').slice(0, RECALL_SCAN_CHARS));
   if (!toks.length) return [];
   const indexed = toks.length >= 64 && facts.length >= 12 ? indexPairs(toks) : null;
   const scored = [];
@@ -241,13 +246,18 @@ function buildIdentityLines(store, opts) {
   return lines;
 }
 
+function factLine(f) {
+  const label=f.source==='confirmed'?'已核对':f.source==='taught'?'对方教的':f.source==='reflected'?'回顾归纳':'';
+  return '- '+(label?'['+label+'] ':'')+String(f.content || '');
+}
+
 // 记忆相关的几段（召回 / 档案 / 记得的事 / 日记 / 早期摘要），trimOrder 越小越晚裁
 function buildMemorySections(store, userText, topFacts) {
   const m = store.memory;
   const sections = [];
   const recalled = userText ? recallFacts(m.facts, userText, 5).filter(f => !topFacts.includes(f)) : [];
   if (recalled.length) {
-    sections.push({ key: '这句想起来的旧事', trimOrder: 1, header: '【这句话让他想起来的】（相关的旧事）', items: recalled.map(f => `- ${f.content}`) });
+    sections.push({ key: '这句想起来的旧事', trimOrder: 1, header: '【这句话让他想起来的】（相关的旧事）', items: recalled.map(factLine) });
   }
   if (store.profile && Array.isArray(store.profile.notes) && store.profile.notes.length) {
     sections.push({
@@ -258,7 +268,7 @@ function buildMemorySections(store, userText, topFacts) {
     });
   }
   if (topFacts.length) {
-    sections.push({ key: '记得的事', trimOrder: 3, header: '【你记得的事】（按重要性排序）', items: topFacts.map(f => `- ${String(f.content || '')}`) });
+    sections.push({ key: '记得的事', trimOrder: 3, header: '【你记得的事】（按重要性排序）', items: topFacts.map(factLine) });
   }
   const diaries = typeof store.recentDiaries === 'function' ? store.recentDiaries(3) : [];
   if (diaries.length) {
@@ -329,7 +339,7 @@ function buildSystemPrompt(store, userText, opts = {}) {
     ...conversationVoice(store),
     '分清自己和对方的喜好。可以有不同意见、改变想法，或婉拒可选的提议，不必讨好或刻意唱反调。守住已答应的事，不因对方离开而索取安慰。',
     '接住对方刚说的具体事。闲聊时回应一处就够；明确来问办法、步骤或长解释时，按本轮要求说完整。',
-    '以本轮请求和对方设置的口吻偏好为准。相关的回忆顺手提一句；不了解的事直说，做过的事按实际结果说。后台设定只供你参考。',
+    '以本轮请求和口吻偏好为准。对方最新的明确更正优先，其次是核对过或亲自教的事。归纳和推测可能有误，别当亲历。说错就改口，实际做过才说做过。后台设定只供参考。',
     clockRule(now)
   ];
 
@@ -417,7 +427,7 @@ function buildReflectPrompt(store, now = new Date(), budget = backgroundPromptBu
     '  "reason": "一句话说明为什么这样调整"',
     '}',
     '一句偶然的问候、动作旁白或安慰套话无需记成长期口吻。用户明确交代的称呼和表达偏好优先。',
-    '注意：newMemories 只记真正值得长期记住的事（他告诉你的事实、你们的重要时刻），闲聊不要记；没有就给空数组。',
+    '注意：newMemories 只记对方明确说过的长期事实和真实共同经历。按对方最新更正记录，不重复已否认的说法，不记猜测、假设和故事情节。没有就给空数组。',
     'pendingPromises 必须分清是谁答应的：你自己答应他的写 by="child"（这是你的义务）；他答应你的（他要给你讲、要带你去、要给你看）写 by="user"，那不是你的义务。只是你自己想做的事、愿望，不要当承诺记。'
   ].join('\n');
   const room = budget - estimateTokens(opening) - 30;
@@ -639,7 +649,7 @@ function buildWebTopicPrompt(store, now = new Date(), budget = backgroundPromptB
   const opening = [
     '你是那个正在成长的孩子。现在没人跟你说话，你有点闲。',
     inspiration(store,now),
-    ...(comfort.canUse(store,'interest') && comfort.fresh(store.emotion.life?.interest,now,720) ?
+    ...(comfort.canUse(store,'interest') && comfort.fresh(store.emotion.life?.interest,now,168) ?
       ['优先考虑你最近的兴趣，查询词只含公开话题，不含个人信息：'+JSON.stringify(comfort.clean(store.emotion.life.interest.text,80))] : []),
     '',
     ...clockLines(now, store.emotion.lastInteraction, store.history.messages.length > 0),
@@ -699,4 +709,4 @@ function buildDiaryPrompt(store, now = new Date()) {
   return [...heading, convo || '（今天没有聊天）', ...closing].join('\n');
 }
 
-module.exports = { DEFAULT_PROMPT_CFG, PROMPT_LIMITS, RECALL_SCAN_CHARS, promptConfig, normalizeSpeechPreference, collectCues, buildSystemPrompt, buildReflectPrompt, buildProactivePrompt, buildDrawTopicPrompt, buildSummaryPrompt, buildDiaryPrompt, buildWebIntentPrompt, buildWebTopicPrompt, tokenize, recallFacts, backgroundPromptBudget, fitBackgroundHistory };
+module.exports = { DEFAULT_PROMPT_CFG, PROMPT_LIMITS, RECALL_SCAN_CHARS, promptConfig, normalizeSpeechPreference, collectCues, buildSystemPrompt, buildReflectPrompt, buildProactivePrompt, buildDrawTopicPrompt, buildSummaryPrompt, buildDiaryPrompt, buildWebIntentPrompt, buildWebTopicPrompt, tokenize, recallWords, recallFacts, backgroundPromptBudget, fitBackgroundHistory };

@@ -10,6 +10,8 @@ const MONTH = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 const sessions = new WeakMap();
 const HISTORY_PAGE_CHARS = 512 * 1024;
 const indexes = new WeakMap();
+// 大索引释放后仅留文件版本和实际月份，不持有行、聊天预览或关键词。
+const catalogs = new WeakMap();
 const largeRecords = new WeakMap();
 function releaseHistoryCache(store) {
   // 旧游标会引用整个月的行，即使清了索引也无法释放。省内存时只保留当前浏览的那一份。
@@ -223,31 +225,41 @@ function loadIndexPage(store, name, dir, key, previews) {
   return task;
 }
 
-async function archiveIndex(store, selectedMonths, errors = new Map(), previews = false) {
+// 历史列表需要所有月份。回忆从新到旧逐月取，分数已满时不再打开更早的文件。
+async function* archivePages(store, selectedMonths, errors = new Map(), previews = false, options = {}) {
   let cache = indexes.get(store);
   if (!cache) { cache = new Map(); indexes.set(store, cache); }
+  let catalog=catalogs.get(store);
+  if(!catalog) { catalog=new Map(); catalogs.set(store,catalog); }
   const dir = await archiveDir(store);
   const names = dir ? await archiveNames(store, dir) : [];
   const present = new Set(names);
   for (const name of cache.keys()) if (!present.has(name)) cache.delete(name);
-  const result = [];
+  for(const name of catalog.keys()) if(!present.has(name)) catalog.delete(name);
+  if(options.newestFirst) names.reverse();
   for (const name of names) {
     if (selectedMonths && !selectedMonths.has(name)) continue;
     let key;
     try {
       const stat = await fs.promises.lstat(path.join(dir, name + '.md'));
       key = archiveFingerprint(stat);
+      const known=catalog.get(name);
+      if(known?.key===key) {
+        if(options.month && !known.months.has(options.month)) continue;
+        if(options.list) { yield {byMonth:known.months}; continue; }
+      }
       let page = cache.get(name);
       if (page?.key === key && (!previews || page.users || page.error)) {
         if (page.error) errors.set(name, page.error);
-        else result.push(page);
+        else yield page;
         continue;
       }
       page = await loadIndexPage(store,name,dir,key,previews);
       if (page) {
+        catalog.set(name,{key:page.key,months:new Set(page.byMonth.keys())});
         const current = cache.get(name);
         if (current?.key !== page.key || !current.users) cache.set(name,page);
-        result.push(page);
+        yield page;
       }
     } catch (err) {
       if (err.code === 'ENOENT') continue;
@@ -256,6 +268,10 @@ async function archiveIndex(store, selectedMonths, errors = new Map(), previews 
       errors.set(name, error);
     }
   }
+}
+async function archiveIndex(store, selectedMonths, errors, previews, options) {
+  const result=[];
+  for await(const page of archivePages(store,selectedMonths,errors,previews,options)) result.push(page);
   return result;
 }
 
@@ -263,7 +279,8 @@ async function listHistoryMonths(store) {
   const months = new Set(store.history.messages.filter(Boolean).map(m => localMonth(m.time)));
   const errors = new Map();
   const previews = !store.settings?.lowMemory && require('./comfort').canUse(store,'recall');
-  for (const {byMonth} of await archiveIndex(store, null, errors, previews)) for (const month of byMonth.keys()) months.add(month);
+  for await(const {byMonth} of archivePages(store,null,errors,previews,{list:true}))
+    for(const month of byMonth.keys()) months.add(month);
   for (const month of errors.keys()) months.add(month);
   const unknown = months.delete(UNKNOWN);
   return [...months].sort().reverse().concat(unknown ? [UNKNOWN] : []);
@@ -341,7 +358,7 @@ async function readHistoryPage(store, month, cursor = null, limit = 50, includeI
     // 按打开顺序确定当前月份，避免较慢的旧请求挤掉刚切换到的新月份。
     const id = state.active = randomUUID();
     const errors = new Map();
-    const archives = await archiveIndex(store, null, errors);
+    const archives = await archiveIndex(store,null,errors,false,{month});
     const recent = store.history.messages.filter(m => m && localMonth(m.time) === month);
     const seen = await historyMarkers(store,recent,archives,month);
     const rows = [];
@@ -472,8 +489,8 @@ function keywordScores(page, words) {
 }
 
 async function recallArchive(store, query, included = store._chatWindow?.('')?.included || new Set()) {
-  const {tokenize}=require('./prompt');
-  const words=tokenize(String(query).slice(0,120)).filter(w=>!['你还','还记','记得','之前','上次','以前','那次','我们','那个','什么','时候','说的'].includes(w)).slice(0,24);
+  const {recallWords}=require('./prompt');
+  const words=recallWords(String(query).slice(0,120)).slice(0,24);
   if (!words.length) return [];
   const best=[];
   const seen = new Set();
@@ -500,7 +517,7 @@ async function recallArchive(store, query, included = store._chatWindow?.('')?.i
       consider(preview.trim(),Date.parse(item.time));
     }
   }
-  if (!full()) for (const page of (await archiveIndex(store,null,undefined,true)).reverse()) {
+  if (!full()) for await (const page of archivePages(store,null,undefined,true,{newestFirst:true})) {
     const {users} = page;
     const scores = !store.settings?.lowMemory && users.length >= 128 ? keywordScores(page,words) : null;
     for (let i=users.length-1; i>=0 && !full(); i--) {

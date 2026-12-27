@@ -539,7 +539,7 @@ class MemoryStore {
     // addFact 会告诉我们这条到底怎么处理的：新增 / 更新了更详细的说法 / 已有等价记忆。
     // 以前靠"条数变没变 + 有没有相似句"猜，结果是"已有更短的那句"时也说"记住了"，其实没存。
     return this._withRollback(['memory','emotion'], () => {
-      const result = this.addFact(t, 4);
+      const result = this.addFact(t, 4, {source:'taught'});
       const total = this.memory.facts.length;
       if (result === 'duplicate') return { ok:true, added:false, total };
       this.addEvent('teach', t.slice(0,60));
@@ -846,8 +846,9 @@ class MemoryStore {
     if (this.locked) throw new Error('正在导入记忆，聊天暂停保存');
     // 旧记录补标识必须在追加前落盘，避免提前提交尚未保存的新消息。
     const overflow = this.history.messages.length + 1 - 1000;
+    // 近期原文每条落盘，月档至多积攒 15 条，减少慢聊时复制整月文件的次数。
     const batch = overflow > 0 && (overflow >= 16 || !this.lastArchiveAt ||
-      Math.abs(Date.now() - this.lastArchiveAt) >= 30000);
+      Math.abs(Date.now() - this.lastArchiveAt) >= 5*60000);
     const drop = batch ? this.history.messages.slice(0, overflow) : [];
     if (drop.some(m => !m.archiveId)) {
       const missing = drop.filter(m => !m.archiveId);
@@ -914,15 +915,21 @@ class MemoryStore {
       catch (err) { this.memory.facts = previous; throw err; }
     };
     if (dup) {
+      // 反思不能用推测扩写已确认的原话。再次明确教给同一句时才提升来源。
+      if(opts.source==='reflected' && ['taught','confirmed'].includes(dup.source)) return 'duplicate';
+      if(opts.source==='taught' && dup.content===key && !['self-name','confirmed','taught'].includes(dup.source)) {
+        commit(previous.map(f=>f===dup ? {...f,source:'taught',importance:Math.max(importance,Number(f.importance)||2)} : f));
+        return 'updated';
+      }
       // 新说法更详细就替换掉旧的那条（旧的一句话被旧短句吞掉才是真丢信息），重要度取高的
       if (key.length > String(dup.content || '').length + 2) {
-        commit(previous.map(f => f === dup ? { ...dup, content:key,
+        commit(previous.map(f => f === dup ? { ...dup, content:key, ...(opts.source?{source:opts.source}:{}),
           importance:Math.max(Number(dup.importance) || 2, importance), time:new Date().toISOString() } : f));
         return 'updated';
       }
       return 'duplicate';
     }
-    commit([...previous, { content:key, importance, time:new Date().toISOString() }].slice(-300));
+    commit([...previous, { content:key, importance, time:new Date().toISOString(),...(opts.source?{source:opts.source}:{}) }].slice(-300));
     return 'added';
   }
 

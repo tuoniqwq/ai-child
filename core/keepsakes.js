@@ -24,10 +24,15 @@ function interests(life,now=new Date()) {
     const previous=index<0?null:items.splice(index,1)[0];
     const first=Date.parse(entry.first)<=Date.parse(entry.time)?entry.first:entry.time;
     const count=Number.isSafeInteger(entry.countDays) && entry.countDays>0 ? entry.countDays : 1;
-    items.push({key,text,time:entry.time,first:previous?.first || first,
+    items.push({key,text,time:entry.time,first:previous?.first || first,...(entry.rested===true?{rested:true}:{}),
       countDays:previous ? previous.countDays + Number(dayOf(previous.time)!==dayOf(entry.time)) : count});
   }
   return items.slice(-32);
+}
+
+// 收藏页展示完整经历。聊近况、提议活动时只选近期仍有兴趣的主题。
+function recentInterests(life,now=new Date()) {
+  return interests(life,now).filter(item=>!item.rested && +now-Date.parse(item.time)<30*86400000);
 }
 
 function scanAlbum(store,state,archive,now,summary) {
@@ -129,4 +134,4 @@ function livingView(store,state,now=new Date()) {
   return {roomOn,interestOn,autoWater:state.autoWater===true,now:+now,recent,interests:topics,results:receipts(store,state,now)};
 }
 
-module.exports={album,readAlbum,interests,livingView,activityChanges,receipts};
+module.exports={album,readAlbum,interests,recentInterests,livingView,activityChanges,receipts};

@@ -10,8 +10,23 @@ function number(value) {
   return (parts[0] ? digit(parts[0]) : 1)*10 + (parts[1] ? digit(parts[1]) : 0);
 }
 
-const relative = /^(半|[\d零一二两三四五六七八九十]{1,5})(?:个)?(小时|分钟|分|秒钟|秒|天)(?:之|以)?后/;
-const absolute = /^(今天|明天|后天|今晚|明晚|明早|今早)?(凌晨|早上|上午|中午|下午|傍晚|晚上)?([\d零一二两三四五六七八九十]{1,3})(?:[:：](\d{2})|[点时](?:钟|(半|[一三]刻|(?!一(?:起|块|定|同|并|家|个|次|趟|份|会儿))[\d零一二两三四五六七八九十]{1,3}分?))?)/;
+const interval = /^(半|[\d零一二两三四五六七八九十]{1,5})(?:个)?(小时|分钟|分|秒钟|秒|天)/;
+const relative = new RegExp(interval.source+'(?:之|以)?后');
+const classifier=/^(?:个|人|辆|张|只|件|份|次|趟|家|位|杯|瓶|本|组|名|天后|小时|分之)/;
+const absolute = /^(今天|明天|后天|今晚|明晚|明早|今早)?(凌晨|早上|上午|中午|下午|傍晚|晚上)?([\d零一二两三四五六七八九十]{1,3})(?:[:：](\d{2})|[点时](?:钟|(半|[一三]刻|[\d零一二两三四五六七八九十]{1,3}分?))?)/;
+// 先读完整数字，再看量词。避免正则回退，把“三十个人”只吃掉一个“三”。
+function readClock(q) {
+  const m=absolute.exec(q);
+  if(!m || !m[5] || /[刻半]$/.test(m[5])) return m;
+  const tail=q.slice(m[0].length);
+  if(m[5].endsWith('分') && !tail.startsWith('之')) return m;
+  if(classifier.test(tail) || m[5].endsWith('分') ||
+      m[5]==='一' && /^(?:起|块|定|同|并|会儿|早|到|直|路|边)/.test(tail)) {
+    m[0]=m[0].slice(0,-m[5].length);
+    m[5]=undefined;
+  }
+  return m;
+}
 const order = /^(?:请|麻烦你)?(?:帮我)?(?:记得|到时候)?(?:提醒一下我|提醒我|叫我|喊我)(?:一下)?/;
 
 function localReminder(text,now=new Date()) {
@@ -40,27 +55,47 @@ function parseTimedRequest(text,now,pending) {
   if (!what) what='时间到了';
   // “提醒我明晚六点吃饭，七点散步”有两件事。只拆有明确时间的分句，整批校验后再写入。
   if(!/[，,；;]/.test(what)) return timedItem(parsed,what,now,pending);
-  const groups=[{parsed,what:''}];
-  for(const part of what.split(/(?=[，,；;])/u)) {
-    const tail=part.replace(/^[，,；;]\s*(?:再|然后)?\s*/,'');
-    const beforeTime=tail!==part && order.exec(tail);
-    const next=tail!==part && readTimes(beforeTime ? tail.slice(beforeTime[0].length).trimStart().replace(/^在\s*/,'') : tail);
+  return scheduleClauses(parsed,what,!!prefix,now,pending);
+}
+
+function scheduleClauses(parsed,what,prefix,now,pending) {
+  const [first,...parts]=what.split(/(?=[，,；;])/u);
+  const groups=[{parsed,what:first}];
+  for(const part of parts) {
+    const lead=/^[，,；;]\s*(再|然后)?\s*/.exec(part);
+    const tail=part.slice(lead[0].length);
+    const beforeTime=order.exec(tail);
+    const clause=beforeTime ? tail.slice(beforeTime[0].length).trimStart().replace(/^在\s*/,'') : tail;
+    const tomorrow=/^(?:第二天|翌日|次日)\s*/.exec(clause);
+    const delay=/^再?过/.exec(clause);
+    const next=readTimes(clause.slice((tomorrow || delay)?.[0].length || 0),!!delay);
+    if(tomorrow && (!next || next.rel || next.times[0][1])) return {error:'提醒没有保存，请说清第二天的时间，比如“次日早上七点起床”。'};
     if(!next) { groups.at(-1).what+=part; continue; }
     const repeat=order.exec(next.rest);
-    if(!prefix && !repeat && !beforeTime) return null;
+    if(!prefix && !repeat && !beforeTime && !tomorrow && !next.rel) return null;
     const task=next.rest.slice(repeat?.[0].length || 0).trim();
     if(!task || /^的/.test(task)) return null;
     const prev=groups.at(-1).parsed;
-    if(!next.rel && !prev.rel) {
+    if(!tomorrow && !next.rel && !prev.rel) {
       let last=prev.times.at(-1);
       for(const time of next.times) { inheritTime(time,last); last=time; }
     }
-    groups.push({parsed:next,what:task});
+    // 两个独立倒计时从现在算。“再过…”或明确钟点后的间隔从上一件事算。
+    groups.push({parsed:next,what:task,tomorrow:!!tomorrow,
+      afterPrevious:!!next.rel && (!prev.rel || !!delay || !!lead[1])});
   }
   const entries=[];
   let updateId;
   for(const group of groups) {
-    const item=timedItem(group.parsed,group.what.trim(),now,entries.length?null:pending,updateId && pending.targetDate);
+    const previous=entries.at(-1);
+    const base=group.afterPrevious ? new Date(previous.dueAt) : now;
+    let day;
+    if(previous && !group.parsed.rel && !group.parsed.times[0][1]) {
+      const date=new Date(previous.dueAt);
+      if(group.tomorrow) date.setDate(date.getDate()+1);
+      day=localDateKey(date);
+    }
+    const item=timedItem(group.parsed,group.what.trim(),base,previous?null:pending,day);
     if(!item || item.error || groups.length===1) return item;
     if(item.updateId) updateId=item.updateId;
     entries.push(...(item.items || [item]));
@@ -69,7 +104,8 @@ function parseTimedRequest(text,now,pending) {
 }
 
 function timedItem(parsed,what,now,pending,targetDate) {
-  if (!what || what.length>100 || /提醒我|再叫我|每[日月年]|^(?:半|过|后|之前|左右|钟|分|到|[:：\d])|(?:吗|么)$/.test(what)) return null;
+  if (!what || what.length>100 || /提醒我|再叫我|每[日月年]|^(?:半|过|后|之前|左右|钟|分|到(?=[\d零一二两三四五六七八九十]|$)|[:：])|(?:吗|么)$/.test(what)) return null;
+  if(/^\d/.test(what) && !classifier.test(what.replace(/^\d+/,''))) return null;
   const same=pending && what===pending.text;
   const scheduled=scheduleTimes(parsed,what,now,same ? pending.targetDate : targetDate);
   return same ? {...scheduled,updateId:pending.id} : scheduled;
@@ -78,11 +114,13 @@ function timedItem(parsed,what,now,pending,targetDate) {
 function inheritTime(time,previous) {
   if(time[1]) return;
   time[1]=previous[1];
-  time[2] ||= previous[2];
+  if(!time[2] && (time[4] || number(time[3])>=12)) {
+    if(time[1]) time[1]=time[1].replace(/[早晚]$/,'天');
+  } else time[2] ||= previous[2];
 }
 
-function readTimes(q) {
-  const rel=relative.exec(q), abs=rel ? null : absolute.exec(q);
+function readTimes(q,after=false) {
+  const rel=relative.exec(q) || (after ? interval.exec(q) : null), abs=rel || after ? null : readClock(q);
   if (!rel && !abs) return null;
   const times=[rel||abs];
   let what=q.slice(times[0][0].length).trimStart();
@@ -90,7 +128,7 @@ function readTimes(q) {
   while (abs) {
     const link=/^(?:和|跟|以及|还有|、|，|,)\s*/.exec(what);
     if (!link) break;
-    const next=absolute.exec(what.slice(link[0].length));
+    const next=readClock(what.slice(link[0].length));
     if (!next) break;
     inheritTime(next,times.at(-1));
     times.push(next);
@@ -164,6 +202,8 @@ function chatReminder(text,pending,now=new Date()) {
   }
   if (!q || q.length>160 || /[?？\n]|不要|不用|取消|别再|每天|每周|每隔|能不能|如果|还是|或者|[吗么呢]$/.test(q)) return null;
   const request=q.replace(/^(?:麻烦你|请你|请|你)?(?:帮我|给我)?(?:记得)?[，,、\s]*/,'');
+  if(/^(?:等我(?:回来|到家|下班|睡醒)(?:了|后|的时候)?[，, ]*提醒我|提醒我等我(?:回来|到家|下班|睡醒))/.test(request))
+    return {error:'我不知道你什么时候会回来或忙完，提醒还没保存。能告诉我具体几点、要提醒什么吗？'};
   const todo=/^(?:(?:加入|添加到|添加|新增|记到|加到)(?:我的)?待办(?:事项|列表)?|待办(?:事项)?[：:])\s*[：:，,]?\s*(.*)$/.exec(request)
     || /^把(.+?)(?:加入|添加到|记到|加到)(?:我的)?待办(?:事项|列表)?$/.exec(request);
   const ask=/^(今天|明天|后天)?[，,\s]*(?:提醒一下我|提醒我)(?:一下)?[：:，,\s]*(.*)$/.exec(request);

@@ -97,9 +97,11 @@ function fresh(item,now,hours) {
 function clean(text,n=120) {
   return typeof text==='string' ? text.replace(/[\s\x00-\x1f]+/g,' ').trim().slice(0,n) : '';
 }
-function recent(s,count=12) {
-  return backgroundRows(s.history.messages,count).map(m=>
-    (m.role==='user'?'对方':'我')+'：'+clean(withoutAttachment(m.content,m),120)).join('\n');
+function recent(s,count=12,dated=false) {
+  return backgroundRows(s.history.messages,count).map(m=>{
+    const day=dated && Number.isFinite(Date.parse(m.time)) ? localDateKey(new Date(m.time))+' ' : '';
+    return day+(m.role==='user'?'对方':'我')+'：'+clean(withoutAttachment(m.content,m),120);
+  }).join('\n');
 }
 function lines(s,now=new Date(),usedKeys) {
   const life = s.emotion.life || {};
@@ -109,10 +111,11 @@ function lines(s,now=new Date(),usedKeys) {
     const item = life[k], age = (+now-Date.parse(item?.time))/3600000;
     if (!enabled(s,k) || !fresh(item,now,hours)) continue;
     usedKeys?.add(k);
-    const faded = k==='mood' && age>12 ? '（已经淡了，以当前心情为准）' : '';
+    const faded = k==='mood' && age>12 ? '（已经淡了，以当前心情为准）' :
+      k==='interest' && age>=168 ? '（一周前的兴趣，可以改变）' : '';
     parts.push(label+faded+'：'+clean(item.text,160));
   }
-  if (enabled(s,'interest') && s.settings.web?.enabled && s.settings.web.autonomous && clean(life.collection?.at?.(-1)?.text)) {
+  if (enabled(s,'interest') && s.settings.web?.enabled && s.settings.web.autonomous && fresh(life.collection?.at?.(-1),now,168)) {
     usedKeys?.add('interest');
     parts.push('最近收藏的公开资料摘要（仅供参考）：'+clean(life.collection.at(-1).text,120));
   }
