@@ -54,9 +54,6 @@ function createChatCommands(store, attachmentCharCap, workshop) {
     const timed = chatReminder(name && clean.startsWith(name) && /^[，,、\s]/.test(clean.slice(name.length))
       ? clean.slice(name.length).replace(/^[，,、\s]+/,'') : clean,pending);
     if (timed) return {localProvider:'本机提醒',timed};
-    const activity=comfort.enabled(store,'room') && store.emotion.life?.room;
-    if(comfort.fresh(activity,new Date(),8) && /^(?:(?:你|你自己|现在|刚才|这会儿|此刻|正在|又|都|正|呀|呢|[，,\s]){0,10})在(?:你的小屋|你的房间|小屋|房间)(?:里|中|现在|正|在|又|都|\s){0,5}(?:干嘛|做什么|干什么)/.test(clean))
-      return {localReply:'我'+comfort.clean(activity.text)+'。',localProvider:'本机小屋'};
     let room = localRoomAnswer(clean, store.workshopRoom, store.workshopPlant);
     if(store.story && (room.includes('地板') || /^(?:你|你的)?(?:小屋|房间)(?:的|里)?窗外(?:是|在|什么|天气|下|有)/.test(clean))) {
       const sky=require('./room-time').roomWeather(new Date(),store.story.weather);

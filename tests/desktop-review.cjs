@@ -475,6 +475,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await js("document.querySelector('[data-room=home]').click();true");
     await wait(()=>js("$('room-coins').textContent.includes('35') && $('workshop-status').textContent.includes('书架')"));
     const roomBefore=read('workshop.json'), lifeBefore=read('emotion.json').life;
+    await wait(()=>js("$('notebook-location').textContent.includes('搁板')"));
     await js("$('room-notebook').click();true");
     assert.ok(await js("$('keepsake').open && $('keepsake-title').textContent==='最初的搭档'"));
     assert.ok(await js("$('notebook-page').textContent.includes('Codex') && $('notebook-prev').disabled"));
@@ -1082,10 +1083,14 @@ server.listen(0,'127.0.0.1',async()=>{try {
         sceneNow.setHours(h);tick();variants.add(pixels());
       }
       const plain=pixels();
+      const originalBookX=$('room-notebook').style.left;
+      drawRoom([{id:'shelf',slot:5}],sceneNow);
+      const onShelf=$('notebook-location').textContent.includes('书架') && $('room-notebook').style.left!==originalBookX;
       drawRoom([{id:'lamp',slot:5}],sceneNow);
       const lit=pixels();
       tick();
-      const removed=plain!==lit && pixels()===plain;
+      const removed=plain!==lit && pixels()===plain && onShelf && $('notebook-location').textContent.includes('搁板')
+        && $('room-notebook').style.left===originalBookX;
       return {midnight,clockChanged,removed,count:variants.size,delay,stable:card===$('room-catalog').firstElementChild};
     })()`);
     assert.deepEqual(details,{midnight:'星夜 · 本地时间 00:00',clockChanged:true,removed:true,count:4,delay:60000,stable:true});

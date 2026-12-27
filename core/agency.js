@@ -4,6 +4,7 @@ const {enabled,canUse}=require('./comfort');
 const {FURNITURE,SLOTS}=require('./room');
 const {localDateKey}=require('./util');
 const notebook=require('./first-notebook');
+const {roomSleeping}=require('./room-time');
 const {cfgOf:imageConfig,mayScheduleDrawing}=require('./image');
 const {cfgOf:webConfig}=require('./web');
 
@@ -31,8 +32,7 @@ const activities={
 };
 
 function canOpenNotebook(store,now) {
-  const hour=now.getHours();
-  return hour>=6 && hour<23 && canUse(store,'room');
+  return !roomSleeping(now) && canUse(store,'room');
 }
 
 function questions(store,due,now) {
@@ -67,15 +67,15 @@ function questions(store,due,now) {
   return {fields,choices};
 }
 
-function interpret(store,options,result,changes,now) {
+function interpret(store,options,result,changes,now,finished=now) {
   const {fields,choices}=options;
   const next=enabled(store,'outreach') && choices.includes(result?.next) ? result.next : undefined;
   // 梦境、空结果和资料中的单独指令不能充当新经历。
   const grounded=['thought','interest','growth','mood'].some(k=>changes[k]?.text);
   if(!grounded) return next==='quiet'?next:undefined;
   // 翻一页不会改变已有家具偏好，也不把这本纪念册当作用户导入的书。
-  if(fields.focus && result.focus==='notebook' && canOpenNotebook(store,now)) {
-    changes.notebook={page:notebook.next(store.emotion.life?.notebook),time:now.toISOString()};
+  if(fields.focus && result.focus==='notebook' && canOpenNotebook(store,now) && canOpenNotebook(store,finished)) {
+    changes.notebook={page:notebook.next(store.emotion.life?.notebook),time:finished.toISOString()};
   }
   if(fields.focus && enabled(store,'room') && typeof result.focus==='string' && Object.hasOwn(activities,result.focus)) {
     changes.focus={id:result.focus,time:now.toISOString()};

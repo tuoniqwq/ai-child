@@ -1,5 +1,5 @@
 // 独处时只把固定的公开主题串起来，不把网页原文、旧作品路径或用户资料拼进绘图请求。
-const {canUse,fresh,clean}=require('./comfort');
+const {canUse,fresh,clean,currentRoomActivity}=require('./comfort');
 const {localDateKey,validCalendarDay}=require('./util');
 const {generatedImagePath}=require('./image');
 const {backgroundRows}=require('./file-context');
@@ -16,7 +16,7 @@ function inspiration(store,now,forDraw=false) {
   const collection=Array.isArray(life.collection)?life.collection.at(-1):null;
   const from=item=>themes.find(t=>t.pattern.test(clean(item?.text,100)));
   const studied=store.settings.web?.enabled && store.settings.web.autonomous && fresh(collection,now,48) && from(collection);
-  const current=canUse(store,'room') && fresh(life.room,now,1) && themes.find(t=>t.poses.includes(life.room.pose));
+  const current=canUse(store,'room') && currentRoomActivity(life.room,now) && themes.find(t=>t.poses.includes(life.room.pose));
   const topic=fresh(life.interest,now,168) && from(life.interest);
   const theme=forDraw?(studied || current || topic):(current || topic);
   if(!theme) return '';

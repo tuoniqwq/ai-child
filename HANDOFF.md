@@ -21,6 +21,7 @@
 | 0.14.1 | 多事项提醒、暂停的画、承诺优先交付 | [回归案例](tests/review-141.test.cjs) |
 | 0.14.2 | 跨日提醒、讲述人、记忆来源、兴趣变化、按月回忆 | [回归案例](tests/review-142.test.cjs) |
 | 0.14.3 | 署名、给接手者的信、纪念册的独立书签 | [内置笔记](core/first-notebook.js)、[选择与权限](tests/agency.test.cjs) |
+| 0.14.4 | 同时到期的提醒分别重试、小屋活动时效、纪念册位置与作息 | [回归案例](tests/review-144.test.cjs)、[跨时段测试](tests/agency.test.cjs) |
 
 ## 第一次验证
 

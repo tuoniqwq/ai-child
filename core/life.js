@@ -4,6 +4,7 @@ const { Brain } = require('./brain');
 const { inQuietHours,driftPlan } = require('./proactive');
 const agency=require('./agency');
 const notebook=require('./first-notebook');
+const {roomSleeping}=require('./room-time');
 const { interests,activityChanges } = require('./keepsakes');
 const { recallFacts } = require('./prompt');
 
@@ -112,7 +113,7 @@ async function reflectLife(s,brain,now=new Date(),stillIdle=()=>true) {
     }
     changes[key]=item;
   }
-  const next=agency.interpret(s,options,result,changes,now);
+  const next=agency.interpret(s,options,result,changes,now,new Date());
   if(Object.keys(changes).length) patch(s,changes,now);
   return next;
 }
@@ -157,7 +158,7 @@ function roomActivity(s,room,now=new Date(),watered=false) {
   if (!enabled(s,'room') || !room || s.locked) return null;
   const life=lifeOf(s), old=life.room;
   const age=+now-Date.parse(old?.time);
-  const hour=now.getHours(), sleep=hour<6 || hour>=23;
+  const hour=now.getHours(), sleep=roomSleeping(now);
   const page=!sleep && notebook.opened(life.notebook,now,0.5);
   const reading=page && (!old || Date.parse(life.notebook.time)>Date.parse(old.time));
   if (!reading && !watered && typeof old?.text==='string' && old.text.trim() && age>=0 && age<30*minute &&

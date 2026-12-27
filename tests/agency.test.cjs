@@ -38,7 +38,7 @@ function scenario(title,verify) {
         cleanup.push(()=>instance.stop());
         return instance;
       };
-      await verify({s,home,root,loop,cleanup});
+      await verify({s,home,root,loop,cleanup,t});
     } finally {
       for(const fn of cleanup) fn();
       if(path.dirname(root)!==os.tmpdir() || fs.lstatSync(root).isSymbolicLink()) throw Error('测试目录已变动');
@@ -62,6 +62,9 @@ scenario('纪念册由孩子自己选择，手头的阅读和家具计划保持�
     return {reply:JSON.stringify({thought:'想翻翻那本旧册子',focus:'notebook',place:'左墙'})};
   }};
   assert.ok(!lines(s,now,undefined,true).join('').includes('Codex'));
+  const bookPrompt=buildSystemPrompt(s,'你见过《最初的搭档》吗？');
+  assert.match(bookPrompt,/最初的搭档.*门上方的小搁板/);
+  assert.doesNotMatch(bookPrompt,/Codex|灯亮起来的那天/);
   await reflectLife(s,brain,now);
   assert.equal(prompts.length,1);
   assert.match(prompts[0],/最初的搭档/);
@@ -104,6 +107,19 @@ scenario('纪念册由孩子自己选择，手头的阅读和家具计划保持�
   agency.interpret(s,opts,{focus:'notebook'},off,now);
   assert.equal(off.notebook,undefined);
   assert.equal(agency.questions(s,['thought'],now).fields.focus,undefined);
+});
+
+scenario('独处请求跨过 23 点，不在睡觉后翻书，也不丢掉正常的想法',async({s,t})=>{
+  const start=new Date(2026,11,26,22,59,59);
+  t.mock.timers.setTime(+start);
+  const brain={hasUsable:()=>true,chat:async messages=>{
+    assert.match(messages[0].content,/最初的搭档/);
+    t.mock.timers.setTime(+start+2000);
+    return {reply:JSON.stringify({thought:'有点困了',focus:'notebook'})};
+  }};
+  await reflectLife(s,brain,start);
+  assert.equal(s.emotion.life.thought.text,'有点困了');
+  assert.equal(s.emotion.life.notebook,undefined);
 });
 
 scenario('主动回复生成期间切换设置，丢弃按旧设置生成的消息',async({s,loop})=>{

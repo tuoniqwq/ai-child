@@ -1,5 +1,6 @@
 // 增强功能独立计量。日常对话、原有的定时任务不依赖这份预算。
-const {localDateKey, sumTokens, withoutAttachment, validCount, usageCount} = require('./util');
+const {localDateKey, localMinute, sumTokens, withoutAttachment, validCount, usageCount} = require('./util');
+const {roomSleeping}=require('./room-time');
 const {backgroundRows} = require('./file-context');
 const notebook = require('./first-notebook');
 const KEYS = ['recall','thought','outreach','detail','review','mood','interest','room','dream','polish','growth','canvas'];
@@ -95,6 +96,10 @@ function fresh(item,now,hours) {
   return age>=0 && age<hours*3600000 && !!clean(item?.text);
 }
 
+function currentRoomActivity(item,now) {
+  return fresh(item,now,0.5) && roomSleeping(new Date(item.time))===roomSleeping(now);
+}
+
 function clean(text,n=120) {
   return typeof text==='string' ? text.replace(/[\s\x00-\x1f]+/g,' ').trim().slice(0,n) : '';
 }
@@ -112,7 +117,8 @@ function lines(s,now=new Date(),usedKeys,readNotebook=false) {
     const item = life[k], age = (+now-Date.parse(item?.time))/3600000;
     if (!enabled(s,k) || !fresh(item,now,hours)) continue;
     usedKeys?.add(k);
-    const faded = k==='mood' && age>12 ? '（已经淡了，以当前心情为准）' :
+    const faded = k==='room' && !currentRoomActivity(item,now) ? '（之前的活动，'+localMinute(new Date(item.time))+'）' :
+      k==='mood' && age>12 ? '（已经淡了，以当前心情为准）' :
       k==='interest' && age>=168 ? '（一周前的兴趣，可以改变）' : '';
     parts.push(label+faded+'：'+clean(item.text,160));
   }
@@ -160,4 +166,4 @@ async function rewrite(s,brain,result,canContinue) {
   return result;
 }
 
-module.exports={protectedText,fresh,usageParts,KEYS,MODES,normalize,config,profile,spent,enabled,canUse,prepare,clean,recent,lines,rewrite,needsRewrite};
+module.exports={protectedText,fresh,currentRoomActivity,usageParts,KEYS,MODES,normalize,config,profile,spent,enabled,canUse,prepare,clean,recent,lines,rewrite,needsRewrite};

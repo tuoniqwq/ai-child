@@ -159,6 +159,9 @@ function drawRoom(items, now = new Date(), weather='clear', art) {
   rect('#ffda85',x,y-1,1,3);
   rect('#bd6054',x+2,y+3,1,4);
   const button=document.getElementById('room-notebook');
+  const location=document.getElementById('notebook-location');
+  const label=shelf?'书架上的旧笔记本':'门上方小搁板上的旧笔记本';
+  if(location.textContent!==label) location.textContent=label;
   button.style.left=x/240*100+'%';
   button.style.top=y/150*100+'%';
 }

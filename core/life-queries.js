@@ -1,7 +1,7 @@
 // 对话和意图判断共用同一套只读查询。模型只选查询类型，不提供结果或文件路径。
 const {localDateKey,localMinute}=require('./util');
 const {subjectKey,generatedImagePath,drawingInquiry}=require('./image');
-const {clean,enabled,fresh}=require('./comfort');
+const {clean,enabled,currentRoomActivity}=require('./comfort');
 const {receipts,recentInterests}=require('./keepsakes');
 const {backgroundRows}=require('./file-context');
 
@@ -18,6 +18,9 @@ function matchQuery(text,name) {
   if(/^(?:你)?今天(?:你)?(?:都)?(?:办到|完成|办成|干|做)了?(?:哪些事|点啥|什么事情|什么事|什么|啥)$/.test(q)) return {kind:'results'};
   if(/^(?:你)?(?:今天|昨天|刚才|刚刚|这会儿|现在)(?:你)?(?:都)?在(?:你的)?(?:小屋|房间)(?:里|中)?(?:都|在|又|正|忙着)?(?:做了?什么|做了?啥|干了?什么|干了?啥|干嘛|忙什么|忙啥|忙些什么|都干了些啥)$/.test(q))
     return {kind:'activity'};
+  // 只接完整的问句，不能把“你在房间里做什么都行，先陪我聊聊”截成活动查询。
+  if(/^(?:你自己|你|现在|刚才|这会儿|此刻|又|都|正|呀|呢|[，,\s]){0,10}在(?:你的)?(?:小屋|房间)(?:里|中|现在|正|在|又|都|\s){0,5}(?:干嘛|做什么|干什么|忙什么|做啥|干啥)$/.test(q))
+    return {kind:'activity',current:!q.includes('刚才')};
   if(/^(?:你)?(?:最近|这阵子|这几天)?(?:都)?(?:对什么感兴趣|感兴趣的事有哪些|在研究什么|有什么兴趣|对啥感兴趣)$/.test(q)) return {kind:'interests'};
   if(/^(?:你)?(?:现在|还有|的)?(?:画画进度|画图进度|画画心愿|待画清单|哪些画还没画完|还有哪些画没画完|有哪些画没画完)(?:怎么样|如何|到哪了?)?$/.test(q)) return {kind:'progress'};
   const inquiry=drawingInquiry(addressed);
@@ -29,15 +32,16 @@ function matchQuery(text,name) {
   return null;
 }
 
-function activity(store,text,now) {
+function activity(store,text,now,current) {
   if(!enabled(store,'room')) return '房间自主生活还没开。可以去「设置 → 陪伴增强」打开。';
   const life=store.emotion.life || {};
-  if(/现在|此刻|这会儿/.test(text) && fresh(life.room,now,1)) return '我'+clean(life.room.text,64)+'。';
+  const present=current || /现在|此刻|这会儿/.test(text);
+  if(present && currentRoomActivity(life.room,now)) return '我'+clean(life.room.text,64)+'。';
   const day=new Date(now), yesterday=text.includes('昨天');
   if(yesterday) day.setDate(day.getDate()-1);
   const log=Array.isArray(life.roomLog)?life.roomLog.slice(-96):[];
   const steps=log.filter(a=>a && Date.parse(a.time)<=+now && localDateKey(new Date(a.time))===localDateKey(day) && clean(a.text))
-    .sort((a,b)=>Date.parse(a.time)-Date.parse(b.time)).slice(/刚才|刚刚|现在|这会儿/.test(text)?-1:-4)
+    .sort((a,b)=>Date.parse(a.time)-Date.parse(b.time)).slice(present || /刚才|刚刚/.test(text)?-1:-4)
     .map(a=>localMinute(new Date(a.time)).slice(-5)+' '+clean(a.text,64));
   return (yesterday?'昨天':'今天')+(steps.length?'在小屋里，'+steps.join('，')+'。':'的小屋手记还没记下活动。');
 }
@@ -80,7 +84,7 @@ function progress(store,workshop,topic,now) {
 function queryLife(store,workshop,query,text,now=new Date()) {
   if(!workshop?.state || !query) return '';
   switch(query.kind) {
-    case 'activity': return activity(store,text,now);
+    case 'activity': return activity(store,text,now,query.current);
     case 'progress': return progress(store,workshop,query.topic,now);
     case 'results': {
       const rows=receipts(store,workshop.state,now);

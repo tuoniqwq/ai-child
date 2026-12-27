@@ -76,11 +76,15 @@ function startReminderLoop(store, deliver, log = console.log) {
       const list = dueReminders(store, now);
       if (list.length) log('[提醒] 有 ' + list.length + ' 条到点，开始提醒');
       for (const r of list) {
-        if (deliver(r) === false) continue; // 桌面端在提醒卡渲染完成后回执，期间仍可补发。
-        if (store.markReminderDelivered) store.markReminderDelivered(r.id,now);
-        else {
-          r.deliveredAt = now.toISOString();
-          try { store.saveReminders(); } catch (err) { delete r.deliveredAt; throw err; }
+        try {
+          if (deliver(r) === false) continue; // 桌面端在提醒卡渲染完成后回执，期间仍可补发。
+          if (store.markReminderDelivered) store.markReminderDelivered(r.id,now);
+          else {
+            r.deliveredAt = now.toISOString();
+            try { store.saveReminders(); } catch (err) { delete r.deliveredAt; throw err; }
+          }
+        } catch (err) {
+          log('[提醒] 单条投递或确认失败，保留待重试：' + err.message);
         }
       }
     } catch (e) {
@@ -110,7 +114,10 @@ function listItems(store, limit = 200) {
   items.sort((a, b) => {
     if (a.done !== b.done) return a.done ? 1 : -1;
     if (!!a.dueAt !== !!b.dueAt) return a.dueAt ? -1 : 1;
-    return String(a.dueAt || '').localeCompare(String(b.dueAt || ''));
+    if (!a.dueAt) return 0;
+    const left=Date.parse(a.dueAt), right=Date.parse(b.dueAt);
+    if (!Number.isFinite(left) || !Number.isFinite(right)) return Number.isFinite(right)-Number.isFinite(left);
+    return left-right;
   });
   // 取前 limit 条：排序是"未完成在前、到期升序"，取尾部会丢掉最紧迫的那批
   return items.slice(0, Math.max(1, Number(limit) || 200));

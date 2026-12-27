@@ -1,5 +1,6 @@
 const { localDateKey, validCalendarDay } = require('./util');
 const { roomTime } = require('./room-time');
+const notebook = require('./first-notebook');
 
 const FURNITURE = Object.freeze([
   { id:'plant', name:'绿植', price:12 },
@@ -119,6 +120,7 @@ function asksFurniturePrice(text) {
 }
 function isRoomTopic(text) {
   if (realRoom(text)) return false;
+  if (String(text || '').includes(notebook.title)) return true;
   return /小屋|(?:你(?:自己的|的|这间|那间)?|虚拟|程序里的)房间|^\s*房间(?:里|内|现在|布置|怎么|[？?。]*$)/.test(String(text || ''));
 }
 
@@ -144,10 +146,17 @@ function roomScene(now, plant, speaking=false) {
   return '挂钟跟着电脑时间走，窗外是'+label+'，窗台的小鸟'+(night?'睡着了':'醒着')+'。'+pot;
 }
 
+function notebookLocation(room) {
+  const shelf=room?.items.find(item=>item.id==='shelf');
+  const place=shelf ? SLOTS[shelf.slot]+'的书架' : '门上方的小搁板';
+  return '绿皮笔记本《'+notebook.title+'》在'+place+'上。';
+}
+
 function roomViewFacts(room, now=new Date(), plant, speaking=false) {
   return [
     roomLayout(room),
     FIXED_DECOR,
+    notebookLocation(room),
     roomScene(now,plant,speaking)
   ];
 }
@@ -160,6 +169,9 @@ function localRoomAnswer(text, room, plant) {
     return room ? '我现在有 ' + room.coins + ' 零钱。' : roomLayout(room);
   }
   const named = query.replace(/^(?:你的小屋里|你的房间里|小屋里|房间里|你的)/, '');
+  const book=named.match(/^(?:那本|这本)?(.+?)(?:放|摆)?在(?:哪|哪里|哪儿|什么位置)$/)?.[1];
+  if (book && [notebook.title,'《'+notebook.title+'》','绿皮笔记本','旧笔记本','小屋纪念册'].includes(book))
+    return notebookLocation(room);
   for (const item of FURNITURE) {
     if (!named.startsWith(item.name)) continue;
     const rest = named.slice(item.name.length);
