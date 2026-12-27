@@ -4,7 +4,8 @@ const {activityChanges}=require('./keepsakes');
 const {localDateKey,localMinute,localClockReading,localClockAnswer,parseDueDate} = require('./util');
 const {localOnlyRequest} = require('./fileaccess');
 const {deniesWeb} = require('./web');
-const {describeRoom,roomViewFacts,furniturePrices,FURNITURE,SLOTS} = require('./room');
+const {describeRoom,roomViewFacts,furniturePrices,SLOTS} = require('./room');
+const kit=require('./house');
 const fileContext = require('./file-context');
 
 const groups = {
@@ -34,7 +35,7 @@ const rules = {
   outreach:'pause要求暂时不打扰，resume恢复主动联系，topic下次主动聊的主题写进text。',
   promise:'promises查未完成承诺，promise记录明确约定，by填child或user，fulfilled标记已经兑现。text写承诺内容，愿望不算。',
   time:'clock问本地日期或时间，elapsed问距上次聊天的时间。可换算相对日期，时刻模糊则when留空。',
-  room:'activity查今天或昨天小屋活动，results查今天完成事项，interests查兴趣，album查相册概况，plant查浇水状态，water明确要求给虚拟花盆浇水。room问小屋布置，buy买家具，move搬家具，walk走过去。text填绿植、小凳、边桌、落地灯、软沙发、书架或地毯。slot填窗边、左墙、右墙、门左、门右、书角。',
+  room:'activity查今天或昨天小屋活动，results查今天完成事项，interests查兴趣，album查相册概况，plant查浇水状态，water明确要求给虚拟花盆浇水。room问小屋布置，buy买家具，move搬家具，walk走过去。text填用户说的家具全名或地毯。slot填窗边、左墙、右墙、门左、门右、书角或卧室、书房、画室、阳台、小院、阁楼。',
   emotion:'tone仅在有依据时选tired、upset、happy或playful，不诊断。'
 };
 function normalize(raw) {
@@ -182,12 +183,17 @@ function propose(store,p,source,route,now=new Date()) {
       return {confirm:'现在给小屋的小花盆浇一次水',plant,day:localDateKey(now)};
     }
     case 'buy': case 'move': case 'walk': {
-      const item=FURNITURE.find(f=>f.name===text);
+      const item=kit.catalog.find(f=>f.name===text);
       if (action==='walk' && text==='地毯') return {confirm:'去地毯上散步'};
       if (!item) return missing;
       if (action==='buy') return {confirm:'花 '+item.price+' 枚虚拟零钱买'+text,item};
-      if (!store.workshopRoom?.items.some(r=>r.id===item.id)) return {reply:'小屋里还没有'+text+'。'};
+      const placed=kit.layout(store.workshopRoom).find(r=>r.id===item.id);
+      if (!placed) return {reply:'小屋里还没有'+text+'。'};
+      if (placed.space==='store') return {reply:text+'还收着，可以在房间里取出来。'};
       if (action==='walk') return {confirm:'走到'+text+'旁边',item};
+      const space=Object.keys(kit.rooms).find(k=>kit.rooms[k]===slot);
+      if(space) return {confirm:'把'+text+'搬到'+slot,item,space};
+      if(!item.legacy && SLOTS.includes(slot)) return {confirm:'把'+text+'搬到卧室'+slot+'附近',item,space:'bedroom',spot:SLOTS.indexOf(slot)};
       return SLOTS.includes(slot) ? {confirm:'把'+text+'搬到'+slot+'，有家具时互换位置',item,slot:SLOTS.indexOf(slot)} : missing;
     }
     default: return null;
@@ -240,7 +246,8 @@ function apply(store,workshop,p,plan,now=new Date()) {
         ? '浇好水了，今天不用再浇啦。':'我没能确认浇水记录，请看看小花盆。';
     }
     case 'walk': {
-      const location=item && store.workshopRoom?.items.find(r=>r.id===item.id);
+      const placed=item && kit.layout(store.workshopRoom).find(r=>r.id===item.id && r.space!=='store');
+      const location=placed && {id:placed.id,slot:placed.slot,space:placed.space};
       if (item && !location) return '房间布置发生变化，这次没有移动。';
       const activity={...location,text:item?'在'+text+'旁边休息':'在地毯上散步',time:now.toISOString()};
       store._withRollback(['emotion'],()=>{
@@ -250,6 +257,10 @@ function apply(store,workshop,p,plan,now=new Date()) {
       return '我'+activity.text+'。';
     }
     case 'move': case 'buy':
+      if(plan.space || !item.legacy) {
+        const [x,y]=kit.spots[plan.spot]||[];
+        return workshop.furnishRoom('house',{op:action==='move'?'place':'buy',space:plan.space||'bedroom',id:item.id,x,y},now).message;
+      }
       return workshop.furnishRoom(action,action==='buy'?item.id:{id:item.id,slot:plan.slot}).message;
     default: throw new Error('无法执行这项操作');
   }

@@ -64,7 +64,8 @@ function loadWorkshop(store) {
   if (validWorkshop(source)) return source;
   const repaired = { ...source, autoWater:source.autoWater===true,
     story:require('./story').recover(source.story),
-    plant: validPlant(source.plant) ? source.plant : null, room: validRoom(source.room) ? source.room : null,
+    plant: validPlant(source.plant) ? source.plant : null, room: validRoom(source.room) ? source.room :
+      validRoom({...source.room,house:undefined}) ? {...source.room,house:undefined} : null,
     wishes:recoverList(source.wishes, validWish, 'id'), editions:recoverList(source.editions, validEdition, 'image'),
     topics:recoverList(source.topics, validTopic, 'id').slice(0,50)
   };
@@ -195,14 +196,15 @@ class Workshop {
   }
 
   furnishRoom(action, value, now=new Date()) {
-    const preference=action==='choose' || action==='visit' ? agency.focus(this.store,now) ||
+    const preference=['choose','visit','tick'].includes(action) ? agency.focus(this.store,now) ||
       (action==='visit' && this.state.room?.autoBuy && enabled(this.store,'room')?'save':'') : '';
-    const result = visitRoom(this.state.room, action, value, now,Math.random,preference);
-    if(action==='peek') return result;
+    const result = require('./house-state').update(this,action,value,now,preference,visitRoom);
+    if(action==='peek'||result.room===this.state.room) return result;
     const previous=this.state.room?.items.length || 0;
     if(result.room.items.length>previous) result.room.items.at(-1).acquired=now.toISOString();
     if (JSON.stringify(this.state.room) !== JSON.stringify(result.room)) {
-      const changed=JSON.stringify(this.state.room?.items || [])!==JSON.stringify(result.room.items);
+      const changed=JSON.stringify(this.state.room?.items || [])!==JSON.stringify(result.room.items) ||
+        (this.state.room?.house?.extra.length||0)!==(result.room.house?.extra.length||0);
       this.commit({ ...this.state, room:result.room });
       if(changed) this.store.skills?.result('room');
     }

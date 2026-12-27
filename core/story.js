@@ -196,10 +196,12 @@ function tick(home,now=new Date()) {
     const item=room.items.find(row=>row.id===pref?.id);
     const slot=SLOTS.indexOf(pref?.place);
     // 同一个想法只落实一次。用户后来移动家具，次日也不会照旧想法搬回去。
-    if(item && slot>=0 && (!s.arranged || localDateKey(new Date(pref.time))>s.arranged)) {
+    const locked=room.items.some(p=>(p.id===item?.id || p.slot===slot) &&
+      (room.house?.places[p.id]?.manual || room.house?.places[p.id]?.space==='store'));
+    if(item && !locked && slot>=0 && (!s.arranged || localDateKey(new Date(pref.time))>s.arranged)) {
       if(slot!==item.slot) {
         const moved=visitRoom(room,'move',{id:item.id,slot},now).room;
-        room={...room,items:moved.items};
+        room={...room,items:moved.items,...(moved.house?{house:moved.house}:{})};
       }
       next.arranged=day;
     }

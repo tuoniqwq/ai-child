@@ -439,6 +439,60 @@ server.listen(0,'127.0.0.1',async()=>{try {
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if(auditMode==='house') {
+    w.showInactive();
+    const count=calls.length;
+    const click=selector=>js('document.querySelector('+JSON.stringify(selector)+').click();true');
+    const press=async name=>{
+      const target="Array.from($('house-panel').querySelectorAll('button')).find(b=>b.textContent==="+JSON.stringify(name)+")";
+      await wait(()=>js('!!'+target));await js(target+'.click();true');
+    };
+    const tool=name=>click('[data-tool='+name+']');
+    await click('#btn-workshop');await click('[data-room=home]');
+    await wait(()=>js("!!$('room-scene').title && $('room-coins').textContent.includes('35')"));
+    const images=new Set();
+    for(const key of ['study','studio','balcony','yard','attic','bedroom']) {
+      await click('[data-space='+key+']');images.add(await js("$('room-scene').toDataURL()"));
+    }
+    assert.equal(images.size,6);
+    await tool('小店');await press('全部');await click('[data-buy=easel]');
+    await wait(()=>js("!!document.querySelector('[data-item=easel]')"));
+    assert.equal(read('workshop.json').room.coins,5);
+    await js(`(()=>{
+      const b=document.querySelector('[data-item=easel]'),r=b.getBoundingClientRect();
+      const send=(type,x,y)=>b.dispatchEvent(new PointerEvent(type,{pointerId:1,bubbles:true,clientX:x,clientY:y}));
+      b.setPointerCapture=()=>{};
+      send('pointerdown',r.left,r.top);
+      send('pointermove',r.left+26,r.top+18);
+      send('pointerup',r.left+26,r.top+18);return true;
+    })()`);
+    await wait(()=>read('workshop.json').room.house.places.easel.manual);
+    await wait(()=>js("!$('room-auto').disabled"));
+    await click('[data-item=easel]');await press('转向');
+    await wait(()=>read('workshop.json').room.house.places.easel.flip);
+    await wait(()=>js("!$('room-auto').disabled"));await press('画室');
+    await wait(()=>js("!document.querySelector('[data-item=easel]')"));
+    await click('[data-space=studio]');await click('[data-item=easel]');await press('收起');
+    await wait(()=>js("!document.querySelector('[data-item=easel]')"));await press('搬来这里');
+    await wait(()=>js("!!document.querySelector('[data-item=easel]')"));
+    await tool('布置');await press('松绿');
+    await wait(()=>read('workshop.json').room.house.decor.studio?.wall===3);
+    await wait(()=>js("!$('room-auto').disabled"));
+    await tool('礼物');await click('[data-buy=scope]');await press('请它拆开');
+    await wait(()=>js("!$('house-panel').textContent.includes('请它拆开')"));
+    assert.equal(read('workshop.json').room.coins,5);
+    await tool('互动');await press('五子棋');await click('.chess button');
+    assert.equal(await js("document.querySelectorAll('.chess [data-piece=\"2\"]').length"),1);
+    await press('结束');await press('拼图');await click('.puzzle button');await click('.puzzle button:nth-child(2)');
+    await press('结束');await press('搭积木');await click('.blocks button');await press('保存');
+    await wait(()=>read('workshop.json').room.house.blocks?.[0]===1);
+    await press('结束');await tool('相册');
+    assert.ok(await js("!!document.querySelector('.house-photo').title && $('room-home').scrollWidth<=$('room-home').clientWidth+1"));
+    await tool('互动');await press('一起读');
+    await wait(()=>js("$('room-story').textContent.includes('一起读一本书')"));
+    assert.equal(calls.length,count);
+    report.house=true;server.close();return finish();
+  }
   if(auditMode==='growth') {
     w.showInactive();
     const before=read('chat-history.json').messages;

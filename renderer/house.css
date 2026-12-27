@@ -1,0 +1,42 @@
+#house-rooms,#house-tools {
+  display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:3px;margin:8px 0;
+}
+#house-rooms {background:#1b1c2a;padding:4px;border-radius:10px}
+#house-rooms button,#house-tools button {
+  font-size:13px;line-height:1.4;min-height:32px;position:relative;padding:4px 0;border:1px solid transparent;
+}
+#house-rooms button {background:transparent;color:#c7bfd6}
+#house-tools button {background:#2e3043;color:#e3dfed;border-color:#41445b}
+#house-rooms button[aria-pressed=true],#house-tools button[aria-pressed=true] {background:#494055;color:#ffdda4;border-color:#86684f}
+#room-home button.occupied:after {content:'';position:absolute;top:3px;right:3px;width:5px;height:5px;border-radius:50%;background:#98d6b0}
+#house-caption {margin:6px 2px;color:#babbd0;font-size:12px;line-height:1.6}
+#house-sky,#house-hits {position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;pointer-events:none}
+#house-hits .house-hit {position:absolute;transform:translate(-50%,-95%);background:transparent;cursor:grab;touch-action:none;
+  pointer-events:auto;border-radius:5px;min-width:18px;min-height:18px;padding:0;border:none}
+#house-hits .house-hit:hover,#house-hits .house-hit:focus-visible,#house-hits .dragging {outline:1px dashed #ffe4b6;background:#f7de8d22}
+#house-hits .dragging {z-index:3;cursor:grabbing;background:#ffdf7b66}
+#house-hits .invalid {outline-color:#ff7070;background:#ff404066}
+#house-panel {border:1px solid #484458;border-radius:12px;background:#212231;padding:10px;max-height:min(48vh,420px);overflow:auto;scrollbar-width:thin}
+#house-panel p {color:#c5c3d6;margin:4px 0 8px;line-height:1.65}
+.house-row {display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:6px 0;min-width:0;font-size:13px}
+.house-row strong {color:#ffdaa0;min-width:44px}
+.house-row small {margin-right:auto;font-size:12px;color:#adc7c0}
+.house-row .mini {padding:5px 8px;font-size:13px;min-height:30px}
+.house-row label {display:flex;gap:6px;align-items:center;cursor:pointer}
+.house-row select {background:#323244;color:#ebdbbb;border:1px solid #575163;border-radius:5px;padding:5px;max-width:100%}
+.house-game {display:grid;margin:8px auto;gap:2px;max-width:330px}
+#house-panel .house-game button {min-width:0;aspect-ratio:1;border-radius:3px;padding:0;border:0;min-height:0;position:relative}
+#house-panel .chess {background:#d29a65;gap:0;border:5px solid #e4b074;border-radius:6px}
+#house-panel .chess button {background:linear-gradient(90deg,transparent 48%,#6e4935 48% 52%,transparent 52%),linear-gradient(transparent 48%,#6e4935 48% 52%,transparent 52%)}
+#house-panel .chess button:hover {background-color:#ffecb599}
+.chess button:not([data-piece="0"]):after {content:'';position:absolute;inset:8%;border-radius:50%;background:radial-gradient(at 32% 25%,#655961,#121226);box-shadow:0 1px 2px #47324088}
+#house-panel .chess button[data-piece="2"]:after {background:radial-gradient(at 30% 25%,white,#e4d8b9)}
+#house-panel .puzzle button {aspect-ratio:8/5}
+#house-panel .puzzle button[aria-pressed=true] {outline:2px solid #ffd98b;z-index:1}
+.house-photo,.house-toy,.puzzle canvas {display:block;width:100%;image-rendering:pixelated}
+.house-icon {width:46px;image-rendering:pixelated;border-radius:6px;background:#2e2c40}
+.house-photo,.house-toy {border-radius:8px;background:#171927;margin:6px 0}
+#room-home details summary {cursor:pointer;color:#bdc1cd;font-size:13px;padding:8px 0}
+#room-home .room-wallet strong {font-size:13px}
+#room-board.bedtime:after {content:'';position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 65%,#f8b34f21,#151338b0)}
+@media(prefers-reduced-motion:reduce){#room-home .room-walker.is-moving {animation-play-state:paused!important}}

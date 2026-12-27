@@ -1,7 +1,7 @@
 // 只从已保存的事件生成相册。没有时间的旧记录不猜日期，图片沿用聊天里的相对路径。
 const {localDateKey,validCalendarDay}=require('./util');
 const {generatedImagePath}=require('./image');
-const {FURNITURE}=require('./room');
+const {catalog:FURNITURE,owned}=require('./house');
 const {clean,enabled}=require('./comfort');
 const {fromFile}=require('./file-context');
 
@@ -60,7 +60,7 @@ function scanAlbum(store,state,archive,now,summary) {
     add(plant.planted,'moment','种下小苗');
     if (validCalendarDay(plant.bloomed)) add(plant.bloomed,'moment','第一次记录到花开');
   }
-  for(const item of state.room?.items || []) {
+  for(const item of owned(state.room)) {
     const furniture=FURNITURE.find(f=>f.id===item.id);
     if(furniture) add(item.acquired,'moment','添了'+furniture.name);
   }
@@ -109,7 +109,7 @@ function receipts(store,state,now=new Date()) {
   const today=value=>typeof value==='string' && Date.parse(value)<=+now && dayOf(value)===day;
   const rows=[];
   if(state.plant?.watered===day) rows.push(state.plant.wateredBy==='child'?'它给小花盆浇了水':'小花盆已浇水');
-  for(const item of state.room?.items || []) {
+  for(const item of owned(state.room)) {
     if(today(item.acquired)) rows.push('小屋添了'+FURNITURE.find(f=>f.id===item.id).name);
   }
   const count=(items,label)=>{ if(items.length) rows.push(label+items.length+' 次'); };

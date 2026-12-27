@@ -1,15 +1,9 @@
 const { localDateKey, validCalendarDay } = require('./util');
 const { roomTime } = require('./room-time');
 const notebook = require('./first-notebook');
+const kit=require('./house');
 
-const FURNITURE = Object.freeze([
-  { id:'plant', name:'绿植', price:12 },
-  { id:'stool', name:'小凳', price:16 },
-  { id:'table', name:'边桌', price:18 },
-  { id:'lamp', name:'落地灯', price:20 },
-  { id:'sofa', name:'软沙发', price:24 },
-  { id:'shelf', name:'书架', price:28 }
-]);
+const FURNITURE = Object.freeze(kit.catalog.filter(f=>f.legacy).map(({id,name,price})=>({id,name,price})));
 const SLOTS = ['窗边','左墙','右墙','门左','门右','书角'];
 // 固定布置对应 renderer/room.js 绘制的房间；家具从存档读取。
 const FIXED_DECOR = '墙是偏紫的，地板是木色的，有扇带窗帘的窗户，中间铺着地毯。';
@@ -28,7 +22,7 @@ function validRoom(room) {
     ids.add(item.id);
     slots.add(item.slot);
   }
-  return true;
+  return require('./house-state').valid(room.house);
 }
 
 function pickFurniture(room) {
@@ -39,6 +33,7 @@ function buy(room, item) {
   if (!item || !pickFurniture(room).includes(item)) throw new Error('这件家具已拥有，或房间零钱不够');
   const slot = SLOTS.findIndex((_name, index) => !room.items.some(owned => owned.slot === index));
   room.items.push({ id:item.id, slot });
+  require('./house-state').syncSlots(room,[item.id]);
   room.coins -= item.price;
   return item.name;
 }
@@ -60,8 +55,11 @@ function visitRoom(previous, action, value, now = new Date(), random = Math.rand
     const slot = value?.slot;
     if (index < 0 || !Number.isInteger(slot) || slot < 0 || slot >= SLOTS.length) throw new Error('这个位置放不了这件家具');
     const other = room.items.findIndex((item,i) => item.slot === slot && i !== index);
+    if(room.house?.gifts.some(g=>g.state==='pending' && (value.id===g.id || room.items[other]?.id===g.id)))
+      throw Error('这里有还没拆的礼物，请先拆开');
     if (other >= 0) room.items[other] = { ...room.items[other], slot:room.items[index].slot };
     room.items[index] = { ...room.items[index], slot };
+    require('./house-state').syncSlots(room,[value.id,...(other>=0?[room.items[other].id]:[])]);
     message = other >= 0 ? '两件家具已经互换位置。' : '家具搬好啦。';
   } else if (action === 'auto') {
     room.autoBuy = value === true;
@@ -96,6 +94,7 @@ function visitRoom(previous, action, value, now = new Date(), random = Math.rand
 }
 
 function furnishedLayout(room) {
+  if(room?.house) return kit.layout(room).map(p=>p.name+'在'+(room.house.places[p.id]?kit.location(p):SLOTS[p.slot])).join('、');
   return (room?.items || []).map(({id,slot}) => FURNITURE.find(item => item.id === id).name + '在' + SLOTS[slot]).join('、');
 }
 
@@ -105,11 +104,19 @@ function roomLayout(room) {
 }
 
 function describeRoom(room, includeLayout = true) {
+  if(room?.house && includeLayout) {
+    const items=kit.layout(room);
+    const brief=items.slice(0,4).map(p=>p.name+'在'+(room.house.places[p.id]?kit.location(p):SLOTS[p.slot])).join('、');
+    return '房间有 '+room.coins+' 零钱，'+(brief||'还没添家具')+(items.length>4?'等共'+items.length+'件':'')+
+      '。可点「让它挑一件」，每日自选'+(room.autoBuy?'已开启':'已关闭')+'。';
+  }
   return ROOM_FUNCTIONS + (includeLayout ? roomLayout(room) : '') +
+    (room?.house?'点家具可互动，布置里能换装饰，收纳可跨房间搬动。可一起读书、画画、拼图、搭积木、下五子棋，礼物可收好。'+
+      (room.house.projects?'允许按兴趣布置角落。':'自主布置角落已关闭。'):'') +
     (room ? '每日自选' + (room.autoBuy ? '已开启' : '已关闭') + '。' : '') + '添家具可在房间操作。';
 }
 
-const itemNames = FURNITURE.map(item => item.name).join('|');
+const itemNames = kit.catalog.map(item => item.name).join('|');
 const roomNouns = '(?:房间|小屋|家具|桌|椅|床|地毯|灯|盆栽|' + itemNames + ')';
 const priceQuestion = new RegExp(roomNouns + '.{0,12}(?:多少|价格|买|挑|选|划算|够)|(?:买|挑|选|价格).{0,12}' + roomNouns);
 function realRoom(text) {
@@ -147,6 +154,9 @@ function roomScene(now, plant, speaking=false) {
 }
 
 function notebookLocation(room) {
+  if(room?.house?.book) return '绿皮笔记本《'+notebook.title+'》在'+kit.rooms[room.house.book]+'的搁板上。';
+  const p=room?.house?.places.shelf;
+  if(p) return '绿皮笔记本《'+notebook.title+'》在'+(p.space==='store'?'卧室门上方的小搁板':kit.location(p)+'的书架')+'上。';
   const shelf=room?.items.find(item=>item.id==='shelf');
   const place=shelf ? SLOTS[shelf.slot]+'的书架' : '门上方的小搁板';
   return '绿皮笔记本《'+notebook.title+'》在'+place+'上。';
@@ -155,7 +165,8 @@ function notebookLocation(room) {
 function roomViewFacts(room, now=new Date(), plant, speaking=false) {
   return [
     roomLayout(room),
-    FIXED_DECOR,
+    room?.house ? '小屋有卧室、书房、画室、阳台、小院和阁楼，卧室里有带窗帘的窗户。'+
+      Object.entries(room.house.decor).map(([space,d])=>kit.rooms[space]+'的布置是'+Object.entries(d).map(([k,v])=>kit.themes[k][v]).join('、')+'。').join('') : FIXED_DECOR,
     notebookLocation(room),
     roomScene(now,plant,speaking)
   ];
@@ -172,11 +183,12 @@ function localRoomAnswer(text, room, plant) {
   const book=named.match(/^(?:那本|这本)?(.+?)(?:放|摆)?在(?:哪|哪里|哪儿|什么位置)$/)?.[1];
   if (book && [notebook.title,'《'+notebook.title+'》','绿皮笔记本','旧笔记本','小屋纪念册'].includes(book))
     return notebookLocation(room);
-  for (const item of FURNITURE) {
+  for (const item of kit.catalog) {
     if (!named.startsWith(item.name)) continue;
     const rest = named.slice(item.name.length);
     if (/^(?:放|摆)?在(?:哪|哪里|哪儿|什么位置)$/.test(rest)) {
-      const owned = room?.items.find(entry => entry.id === item.id);
+      const owned = kit.owned(room).find(entry => entry.id === item.id);
+      if(owned && room.house?.places[item.id]) return item.name+'在'+kit.location(room.house.places[item.id])+'。';
       return owned ? item.name + '在' + SLOTS[owned.slot] + '。' : '我还没添' + item.name + '。';
     }
     if (/^(?:要|卖)?多少(?:钱|零钱)$/.test(rest)) return item.name + '要 ' + item.price + ' 房间零钱。';
@@ -188,7 +200,7 @@ function localRoomAnswer(text, room, plant) {
 }
 
 function furniturePrices() {
-  return FURNITURE.map(item => item.name + ' ' + item.price).join('、');
+  return kit.catalog.map(item => item.name + ' ' + item.price).join('、');
 }
 
 module.exports = { validRoom, visitRoom, describeRoom, furniturePrices, asksFurniturePrice, isRoomTopic, roomViewFacts, localRoomAnswer, plantView, roomScene, FURNITURE, SLOTS };

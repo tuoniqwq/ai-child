@@ -1,7 +1,8 @@
 'use strict';
 
 const {enabled,canUse}=require('./comfort');
-const {FURNITURE,SLOTS}=require('./room');
+const {SLOTS}=require('./room');
+const {catalog:FURNITURE,owned:possessions}=require('./house');
 const {localDateKey}=require('./util');
 const notebook=require('./first-notebook');
 const {roomSleeping}=require('./room-time');
@@ -27,6 +28,7 @@ function tools(store,now) {
 
 // 独处记录只能选择已经开放的活动，不能指定网址、路径、画题或执行参数。
 const activities={
+  ...Object.fromEntries(FURNITURE.filter(f=>!f.legacy).map(f=>[f.id,'用'+f.name])),
   plant:'养植物',stool:'坐坐',table:'构思画',lamp:'灯下发呆',sofa:'休息',shelf:'读书',
   bird:'窗边看鸟',walk:'散步',save:'攒零钱'
 };
@@ -54,16 +56,22 @@ function questions(store,due,now) {
       (choices.includes('bedtime')?'bedtime 表示邀请听连载。':'')+'不确定就留空。';
   }
   if(enabled(store,'room')) {
-    const owned=(store.workshopRoom?.items || []).map(item=>item.id);
-    const prices=FURNITURE.filter(item=>!owned.includes(item.id)).map(item=>item.id+' '+item.price);
-    fields.focus='从近况选在小屋想做的事，填一个英文键。已有家具 '+(owned.join('/')||'无')+'。'+
-      (store.workshopRoom?'零钱 '+store.workshopRoom.coins+'，可选家具价格 '+(prices.join('/')||'已添齐')+'。':'')+
+    const owned=possessions(store.workshopRoom).map(item=>item.id);
+    const furniture=FURNITURE.map(f=>f.id+' '+f.name+(owned.includes(f.id)?
+      (store.workshopRoom.house?.places[f.id]?.space==='store'?'已收起':'已有'):f.price)).join('/');
+    fields.focus='从近况选在小屋想做的事，填一个英文键。'+
+      (store.workshopRoom?'零钱 '+store.workshopRoom.coins+'。':'')+'家具与价格 '+furniture+'。'+
       (roomNote(store,now)||'')+
-      '可以继续原来的活动，也能改选、为未买的家具攒钱或填 release 放下旧打算。没想法留空。'+JSON.stringify(activities);
+      '可以继续原来的活动、改选、为未买的家具攒钱、bird 看鸟、walk 散步、save 攒钱或 release 放下打算。没想法留空。';
     if(canOpenNotebook(store,now)) {
       fields.focus+=' 也可填 notebook 翻一页《'+notebook.title+'》（小屋的来历），不感兴趣就跳过。';
     }
     if(store.story?.arrange) fields.place='想搬动 focus 对应的家具时，填'+SLOTS.join('、')+'之一，不想搬就留空。';
+    const h=store.workshopRoom?.house;
+    if(h?.projects) {
+      const toys=FURNITURE.filter(f=>f.group===3 && owned.includes(f.id) && !h.places[f.id]?.manual && h.places[f.id]?.space!=='store');
+      if(toys.length)fields.putAway='若换了兴趣，想把某件旧玩具暂时收好，可填 '+toys.map(f=>f.id).join('/')+'。没想法留空。';
+    }
   }
   if(due.includes('mood') && settings.moodDrift?.enabled!==false)
     fields.feeling='若本次 mood 有具体经历支持，用两到六个字描述现在的感受，否则留空。不要因对方没来而预设感受。';
@@ -83,6 +91,8 @@ function interpret(store,options,result,changes,now,finished=now) {
   }
   if(fields.focus && enabled(store,'room') && typeof result.focus==='string' && Object.hasOwn(activities,result.focus)) {
     changes.focus={id:result.focus,time:now.toISOString()};
+    if(fields.putAway && store.workshopRoom?.house?.projects && result.putAway!==result.focus &&
+      FURNITURE.some(f=>f.group===3 && f.id===result.putAway)) changes.focus.putAway=result.putAway;
     if(fields.place && store.story?.arrange && SLOTS.includes(result.place))
       changes.focus.place=result.place;
   }
@@ -102,7 +112,7 @@ function roomNote(store,now) {
   const pref=preference(store,now);
   if(!pref) return '';
   const furniture=FURNITURE.find(f=>f.id===pref.id);
-  const missing=furniture && !store.workshopRoom?.items.some(item=>item.id===pref.id);
+  const missing=furniture && !possessions(store.workshopRoom).some(item=>item.id===pref.id);
   return '前些时候想'+activities[pref.id]+(missing?'，还没买'+furniture.name+'，要攒到'+furniture.price+'零钱':'')+'。这只是想法，可以改变。';
 }
 

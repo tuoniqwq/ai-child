@@ -19,6 +19,7 @@
 
   async function show(name, original) {
     clearTimeout(roomTimer);
+    house.stop();
     const wasOpen = visible();
     if (!wasOpen) priorFocus = document.activeElement;
     openModal('workshop-modal');
@@ -43,7 +44,7 @@
       if (name === 'wishes') await refreshWishes(turn);
       if (name === 'living') await journal.showLife(()=>currentTab(turn,name));
       if (name === 'skills') await skillDesk.open(()=>currentTab(turn,name));
-      if (name === 'story') await storyDesk.open(()=>currentTab(turn,name));
+      if (name === 'story') await storyDesk.open(()=>currentTab(turn,name),original);
       if (name === 'plant') {
         const plant = await api.plant();
         if (turn === revision && visible()) renderPlant(plant);
@@ -59,6 +60,7 @@
 
   function hide() {
     clearTimeout(roomTimer);
+    house.stop();
     revision++;
     closeModal('workshop-modal');
     if (priorFocus && priorFocus.offsetParent) priorFocus.focus();
@@ -254,12 +256,13 @@
   let roomTask = null;
   let confirmedRoom = null;
   let roomTimer;
+  const house=createHouseUI({control,show,changeRoom,tell,refresh:refreshRoomScene,active:()=>visible() && activeTab==='home'});
   // 仅重画房间背景。不能重复 visit，否则会触发领零钱、购买或重建家具控件。
   function refreshRoomScene() {
     clearTimeout(roomTimer);
     if (!confirmedRoom || !visible() || activeTab !== 'home' || document.hidden) return;
     const now = new Date();
-    drawRoom(confirmedRoom.room.items, now, confirmedRoom.weather, confirmedRoom.art);
+    house.draw(now);
     roomTimer = setTimeout(refreshRoomScene, 60000 - (now.getSeconds()*1000 + now.getMilliseconds()));
   }
   document.addEventListener('visibilitychange', refreshRoomScene);
@@ -283,7 +286,9 @@
   reducedMotion.addEventListener('change', updateRoomMotion);
   $('room-motion').addEventListener('click', () => {
     walkPreference = $('room-motion').getAttribute('aria-pressed')!=='true';
+    $('room-motion').dataset.paused=String(!walkPreference);
     updateRoomMotion();
+    house.motion();
   });
   function renderFurniture({ room:home, catalog, slots, activity }) {
     const balance = $('room-coins');
@@ -301,6 +306,7 @@
     walker.style.top=pos ? ((pos[1]+7)/150*100)+'%' : '';
     walker.classList.toggle('at-furniture',!!pos);
     updateRoomMotion();
+    house.render(confirmedRoom);
     refreshRoomScene();
     const catalogEl = $('room-catalog');
     catalogEl.replaceChildren();
@@ -334,7 +340,10 @@
 
   async function changeRoom(action, value, turn = revision) {
     if (roomTask) {
-      if (action !== 'visit') return;
+      if (action !== 'visit') {
+        if(action!=='peek')tell('正在保存上一次布置，请稍后再试。');
+        return;
+      }
       await roomTask.catch(() => {});
       if (!currentTab(turn,'home')) return;
     }
@@ -345,13 +354,14 @@
     try {
       const result = await task;
       confirmedRoom = result;
-      if(result.frame) {
-        window.child.readImage(result.frame,{thumb:true}).then(async pic=>{
+      for(const key of ['frame','recentArt']) {
+        if(!result[key]) continue;
+        window.child.readImage(result[key],{thumb:true}).then(async pic=>{
           if(!pic.ok || confirmedRoom!==result) return;
           const art=new Image();
           art.src=pic.dataUrl;
           await art.decode();
-          if(confirmedRoom===result) { result.art=art;refreshRoomScene(); }
+          if(confirmedRoom===result) { result[key==='frame'?'art':'canvasArt']=art;refreshRoomScene(); }
         }).catch(()=>{});
       }
       if (!currentTab(turn,'home')) return;

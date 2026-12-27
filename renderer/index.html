@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="workshop.css">
   <link rel="stylesheet" href="notebook.css">
+  <link rel="stylesheet" href="house.css">
 </head>
 <body>
   <header>
@@ -161,12 +162,18 @@
         <div id="topic-list" class="workshop-list"></div>
       </section>
       <section id="room-home" class="hidden">
+        <nav id="house-rooms" aria-label="逛逛小屋"></nav>
         <div class="room-board" id="room-board">
           <canvas id="room-scene" width="240" height="150" role="img" aria-label="小人的房间和家具"></canvas>
+          <canvas id="house-sky" width="240" height="150" aria-hidden="true"></canvas>
+          <div id="house-hits"></div>
           <img id="room-walker" alt="" class="room-walker">
           <canvas id="room-prop" width="256" height="32" aria-hidden="true" class="hidden"></canvas>
           <button type="button" id="room-notebook" title="翻开《最初的搭档》" aria-label="翻开《最初的搭档》" aria-haspopup="dialog"></button>
         </div>
+        <div id="house-caption"></div>
+        <nav id="house-tools" aria-label="小屋工具"></nav>
+        <section id="house-panel" hidden></section>
         <p id="room-activity" class="hidden"></p>
         <button type="button" id="notebook-link" aria-haspopup="dialog">
           <span class="little-cover" aria-hidden="true"></span>
@@ -179,7 +186,9 @@
           <button type="button" id="room-choose" class="mini">让它挑一件</button>
           <label><input id="room-auto" type="checkbox">每日自选 · 可以买一件，也可以攒钱</label>
         </div>
-        <div id="room-catalog" class="room-catalog" aria-label="家具"></div>
+        <details><summary>卧室 · 六格快捷布置</summary>
+          <div id="room-catalog" class="room-catalog" aria-label="家具"></div>
+        </details>
       </section>
     </section>
   </div>
@@ -781,10 +790,14 @@
   <script src="sound.js"></script>
   <script src="../core/room-time.js"></script>
   <script src="room-light.js"></script>
+  <script src="../core/house.js"></script>
+  <script src="house-art.js"></script>
   <script src="room.js"></script>
   <script src="journal.js"></script>
   <script src="story.js"></script>
   <script src="skills.js"></script>
+  <script src="house-games.js"></script>
+  <script src="house-ui.js"></script>
   <script src="workshop.js"></script>
 </body>
 </html>

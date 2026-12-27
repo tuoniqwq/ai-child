@@ -57,7 +57,7 @@ function drawWallClock(rect, now) {
   rect('#bd684f',x,y,1,1);
 }
 
-function drawRoomWindow(ctx, rect, light,weather,minute) {
+function drawRoomWindow(ctx, rect, light,weather,minute,curtain=['#944f66','#e49581']) {
   rect('#4a344a',62,11,68,45);
   rect('#ebb486',65,13,62,40);
   const sky = ctx.createLinearGradient(0,16,0,44);
@@ -111,9 +111,9 @@ function drawRoomWindow(ctx, rect, light,weather,minute) {
   rect('#bb795f',62,52,68,4);
   rect('#ffd5a1',60,51,72,2);
   for (const x of [60,123]) {
-    rect('#944f66',x,12,9,39);
-    rect('#c47578',x+1,13,6,37);
-    rect('#e49581',x+3,14,2,35);
+    rect(curtain[0],x,12,9,39);
+    rect(curtain[1],x+1,13,6,37);
+    rect('#fff0ca66',x+3,14,2,35);
     rect('#f7bd7c',x,36,9,3);
   }
 

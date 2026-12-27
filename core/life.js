@@ -177,10 +177,14 @@ function roomActivity(s,room,now=new Date(),watered=false) {
   const hour=now.getHours(), sleep=roomSleeping(now);
   const page=!sleep && notebook.opened(life.notebook,now,0.5);
   const reading=page && (!old || Date.parse(life.notebook.time)>Date.parse(old.time));
-  if (!reading && !watered && typeof old?.text==='string' && old.text.trim() && age>=0 && age<30*minute &&
-      (!old.id || room.items.some(item=>item.id===old.id && item.slot===old.slot)) &&
+  const placed=require('./house').layout(room).filter(p=>p.space!=='store');
+  const intent=agency.preference(s,now);
+  const newPlan=intent && Date.parse(intent.time)>Date.parse(old?.time) && intent.id!==old?.id;
+  if (!reading && !newPlan && !watered && typeof old?.text==='string' && old.text.trim() && age>=0 && age<30*minute &&
+      (!old.id || placed.some(item=>item.id===old.id && item.slot===old.slot && (!old.space||item.space===old.space))) &&
       (!room.lastVisit || !old.pose || (old.pose==='sleep')===sleep)) return old;
-  const furniture=room.items.map(({id,slot})=>({id,slot,text:activities[id],pose:poses[id]}));
+  const furniture=placed.map(({id,slot,space,text,use})=>({id,slot,space,text:activities[id]||text,
+    pose:poses[id]||({read:'book',paint:'sketch',sky:'bird',plant:'leaf',night:'light'})[use]||'rest'}));
   const near=id=>furniture.find(item=>item.id===id);
   const walk={text:'在地毯上散步',pose:'walk'};
   const windowSeat={text:'在窗边看小鸟',pose:'bird'};
@@ -188,7 +192,8 @@ function roomActivity(s,room,now=new Date(),watered=false) {
   let choice;
   if(watered) choice={text:'给小花盆浇好了水，正在看叶子',pose:'water'};
   else if(reading) choice={...near('shelf'),pose:'book',text:'翻开了《'+notebook.title+'》里的〈'+page.heading+'〉'};
-  else if(room.lastVisit && sleep) choice={...near('sofa'),text:near('sofa')?'窝在沙发上打盹':'在地毯上打盹',pose:'sleep'};
+  else if(room.lastVisit && sleep) choice={...near('bed')||near('sofa'),
+    text:near('bed')?'躺在床上睡觉':near('sofa')?'窝在沙发上打盹':'在地毯上打盹',pose:'sleep'};
   else {
     let keepInRotation=false;
     if(room.lastVisit) {
@@ -197,7 +202,7 @@ function roomActivity(s,room,now=new Date(),watered=false) {
       const preferred=near(focus) || (focus==='bird' && hour<19?windowSeat:focus==='walk'?walk:null) ||
         (hour<9?near('plant')||windowSeat:hour>=19?near('lamp'):near('shelf'));
       // 新近自己选的活动可以继续。过了这一段专注时间，旧偏好仍能影响以后选什么。
-      const pref=agency.preference(s,now);
+      const pref=intent;
       keepInRotation=pref && (preferred?.id===pref.id || preferred?.pose===pref.id);
       const continuing=keepInRotation && +now-Date.parse(pref.time)<2*3600000;
       if(preferred && (continuing || preferred.pose!==old?.pose)) choice=preferred;

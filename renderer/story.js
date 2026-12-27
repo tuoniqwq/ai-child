@@ -303,7 +303,8 @@ const storyDesk=(()=>{
     if(!idle() || JSON.stringify(data)===JSON.stringify(result)) return;
     data=result;revision++;render();
   }
-  return {refresh,async open(current) {
+  return {refresh,async open(current,target) {
+    if(names.includes(target)) section=target;
     active=current;
     const token=++revision;
     root.replaceChildren();

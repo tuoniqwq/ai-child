@@ -28,8 +28,8 @@ function colorHint(store,now) {
 function roomHistory(store,now) {
   const logs=list(store.emotion.life?.roomLog).slice(-96).filter(r=>recent(r,now,7));
   if(!logs.length) return '';
-  const {FURNITURE}=require('./room');
-  const use=(store.workshopRoom?.items || []).flatMap(item=>{
+  const {catalog:FURNITURE,owned}=require('./house');
+  const use=owned(store.workshopRoom).flatMap(item=>{
     const name=FURNITURE.find(f=>f.id===item.id)?.name;
     if(!name) return [];
     const count=logs.filter(r=>r.id===item.id && r.pose!=='sleep').length;

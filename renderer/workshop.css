@@ -54,15 +54,11 @@
 .room-board { position: relative; border: 1px solid #5c4653; overflow: hidden; background: #3a2c3f; border-radius: 9px; }
 #room-scene { display: block; width: 100%; height: auto; image-rendering: pixelated; }
 .room-walker { position: absolute; width: 15%; height: 30%; object-fit: contain; object-position: bottom center; left: 43%; top: 78%; transform: translate(-50%, -100%); pointer-events: none; filter: drop-shadow(0 3px 2px #28233372); }
-#room-home:not(.hidden) .room-walker.is-moving { animation: room-wander 24s linear infinite; }
+#room-home:not(.hidden) .room-walker.is-moving { animation: room-wander .64s ease-in-out infinite; }
 .modal.hidden .room-walker { animation-play-state: paused !important; }
 @keyframes room-wander {
-  0%, 7%, 100% { left: 41%; top: 77%; transform: translate(-50%,-100%); }
-  23% { left: 67%; top: 78%; transform: translate(-50%,-102%); }
-  32% { left: 67%; top: 78%; transform: translate(-50%,-100%) scaleX(-1); }
-  48%, 54% { left: 57%; top: 62%; transform: translate(-50%,-100%) scaleX(-1); }
-  73% { left: 32%; top: 64%; transform: translate(-50%,-103%) scaleX(-1); }
-  85%, 91% { left: 35%; top: 83%; transform: translate(-50%,-100%); }
+  0%,100% { transform:translate(-50%,-100%); }
+  50% { transform:translate(-50%,-102%); }
 }
 .room-wallet { display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: 7px; margin: 10px 0; }
 .room-wallet strong { color: #f2c98a; }

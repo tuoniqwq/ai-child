@@ -1,5 +1,4 @@
-// 房间场景使用固定像素坐标。中间留给小人走动，家具沿墙和门摆放。
-const furniturePositions = [[105,75],[43,91],[199,88],[34,131],[204,129],[155,77]];
+const furniturePositions=houseKit.spots;
 
 // 一次画好八帧，由 CSS 切帧。窗口隐藏或减少动态效果时不挂绘制定时器。
 function drawRoomAction(canvas,pose) {
@@ -46,8 +45,11 @@ function drawRoomAction(canvas,pose) {
   return true;
 }
 
-function drawRoom(items, now = new Date(), weather='clear', art) {
-  const scene = document.getElementById('room-scene');
+function drawRoom(items, now = new Date(), weather='clear', art, view={}) {
+  const {space='bedroom',canvas:scene=document.getElementById('room-scene')}=view;
+  const decor=houseArt.style(space,view.decor?.[space]);
+  const outside=space==='yard'||space==='balcony';
+  items=items.map(p=>({...houseKit.find(p.id),...p,...(p.x==null?{x:furniturePositions[p.slot][0],y:furniturePositions[p.slot][1]}:{})}));
   const ctx = scene.getContext('2d');
   const light = roomLight(now);
   scene.title = light.label + ' · 本地时间 ' + light.time;
@@ -56,38 +58,15 @@ function drawRoom(items, now = new Date(), weather='clear', art) {
     ctx.fillStyle = color;
     ctx.fillRect(x,y,w,h);
   };
-  rect('#30273e',0,0,240,150);
-  rect('#695067',9,7,222,61);
-  rect('#785a6c',16,12,208,45);
-  rect('#5a435c',16,57,208,10);
-  rect('#a57d63',9,65,222,4);
-  rect('#b98c68',9,69,222,71);
-  for (let y = 72; y < 139; y += 9) {
-    rect('#a77960',9,y,222,1);
-    for (let x = 22 + (y % 2) * 17; x < 231; x += 42) rect('#a77960',x,y+1,1,Math.min(8,139-y));
-  }
-  rect('#8c6157',9,140,222,3);
-
+  weather=roomWeather(now,weather);
+  houseArt.base(ctx,rect,space,decor,light,now,weather);
+  if(!outside){
   rect('#513e55',170,24,24,21);
   rect('#c89975',172,26,20,17);
   rect('#efe0a6',174,28,16,13);
   rect('#75897c',176,34,12,5);
   rect('#d5a276',181,31,4,4);
 
-  rect('#a56d64',77,94,88,32);
-  rect('#f2be94',79,97,84,26);
-  rect('#bd7c77',82,100,78,20);
-  rect('#e5a08b',92,105,58,10);
-  rect('#e0a784',82,107,78,4);
-  for (const x of [89,120,151]) {
-    rect('#f9c991',x-1,105,3,9);
-    rect('#f9c991',x-4,108,9,3);
-    rect('#ffdfad',x-1,108,3,3);
-  }
-  for (let i = 0; i < 14; i++) {
-    rect('#f2cfaa',79+i*6,92,3,2);
-    rect('#f2cfaa',79+i*6,126,3,2);
-  }
   rect('#855b61',18,31,27,36);
   rect('#936a6b',21,34,21,32);
   rect('#835964',23,36,17,13);
@@ -97,9 +76,9 @@ function drawRoom(items, now = new Date(), weather='clear', art) {
   rect('#f1bc86',25,51,3,3);
   rect('#f6c48d',15,67,33,3);
 
-  drawRoomLight(ctx, rect, light);
-  weather=roomWeather(now,weather);
-  drawRoomWindow(ctx, rect, light,weather,now.getMinutes());
+  }
+  drawRoomLight(ctx,rect,light);
+  if(!outside) drawRoomWindow(ctx,rect,light,weather,now.getMinutes(),houseArt.palettes.curtain[decor.curtain]);
   if(art) {
     ctx.imageSmoothingEnabled=false;
     rect('#523848',170,15,34,34);
@@ -109,23 +88,41 @@ function drawRoom(items, now = new Date(), weather='clear', art) {
     const w=Math.max(1,Math.round(art.naturalWidth*ratio)),h=Math.max(1,Math.round(art.naturalHeight*ratio));
     ctx.drawImage(art,187-Math.ceil(w/2),32-Math.ceil(h/2),w,h);
   }
-  drawWallClock(rect, now);
+  if(!outside) drawWallClock(rect, now);
+  const fixture=houseArt.fixture(space);
+  rect('#e7a874',fixture.x-14,63,28,2);
+  houseArt.sprite(ctx,fixture,now);
 
   // 没添置落地书架时，笔记本放在门上的小搁板，不占家具格。
-  const shelf=items.find(item=>item.id==='shelf');
-  const [bx,by]=shelf ? furniturePositions[shelf.slot] : [41,26];
-  if(!shelf) {
+  const shelf=!view.book && items.find(item=>item.id==='shelf');
+  const visible=space===(view.book||view.shelfSpace||'bedroom');
+  const [bx,by]=shelf ? [shelf.x,shelf.y] : [41,26];
+  if(visible && !shelf) {
     rect('#523949',26,26,28,3);
     rect('#d3996d',25,24,30,2);
     rect('#f7c878',28,17,3,7);
     rect('#c98072',32,15,4,9);
     rect('#93ae89',47,18,4,6);
   }
-
-  for (const { id, slot } of [...items].sort((a,b) => furniturePositions[a.slot][1]-furniturePositions[b.slot][1])) {
-    const [x,y] = furniturePositions[slot];
-    const part = (color, dx,dy,w,h) => rect(color,x+dx,y+dy,w,h);
-    part('#93655f',-14,0,28,3);
+  for(const p of [...items].sort((a,b)=>a.y-b.y)) {
+    const {id,x,y,flip}=p;
+    const uses=view.uses?.[id]||0;
+    if(p.use==='paint' && uses>0) {
+      for(let i=0;i<Math.min(uses,4);i++)rect(['#f1be75','#7abaaa','#c16e71','#829bd2'][i],x-9+5*i,y+3+i%2,3,2);
+    }
+    if(p.use==='sit' && uses>=3) {
+      rect('#98605c',x-10,y+2,20,3);rect('#f5b182',x-8,y+2,16,1);
+    }
+    if(!light.night) for(let i=0;i<7;i++) {
+      rect('#50334a29',x-Math.floor(p.w/2)+Math.round((light.hour-12)*i/6),y+i,p.w,1);
+    }
+    if(!p.legacy) {
+      if(['nightlight','lights'].includes(id))drawLampGlow(ctx,rect,light,x,y);
+      houseArt.sprite(ctx,p,now,id==='easel'?view.canvasArt:art);
+      continue;
+    }
+    const part = (color,dx,dy,w,h) => rect(color,x+(flip?-dx-w:dx),y+dy,w,h);
+    part('#563a5055',-Math.floor(p.w/2),0,p.w,3);
     if (id === 'plant') {
       part('#a66762',-5,-7,10,8); part('#d78a71',-6,-8,12,3);
       part('#638a76',-1,-23,2,16); part('#82a77b',-7,-19,7,4); part('#95b584',1,-22,7,4);
@@ -149,16 +146,23 @@ function drawRoom(items, now = new Date(), weather='clear', art) {
       part('#664d5d',-9,-25,18,9); part('#664d5d',-9,-13,18,10);
       part('#db9c87',-8,-24,4,7); part('#8bb39a',-3,-23,3,6);
       part('#8295ac',-6,-11,5,7); part('#d58a85',1,-9,6,5);
+      if(view.bookPage)part('#ffd064',-6,-10,2,9);
     }
   }
-  const x=bx+(shelf?4:0), y=by-(shelf?22:7);
+  const button=document.getElementById('room-notebook');
+  if(!view.canvas) button.hidden=!visible;
+  if(!visible) {
+    if(!view.canvas) document.getElementById('notebook-location').textContent=houseKit.rooms[view.book||view.shelfSpace||'bedroom']+'里的旧笔记本';
+    return;
+  }
+  const x=bx+(shelf?(shelf.flip?-4:4):0), y=by-(shelf?22:7);
   rect('#243e42',x-4,y-5,9,10);
   rect('#3e8277',x-3,y-4,7,8);
   rect('#82b9a0',x-3,y-4,1,8);
   rect('#ffda85',x-1,y,4,1);
   rect('#ffda85',x,y-1,1,3);
   rect('#bd6054',x+2,y+3,1,4);
-  const button=document.getElementById('room-notebook');
+  if(view.canvas) return;
   const location=document.getElementById('notebook-location');
   const label=shelf?'书架上的旧笔记本':'门上方小搁板上的旧笔记本';
   if(location.textContent!==label) location.textContent=label;

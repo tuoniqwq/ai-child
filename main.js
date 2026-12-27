@@ -1094,7 +1094,13 @@ function registerWorkshopIPC(paintTogether) {
   });
   handleIPC('workshop-room', (_event, action, value) => {
     const result=workshop.furnishRoom(action,value);
-    result.frame=store.story?.frame;
+    result.frame=store.story?.frame||result.room.house?.art;
+    result.focus=require('./core/agency').focus(store,new Date());
+    result.bookPage=store.story?.book ? store.story.book.page+1 : 0;
+    result.newLetters=store.story?.letters?.filter(l=>!l.opened && l.date<=localDateKey(new Date())).length||0;
+    result.pendingArt=workshop.state.wishes.filter(w=>w.status==='waiting' && !w.cancelledAt).length;
+    result.recentArt=require('./core/house-state').latestCanvas(workshop.state);
+    result.roomEnabled=comfort.enabled(store,'room');
     result.weather=store.story?.weather || 'season';
     try { result.activity=life.roomActivity(store,result.room); } catch { /* 房间本身仍可使用。 */ }
     return result;
@@ -1276,9 +1282,10 @@ app.whenReady().then(() => {
       if(!comfort.enabled(store,'room')) return;
       const old = store.emotion.life?.room;
       const room = workshop.state.room || {items:[],lastVisit:localDateKey(now)};
-      const home = room.autoBuy && room.lastVisit<localDateKey(now) ? workshop.furnishRoom('visit',undefined,now).room : room;
+      const home = room.autoBuy && room.lastVisit<localDateKey(now) ? workshop.furnishRoom('visit',undefined,now).room :
+        room.house ? workshop.furnishRoom('tick',undefined,now).room : room;
       const watered=workshop.careForPlant(now);
-      if (life.roomActivity(store,home,now,watered)!==old && windowOpen()) win.webContents.send('child-workshop-changed');
+      if ((life.roomActivity(store,home,now,watered)!==old || room!==workshop.state.room && room.house) && windowOpen()) win.webContents.send('child-workshop-changed');
     } catch (err) { console.log('[小屋] 活动未更新：'+err.message); }
   }
   updateRoom();

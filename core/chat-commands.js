@@ -55,10 +55,10 @@ function createChatCommands(store, attachmentCharCap, workshop) {
       ? clean.slice(name.length).replace(/^[，,、\s]+/,'') : clean,pending);
     if (timed) return {localProvider:'本机提醒',timed};
     let room = localRoomAnswer(clean, store.workshopRoom, store.workshopPlant);
-    if(store.story && (room.includes('地板') || /^(?:你|你的)?(?:小屋|房间)(?:的|里)?窗外(?:是|在|什么|天气|下|有)/.test(clean))) {
+    if(store.story && (room.includes('挂钟跟着电脑时间走') || /^(?:你|你的)?(?:小屋|房间)(?:的|里)?窗外(?:是|在|什么|天气|下|有)/.test(clean))) {
       const sky=require('./room-time').roomWeather(new Date(),store.story.weather);
       room+='小屋窗外'+({snow:'飘着雪',rain:'下着雨',clear:'是晴天'}[sky])+'，是模拟的天气。';
-      if(store.story.frame) room+='墙上还挂着一幅收藏画。';
+      if(store.story.frame||store.workshopRoom?.house?.art) room+='墙上还挂着一幅收藏画。';
     }
     if(store.story && /^(?:你|你的|你有|有什么|最近的)?(?:长期计划|画画计划|行动计划)(?:是什么|有哪些|怎么样了|进度)?[呀呢？?。]*$/u.test(clean)) {
       const states=require('./plan-state').describe(store).slice(0,5).map(p=>'「'+p.subject+'」'+p.label);
