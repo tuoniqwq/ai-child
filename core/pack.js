@@ -9,7 +9,7 @@ const { normalizeUsageDay, localDateKey, validCalendarDay, parseDueDate } = requ
 const { localMonth } = require('./historyview');
 const { WORKSHOP_FILE, validWorkshop } = require('./workshop');
 const reading=require('./reading');
-const {MARKER,archiveMeta}=require('./archive-text');
+const {MARKER,archiveMeta,MAX_ARCHIVE_LINE_BYTES}=require('./archive-text');
 
 const PACK_FILES = [
   'persona.json', 'emotion.json', 'memory.json', 'diary.json', 'profile.json',
@@ -97,20 +97,70 @@ function stagePack(dir, staged, options) {
   throw new Error('记忆正在更新，请稍后再试');
 }
 
-function omitLocalRecords(text) {
-  if(!text.includes('<!-- ai-child-meta:')) return text;
-  const parts=[];
-  let start=0,skip=false;
-  for(const match of text.matchAll(/^<!-- ai-child:[a-f0-9]{64}:\d+ -->\r?\n/gm)) {
-    if(!MARKER.test(match[0].trimEnd())) continue;
-    if(!skip) parts.push(text.slice(start,match.index));
-    start=match.index;
-    const metaStart=start+match[0].length;
-    const end=text.indexOf('\n',metaStart);
-    skip=!!archiveMeta(text.slice(metaStart,end<0?undefined:end).trimEnd())?.localOnly;
+const tooLarge=()=>new Error('记忆包超过可导入的 50 MB 上限');
+
+// 归档可能远大于导出包。逐行识别标记和紧随的元数据，保留原始换行和旧版正文。
+function sharedArchive(file,remaining) {
+  const buffer=Buffer.allocUnsafe(64*1024),chunks=[],tail=[];
+  let pending='',skip=false,length=0,block='';
+  function append(text) {
+    remaining-=Buffer.byteLength(text);
+    if(remaining<0) throw tooLarge();
+    block+=text;
+    if(block.length>=65536) { chunks.push(block); block=''; }
   }
-  if(!skip) parts.push(text.slice(start));
-  return parts.join('');
+  function line(bytes,ended) {
+    length+=bytes.length;
+    if(length>MAX_ARCHIVE_LINE_BYTES+1) throw Error('归档单行超过 16 MB');
+    if(!ended) { tail.push(Buffer.from(bytes)); return; }
+    const raw=tail.length?Buffer.concat([...tail,bytes],length).toString():bytes.toString();
+    tail.length=0;
+    length=0;
+    if(pending) {
+      skip=!!archiveMeta(raw.trimEnd())?.localOnly;
+      if(!skip) append(pending);
+      pending='';
+    }
+    if(raw.startsWith('<!-- ai-child:') && MARKER.test(raw.replace(/\r?\n$/,''))) pending=raw;
+    else if(!skip) append(raw);
+  }
+  const fd=fs.openSync(file,'r');
+  try {
+    for(let n;(n=fs.readSync(fd,buffer,0,buffer.length,null));) {
+      const bytes=buffer.subarray(0,n);
+      let start=0;
+      for(let end;(end=bytes.indexOf(10,start))>=0;start=end+1) line(bytes.subarray(start,end+1),true);
+      if(start<n) line(bytes.subarray(start),false);
+    }
+    if(length) line(Buffer.alloc(0),true);
+    if(pending) append(pending);
+    return chunks.join('')+block;
+  } finally { fs.closeSync(fd); }
+}
+
+function filterExport(name,raw,dir,options) {
+  if(name===WORKSHOP_FILE) {
+    const home=JSON.parse(raw),s=home.story;
+    if(s && typeof s==='object') {
+      if(options.letters===false) s.letters=[];
+      if(options.book===false) s.book=null;
+      else reading.restore(dir,s.book);
+      if(options.codes===false) s.codes=[];
+      return JSON.stringify(home);
+    }
+  } else if(name==='emotion.json' && options.letters===false) {
+    const emotion=JSON.parse(raw);
+    if(emotion.life) {
+      delete emotion.life.letter;
+      delete emotion.life.letters;
+    }
+    return JSON.stringify(emotion);
+  } else if(name==='chat-history.json' && options.codes===false) {
+    const h=JSON.parse(raw);
+    h.messages=h.messages.filter(m=>!m.localOnly);
+    return JSON.stringify(h);
+  }
+  return raw;
 }
 function packForExport(store,options={}) {
   const files = {};
@@ -118,30 +168,20 @@ function packForExport(store,options={}) {
   for (const name of exportNames(store.dir)) {
     try {
       const file = targetPath(store.dir, name);
-      size += fs.statSync(file).size;
-      if (size > MAX_PACK_BYTES) throw new Error('记忆包超过可导入的 50 MB 上限');
-      files[name] = fs.readFileSync(file, 'utf8');
+      if(archiveName(name) && options.codes===false) {
+        files[name]=sharedArchive(file,MAX_PACK_BYTES-size);
+      } else {
+        // 需解析的单份 JSON 另设读入保护。最终限制按过滤后的 UTF-8 字节数执行。
+        const filtered=name===WORKSHOP_FILE || (name==='emotion.json' && options.letters===false) ||
+          (name==='chat-history.json' && options.codes===false);
+        if(fs.statSync(file).size>(filtered?2*MAX_PACK_BYTES:MAX_PACK_BYTES-size)) throw tooLarge();
+        files[name]=filterExport(name,fs.readFileSync(file,'utf8'),store.dir,options);
+      }
+      size+=Buffer.byteLength(files[name]);
+      if(size>MAX_PACK_BYTES) throw tooLarge();
     } catch (err) {
       if (archiveName(name) || err.code !== 'ENOENT') throw new Error('无法读取 ' + name + '：' + err.message);
     }
-  }
-  if(files[WORKSHOP_FILE]) {
-    const home=JSON.parse(files[WORKSHOP_FILE]),s=home.story;
-    if(s && typeof s==='object') {
-      reading.restore(store.dir,s.book);
-      if(options.letters===false) s.letters=[];
-      if(options.book===false) s.book=null;
-      if(options.codes===false) s.codes=[];
-      files[WORKSHOP_FILE]=JSON.stringify(home);
-    }
-  }
-  if(options.codes===false) {
-    if(files['chat-history.json']) {
-      const h=JSON.parse(files['chat-history.json']);
-      h.messages=h.messages.filter(m=>!m.localOnly);
-      files['chat-history.json']=JSON.stringify(h);
-    }
-    for(const n of Object.keys(files)) if(archiveName(n)) files[n]=omitLocalRecords(files[n]);
   }
   const pack = {
     app: PACK_APP,

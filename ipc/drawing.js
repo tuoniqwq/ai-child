@@ -15,7 +15,7 @@ const { localDateKey } = require('../core/diary');
 const { storedImagePath } = require('../core/imagefs');
 const { imageDimensions, checkPixels } = require('../core/image-size');
 const {
-  IMAGE_MAX_BYTES, EDITABLE_PIXEL_SIZES, subjectKey, drawingStopped, mayScheduleDrawing, generatedImagePath, buildGenBody,
+  IMAGE_MAX_BYTES, EDITABLE_PIXEL_SIZES, subjectKey, drawingStopped, mayScheduleDrawing, formatRetry, generatedImagePath, buildGenBody,
   extractImage, decodeDataUrl, extForMime, toDataUrl, saveImage, attachImage
 } = require('../core/image');
 const comfort = require('../core/comfort');
@@ -396,25 +396,33 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
       const date = localDateKey(new Date());
       const count = store.emotion.drawAutonomous?.date === date ? Number(store.emotion.drawAutonomous.count) || 0 : 0;
       if (count >= current.maxPerDay) throw new Error('今天的自主画图尝试次数已用完');
-      const previous=store.emotion.drawAutonomous;
-      store.emotion.drawAutonomous = { date, count: count + 1 };
+      const e=store.emotion;
+      const previous={drawAutonomous:e.drawAutonomous,drawingFailures:e.drawingFailures,
+        drawFormatRetry:e.drawFormatRetry,drawRetrySource:e.drawRetrySource};
+      e.drawAutonomous = { date, count: count + 1 };
+      // 真正发起请求才消费这张画的重试，服务商回退仍按次计费。
+      if(retryingWish && !attempted) {
+        const key=subjectKey(subject);
+        if(Array.isArray(e.drawingFailures)) e.drawingFailures=e.drawingFailures.map(f=>
+          f?.key===key && f.time===wishTime ? {...f,retryFormat:false} : f);
+        if(subjectKey(e.drawFormatRetry)===key && (!e.drawRetrySource || e.drawRetrySource===wishTime)) {
+          delete e.drawFormatRetry;
+          delete e.drawRetrySource;
+        }
+      }
       try { store.saveEmotion(); }
-      catch (err) { store.emotion.drawAutonomous = previous; throw err; }
+      catch (err) { Object.assign(e,previous); throw err; }
       attempted=true;
     };
     const lastTry = store.emotion.lastDrawTry ? new Date(store.emotion.lastDrawTry).getTime() : 0;
-    const retryingWish = promptPixel && subjectKey(store.emotion.drawFormatRetry) === subjectKey(subject) &&
-      (!store.emotion.drawRetrySource || store.emotion.drawRetrySource===wishTime);
+    const retryingWish = promptPixel && formatRetry(store.emotion,subject,wishTime);
     function rememberFailure(error) {
       if(!attempted || !subject || !wishTime || !stillWanted()) return;
       const key=subjectKey(subject),e=store.emotion;
       const previous=Array.isArray(e.drawingFailures)?e.drawingFailures:[];
       const record={key,time:wishTime,failedAt:new Date().toISOString(),failures:retryingWish?2:1};
-      e.drawingFailures=[...previous.filter(f=>f?.key!==key),record].slice(-100);
-      if(promptPixel && !retryingWish && error instanceof PixelPlanError) {
-        e.drawFormatRetry=subject;
-        e.drawRetrySource=wishTime;
-      }
+      record.retryFormat=!!(promptPixel && !retryingWish && error instanceof PixelPlanError);
+      e.drawingFailures=[...previous.filter(f=>f?.key!==key || f.time!==wishTime),record].slice(-100);
       recordWishDrawing(subject, undefined, wishId);
       store.saveEmotion();
     }
@@ -426,8 +434,6 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     if (cfg.drawMode === 'pixel') {
       store.emotion.lastDrawTry = now.toISOString();
       store.emotion.lastDrawSubject = subject;
-      delete store.emotion.drawFormatRetry;
-      delete store.emotion.drawRetrySource;
       store.saveEmotion();
       try {
         const drawn = await makePixelDrawing(subject, null, 1, countAttempt, undefined, stillWanted);

@@ -18,7 +18,7 @@ const { PRESETS, isAllowedExternal } = require('./core/providers');
 const { startDiaryLoop, localDateKey, writeDiary, fillArchivedDiaryGaps } = require('./core/diary');
 const { inspectFile, readAttachment, resetFileWalk, nextFileCue, setProtectedDir } = require('./core/fileaccess');
 const { parseDueDate } = require('./core/util');
-const { captureRootFiles, mirrorRoot, cfgOf: backupCfgOf } = require('./core/backup');
+const { captureRootFiles, mirrorRoot, cfgOf: backupCfgOf, backupSchedule } = require('./core/backup');
 const { checkHealth } = require('./core/health');
 const secure = require('./core/secure');
 const { storedImagePath, readImageAsDataUrl, MIME_BY_EXT } = require('./core/imagefs');
@@ -530,40 +530,16 @@ function backgroundBackup() {
   });
   return backupTask;
 }
-let warnedMirror = '';
 function mirrorMissing(result) {
   return result.ok && !result.mirrored && !!mirrorRoot(store);
 }
-function autoBackup() {
-  const mirror = mirrorRoot(store);
-  backgroundBackup().then(r => {
-    if (!r.ok) return console.log('[备份] ' + r.reason);
-    if (mirror !== mirrorRoot(store)) return;
-    if (!mirrorMissing(r)) { warnedMirror = ''; return; }
-    if (warnedMirror !== mirror) notifyNote('本机备份已完成，第二份备份失败，请检查另存目录。');
-    warnedMirror = mirror;
-  });
-}
-
-// 定时备份：托盘常驻几周不重启，也不会几周没有备份
 function startBackupLoop(store) {
-  const hours = Math.max(1, Math.min(24, Number(backupCfgOf(store).everyHours) || 6));
-  // 每分钟看一眼"到不到点"：这样改 everyHours 或开关都不用重启（原来是固定 setInterval）
-  let last = Date.now();
-  const timer = setInterval(() => {
-    try {
-      const cfg = backupCfgOf(store);
-      if (!cfg.enabled) return;
-      const every = Math.max(1, Math.min(24, Number(cfg.everyHours) || 6)) * 3600000;
-      if (Date.now() < last) last = Date.now();
-      if (Date.now() - last < every) return;
-      last = Date.now();
-      autoBackup();
-    } catch (e) { console.log('[备份] 定时备份出错：' + e.message); }
-  }, 60000);
-  // 实测（Electron 主进程，普通定时器与 unref 定时器各 300ms 一次，1.5 秒）：两者都触发 4 次，
-  // 所以 unref 在这里并不是“不触发”的原因；仍然去掉它，只因为常驻进程不需要 unref 更直白。
-  console.log('[备份] 每 ' + hours + ' 小时备份一次，留 ' + backupCfgOf(store).keep + ' 天，另存到 ' + (mirrorRoot(store) || '（未配置）'));
+  const tick=backupSchedule(store,backgroundBackup,notifyNote);
+  const check=()=>tick().catch(e=>console.log('[备份] 定时检查出错：'+e.message));
+  // 首屏显示后再准备快照。每分钟重新检查一次，改间隔或开关无需重启。
+  const startup=setTimeout(check,3000);
+  const timer=setInterval(check,60000);
+  app.once('will-quit',()=>{clearTimeout(startup);clearInterval(timer);});
 }
 
 // ============ 形象素材（模块级：构建 + 缓存 + 签名） ============
@@ -783,20 +759,23 @@ function registerChatIPC(sendMessageFlow, publicSettings) {
     if (windowOpen() && !win.isMinimized()) store.markReminderDelivered(String(id || ''),new Date(),dueAt);
   });
   // 取名
+  let renameVersion=0;
   handleIPC('set-name', async (_e, name) => {
     const trimmed = String(name || '').trim().slice(0, 20);
     if (!trimmed) return { ok: false };
     store.setName(trimmed);
+    const version=++renameVersion;
     let reaction = null;
     try {
       const { reply } = await brain.talk(`[系统事件：养育者刚刚给你取名叫「${trimmed}」。用你自己的方式回应这件事，一两句话]`);
+      if(version!==renameVersion || store.locked) return {ok:false};
       store.addMessage('assistant', reply);
       broadcastExpression(reply);
       reaction = reply;
     } catch (e) {
       console.log('[取名] 回应失败：' + e.message);
     }
-    return { ok: true, reaction };
+    return { ok: version===renameVersion, reaction };
   });
 
   // 外链用系统浏览器打开（白名单）
@@ -1237,13 +1216,6 @@ app.whenReady().then(() => {
   reminderLoop = startReminderLoop(store, deliverReminder, console.log);
   require('electron').powerMonitor.on('resume',reminderLoop.checkNow);
 
-  // 启动时备份一份（overwrite：今天已备份过也重做一次——顺带把"另存那份"补上）
-  // 首屏显示后再准备 JSON 快照，图片和归档由后台备份进程复制。
-  setTimeout(() => {
-    try { autoBackup(); }
-    catch (e) { console.log('[备份] 启动备份出错：' + e.message); }
-  }, 3000);
-  // 常驻几周不重启也要备份：每 N 小时重做一次当天的（覆盖同名文件，不删旧的）
   startBackupLoop(store);
 
   // 启动自检：能自己查的都查一遍，有问题一条人话提示，不拦着启动

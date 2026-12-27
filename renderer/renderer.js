@@ -1493,21 +1493,23 @@ function closeRenameBar() {
   $('rename-input').value = '';
 }
 
+let renameVersion=0;
 async function submitRename() {
   const name = $('rename-input').value.trim().slice(0, 20);
   if (!name) { closeRenameBar(); return; }
   closeRenameBar();
+  const version=++renameVersion;
   setStatus('busy');
   try {
     const r = await window.child.setName(name);
-    if (r.ok) {
+    if (version===renameVersion && r.ok) {
       showChildName(name);
       if (r.reaction) addBubble('assistant', r.reaction, '它记住了自己的名字');
     }
   } catch (e) {
-    addBubble('note', '取名没成功——' + friendlyError(e));
+    if(version===renameVersion) addBubble('note', '取名没成功——' + friendlyError(e));
   } finally {
-    setStatus('idle');
+    if(version===renameVersion) setStatus('idle');
   }
 }
 

@@ -204,4 +204,36 @@ function runBackup(store, date, log = console.log, opts = {}) {
     return { ok: false, reason: err.message };
   }
 }
-module.exports = { DEFAULT_BACKUP_CFG, cfgOf, backupRoot, mirrorRoot, listBackups, runBackup, captureRootFiles };
+// 启动和定时备份共用一次失败计数。短暂故障最多补两次，持续故障恢复正常间隔。
+function backupSchedule(store,run,notify,log=console.log) {
+  let running=false,last=null,failures=0,warnedMirror='';
+  return async function tick(now=Date.now()) {
+    const cfg=cfgOf(store);
+    if(running || store.locked || !cfg.enabled) return;
+    const hours=Math.max(1,Math.min(24,Number(cfg.everyHours)||6));
+    const minutes=failures===1?5:failures===2?15:hours*60;
+    if(last!==null && now<last) last=now;
+    if(last!==null && now-last<minutes*60000) return;
+    const mirror=mirrorRoot(store);
+    running=true;
+    try {
+      let result;
+      try { result=await run(); }
+      catch(err) { result={ok:false,reason:err.message}; }
+      if(store.locked || !cfgOf(store).enabled) return;
+      last=now;
+      if(!result.ok) {
+        log('[备份] '+result.reason);
+        if(++failures===1) notify('本机自动备份失败，请检查磁盘空间和写入权限。5 分钟后会自动重试。');
+        return;
+      }
+      failures=0;
+      if(mirror!==mirrorRoot(store)) return;
+      if(!mirror || result.mirrored) { warnedMirror=''; return; }
+      if(warnedMirror!==mirror) notify('本机备份已完成，第二份备份失败，请检查另存目录。');
+      warnedMirror=mirror;
+    } finally { running=false; }
+  };
+}
+
+module.exports = { DEFAULT_BACKUP_CFG, cfgOf, backupRoot, mirrorRoot, listBackups, runBackup, captureRootFiles, backupSchedule };

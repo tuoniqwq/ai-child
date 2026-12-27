@@ -10,7 +10,7 @@ $exe = Get-Item -LiteralPath $ElectronExe
 if ($exe.Extension -ne '.exe' -or $exe.LinkType) { throw '请选择可信 Electron 运行时的实际 exe 文件' }
 $repo = Split-Path -Parent $PSScriptRoot
 $runtime = $exe.DirectoryName
-$modes = @('house','growth','review-141','skills','agency')
+$modes = @('review-162','house','growth','review-141','skills','agency')
 if ($Full) {
     $modes += @('priority','review-110','review-071','review-070','review-069','review-068','review-067',
         'review-065','review-064','review-063','review-062','review-061','review-060','review-059','review-058',

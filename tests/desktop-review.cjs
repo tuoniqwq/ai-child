@@ -416,6 +416,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     settings.proactive=false;settings.onboarded=true;settings.image.autonomous=false;
     settings.comfort={enabled:false};
   }
+  if(auditMode==='review-162') settings.onboarded=true;
   if(auditMode==='review-141') {
     settings.onboarded=true;settings.comfort={enabled:false};
     settings.image.maxPerDay=1;
@@ -439,6 +440,61 @@ server.listen(0,'127.0.0.1',async()=>{try {
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if(auditMode==='review-162') {
+    w.showInactive();
+    const ask=payload=>js('window.child.sendMessage('+JSON.stringify(payload)+')');
+    const count=calls.length;
+    for(const text of ['请在本地处理，禁止外传','请勿外传']) {
+      const result=await ask({text,file:{name:'demo.txt',content:'MOCK_PRIVATE_162'}});
+      assert.ok(result.ok);
+      assert.equal(calls.length,count);
+      assert.doesNotMatch(JSON.stringify(read('chat-history.json')),/MOCK_PRIVATE_162/);
+    }
+    await ask('提醒我明天下午3:00和4:00喝水');
+    assert.deepEqual(read('reminders.json').items.filter(x=>x.text==='喝水').map(x=>new Date(x.dueAt).getHours()),[15,16]);
+    const rename=name=>js("openRenameBar();$('rename-input').value="+JSON.stringify(name)+";submitRename()");
+    holding=true;release=null;
+    const first=rename('测试甲');
+    await wait(()=>release);
+    holding=false;
+    await rename('测试乙');
+    const length=read('chat-history.json').messages.length;
+    release();await first;
+    assert.equal(read('persona.json').name,'测试乙');
+    assert.equal(await js("$('child-name').textContent"),'测试乙');
+    assert.equal(read('chat-history.json').messages.length,length);
+
+    // 两份格式错误的画稿分别重试，重启后仍保留资格和每日次数。
+    const {MemoryStore}=mod('memory'),{mayScheduleDrawing}=mod('image');
+    const dir=fs.mkdtempSync(path.join(base,'retry-'));
+    const cfg={enabled:true,autonomous:true,maxPerDay:4,drawMode:'pixel',pixelSize:256};
+    const provider={id:'test',baseUrl:'http://127.0.0.1',model:'demo'};
+    let attempts=0;
+    function open() {
+      const s=new MemoryStore(dir);
+      Object.assign(s.settings,{proactive:true,quiet:{enabled:false},image:cfg});
+      s.getProvider=()=>provider;
+      const drawing=require(path.join(pkg,'ipc','drawing.js')).createDrawing({
+        store:s,brain:{chat:async()=>{attempts++;return {reply:'模拟无效画稿'}}},
+        workshop:{state:{wishes:[]},recordDrawing:()=>false},
+        recipients:{imageCfg:()=>cfg,pixelProvider:()=>provider}});
+      return {s,draw:drawing.tryAutonomousDraw};
+    }
+    const a=new Date(+now-3600000).toISOString(),b=new Date(+now-3000000).toISOString();
+    const initial=open();
+    await initial.draw(new Date(),'小鸟',a);
+    await initial.draw(new Date(),'小花',b);
+    const {s,draw}=open(),later=new Date(+now+3600000);
+    assert.equal(mayScheduleDrawing(s,'小鸟',a,new Date()),false);
+    assert.equal(mayScheduleDrawing(s,'小鸟',a,later),true);
+    await draw(later,'小鸟',a);
+    assert.equal(mayScheduleDrawing(s,'小鸟',a,later),false);
+    assert.equal(mayScheduleDrawing(s,'小花',b,later),true);
+    await draw(later,'小花',b);
+    assert.equal(attempts,4);
+    assert.equal(s.emotion.drawAutonomous.count,4);
+    report.review162=true;server.close();return finish();
+  }
   if(auditMode==='house') {
     w.showInactive();
     const count=calls.length;

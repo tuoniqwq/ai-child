@@ -111,10 +111,12 @@ function timedItem(parsed,what,now,pending,targetDate) {
   return same ? {...scheduled,updateId:pending.id} : scheduled;
 }
 
-function inheritTime(time,previous) {
+function inheritTime(time,previous,sameTask=false) {
   if(time[1]) return;
   time[1]=previous[1];
-  if(!time[2] && (time[4] || number(time[3])>=12)) {
+  // “下午3:00和4:00喝水”共享下午。04:00、跨事项的钟点和明确时段独立解释。
+  const explicitClock=time[4] && (!sameTask || time[3].startsWith('0'));
+  if(!time[2] && (explicitClock || number(time[3])>=12)) {
     if(time[1]) time[1]=time[1].replace(/[早晚]$/,'天');
   } else time[2] ||= previous[2];
 }
@@ -130,7 +132,7 @@ function readTimes(q,after=false) {
     if (!link) break;
     const next=readClock(what.slice(link[0].length));
     if (!next) break;
-    inheritTime(next,times.at(-1));
+    inheritTime(next,times.at(-1),true);
     times.push(next);
     what=what.slice(link[0].length+next[0].length).trimStart();
   }

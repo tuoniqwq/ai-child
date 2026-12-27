@@ -82,6 +82,15 @@ function drawingStopped(store, subject, time, now = new Date(), includePause = t
     (Date.parse(time) || 0) <= stop.before && (!stop.until || (includePause && now.getTime() < stop.until)));
 }
 
+// 新记录按画题和愿望时间标记格式重试。兼容旧存档里仅有的一张待重试画。
+function formatRetry(emotion,subject,time) {
+  const key=subjectKey(subject);
+  const row=Array.isArray(emotion.drawingFailures) &&
+    emotion.drawingFailures.findLast(f=>f?.key===key && f.time===time);
+  if(row && typeof row.retryFormat==='boolean') return row.retryFormat && row.failures===1;
+  return !!key && subjectKey(emotion.drawFormatRetry)===key && (!emotion.drawRetrySource || emotion.drawRetrySource===time);
+}
+
 // 近期聊天、到期承诺和钉住的心愿共用重试资格。新提出的同题请求独立计算。
 function mayScheduleDrawing(store,subject,time,now) {
   const key=subjectKey(subject), start=Date.parse(time);
@@ -90,14 +99,14 @@ function mayScheduleDrawing(store,subject,time,now) {
     (p.stage==='research' || require('./plan-state').blocked(p,now)))) return false;
   const e=store.emotion;
   const failed=Array.isArray(e.drawingFailures)?e.drawingFailures:[];
-  const retry=subjectKey(e.drawFormatRetry)===key && (!e.drawRetrySource || e.drawRetrySource===time);
-  const eligible=w=>retry && !(w.failures>=2) && Date.parse(w.failedAt)>=Date.parse(e.lastDrawTry) &&
-    +now-Date.parse(w.failedAt)>=30*60000;
+  const retry=formatRetry(e,subject,time);
+  const eligible=w=>retry && !(w.failures>=2) && +now-Date.parse(w.failedAt)>=30*60000;
   for(const w of store.workshopWishes || []) {
     if(subjectKey(w.subject)!==key || Date.parse(w.time)<start) continue;
     if(w.cancelledAt || w.pausedUntil>+now || w.status==='finished' || (w.status==='failed' && !eligible(w))) return false;
   }
-  const failure=failed.findLast(f=>f?.key===key && Date.parse(f.time)>=start);
+  const failure=failed.findLast(f=>f?.key===key && (f.time===time ||
+    (f.retryFormat===undefined && Date.parse(f.time)>=start)));
   return !failure || eligible(failure);
 }
 
@@ -335,7 +344,7 @@ function attachImage(messages, dataUrl) {
 
 module.exports = {
   DEFAULT_IMAGE_CFG, EDITABLE_PIXEL_SIZES, DRAW_SIZES, IMAGE_MAX_BYTES, cfgOf,
-  subjectKey, drawingStopped, mayScheduleDrawing, drawingInquiry, looksLikeDrawAsk, simpleDrawCancellation, drawSubject, recentArtwork, artworkMemoryReply, generatedImagePath, artworkQuestion, buildGenBody, extractImage,
+  subjectKey, drawingStopped, mayScheduleDrawing, formatRetry, drawingInquiry, looksLikeDrawAsk, simpleDrawCancellation, drawSubject, recentArtwork, artworkMemoryReply, generatedImagePath, artworkQuestion, buildGenBody, extractImage,
   decodeDataUrl, extForMime, toDataUrl, saveImage, isInsideDir, attachImage,
   IMAGE_DIR_NAME, relFor, storedImageRoot
 };

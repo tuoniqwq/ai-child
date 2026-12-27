@@ -560,6 +560,8 @@ class MemoryStore {
   // by = 'child'：它答应养育者的事（要它去兑现）
   // by = 'user' ：养育者答应它的事（它可以期待、可以问，但不是它的义务）
   addPromises(list, now = new Date(), opts = {}) {
+    const previous=this.promises.items;
+    const items=previous.slice();
     let changed = false;
     for (const raw of (Array.isArray(list) ? list : [])) {
       if (!raw || typeof raw !== 'object') continue;
@@ -574,13 +576,23 @@ class MemoryStore {
       if (opts.fixPast && due.getTime() < now.getTime() - 3600 * 1000) {
         due = new Date(now.getTime() + 24 * 3600 * 1000);
       }
-      if (this.promises.items.some(p => p.text === text && (p.by || 'child') === by && !p.done && !p.expiredAt && !p.cancelledAt)) continue;
-      this.promises.items.push({ text, by, dueAt: due.toISOString(), saidAt: now.toISOString(), done: false });
+      if (items.some(p => p.text === text && (p.by || 'child') === by && !p.done && !p.expiredAt && !p.cancelledAt)) continue;
+      if (items.length>=100) {
+        const closed=items.findIndex(p=>p.done || p.expiredAt || p.cancelledAt);
+        if (closed<0) {
+          // 后台反思仍可保存其他成长记录，主动添加则向用户说明原因。
+          if (opts.fixPast) break;
+          throw new Error('承诺已达上限，请先处理已有约定。原有承诺仍保留。');
+        }
+        items.splice(closed,1);
+      }
+      items.push({ text, by, dueAt: due.toISOString(), saidAt: now.toISOString(), done: false });
       changed = true;
     }
     if (changed) {
-      this.promises.items = this.promises.items.slice(-100);
-      this.savePromises();
+      this.promises.items=items;
+      try { this.savePromises(); }
+      catch (err) { this.promises.items=previous; throw err; }
     }
     return changed;
   }
