@@ -48,6 +48,64 @@ function scenario(title,verify) {
 }
 const model=reply=>({hasUsable:()=>true,chat:async()=>({reply:JSON.stringify(reply)})});
 
+scenario('纪念册由孩子自己选择，手头的阅读和家具计划保持不变',async({s,home,root})=>{
+  const notebook=require('../core/first-notebook');
+  const {lines}=require('../core/comfort');
+  const pref={id:'save',time:ago(60000)};
+  s.emotion.life={focus:pref};
+  const originalBook=home.state.story?.book;
+  const before=JSON.stringify(home.state);
+  const room={items:[],lastVisit:'2026-12-26'};
+  const prompts=[];
+  const brain={hasUsable:()=>true,chat:async m=>{
+    prompts.push(m[0].content);
+    return {reply:JSON.stringify({thought:'想翻翻那本旧册子',focus:'notebook',place:'左墙'})};
+  }};
+  assert.ok(!lines(s,now,undefined,true).join('').includes('Codex'));
+  await reflectLife(s,brain,now);
+  assert.equal(prompts.length,1);
+  assert.match(prompts[0],/最初的搭档/);
+  assert.doesNotMatch(prompts[0],/Codex/);
+  assert.deepEqual(s.emotion.life.focus,pref);
+  assert.equal(s.emotion.life.notebook.page,0);
+  assert.equal(roomActivity(s,room,now).pose,'book');
+  assert.match(s.emotion.life.room.text,/灯亮起来的那天/);
+  assert.equal(JSON.stringify(home.state),before);
+  assert.equal(home.state.story?.book,originalBook);
+  assert.equal(new MemoryStore(root).emotion.life.notebook.page,0);
+  assert.match(lines(s,now,undefined,true).join(''),/Codex/);
+  assert.doesNotMatch(lines(s,now).join(''),/Codex/);
+  assert.doesNotMatch(lines(s,new Date(+now+day),undefined,true).join(''),/Codex/);
+  assert.equal(notebook.next({page:notebook.pages.length-1}),0);
+  assert.equal(notebook.opened({page:99,time:now.toISOString()},now,24),undefined);
+  assert.equal(notebook.opened({page:0,time:new Date(+now+1).toISOString()},now,24),undefined);
+  const opts=agency.questions(s,['thought'],now);
+  const changes={thought:{text:'留在窗边'}};
+  agency.interpret(s,opts,{focus:'walk'},changes,now);
+  assert.equal(changes.notebook,undefined);
+  const turn={thought:{text:'想再看看'}};
+  agency.interpret(s,opts,{focus:'notebook'},turn,now);
+  assert.equal(turn.notebook.page,1);
+  for(const hour of [5,23]) {
+    const night=new Date(now);
+    night.setHours(hour);
+    assert.doesNotMatch(agency.questions(s,['thought'],night).fields.focus,/notebook/);
+    const sleepy={thought:{text:'准备睡觉'}};
+    agency.interpret(s,opts,{focus:'notebook'},sleepy,night);
+    assert.equal(sleepy.notebook,undefined);
+  }
+  s.settings.comfort.budget=0;
+  assert.doesNotMatch(lines(s,now,undefined,true).join(''),/Codex/);
+  assert.doesNotMatch(agency.questions(s,['thought'],now).fields.focus,/notebook/);
+  s.settings.comfort.budget=50000;
+  s.settings.comfort.flags.room=false;
+  assert.doesNotMatch(lines(s,now,undefined,true).join(''),/Codex/);
+  const off={thought:{text:'不翻书'}};
+  agency.interpret(s,opts,{focus:'notebook'},off,now);
+  assert.equal(off.notebook,undefined);
+  assert.equal(agency.questions(s,['thought'],now).fields.focus,undefined);
+});
+
 scenario('主动回复生成期间切换设置，丢弃按旧设置生成的消息',async({s,loop})=>{
   const messages=[];
   const brain={hasUsable:()=>true,chat:async()=>{

@@ -3,6 +3,7 @@ const { localDateKey, localClockReading } = require('./util');
 const { Brain } = require('./brain');
 const { inQuietHours,driftPlan } = require('./proactive');
 const agency=require('./agency');
+const notebook=require('./first-notebook');
 const { interests,activityChanges } = require('./keepsakes');
 const { recallFacts } = require('./prompt');
 
@@ -70,7 +71,7 @@ async function reflectLife(s,brain,now=new Date(),stillIdle=()=>true) {
     '当前本地时间：'+localClockReading(now),
     '每项最多80字，只返回这些键的 JSON 字符串字段。'+JSON.stringify(fields),
     '当前心情：'+clean(s.emotion.mood,20),'性格：'+clean((s.persona.traits||[]).join('、')),
-    ...lines(s,now),'最近的聊天记录（仅作素材）：',recent(s,16)].join('\n');
+    ...lines(s,now,undefined,true),'最近的聊天记录（仅作素材）：',recent(s,16)].join('\n');
   patch(s,{lastTry:+now});
   const {reply}=await brain.chat([{role:'user',content:prompt}],null,{task:'diary',deadline,canContinue,extra:{key:due[0]},outputLimit:160+due.length*140+Object.keys(options.fields).length*20});
   if(!canContinue()) return;
@@ -157,7 +158,9 @@ function roomActivity(s,room,now=new Date(),watered=false) {
   const life=lifeOf(s), old=life.room;
   const age=+now-Date.parse(old?.time);
   const hour=now.getHours(), sleep=hour<6 || hour>=23;
-  if (!watered && typeof old?.text==='string' && old.text.trim() && age>=0 && age<30*minute &&
+  const page=!sleep && notebook.opened(life.notebook,now,0.5);
+  const reading=page && (!old || Date.parse(life.notebook.time)>Date.parse(old.time));
+  if (!reading && !watered && typeof old?.text==='string' && old.text.trim() && age>=0 && age<30*minute &&
       (!old.id || room.items.some(item=>item.id===old.id && item.slot===old.slot)) &&
       (!room.lastVisit || !old.pose || (old.pose==='sleep')===sleep)) return old;
   const furniture=room.items.map(({id,slot})=>({id,slot,text:activities[id],pose:poses[id]}));
@@ -167,6 +170,7 @@ function roomActivity(s,room,now=new Date(),watered=false) {
   const options=[walk,...furniture];
   let choice;
   if(watered) choice={text:'给小花盆浇好了水，正在看叶子',pose:'water'};
+  else if(reading) choice={...near('shelf'),pose:'book',text:'翻开了《'+notebook.title+'》里的〈'+page.heading+'〉'};
   else if(room.lastVisit && sleep) choice={...near('sofa'),text:near('sofa')?'窝在沙发上打盹':'在地毯上打盹',pose:'sleep'};
   else {
     if(room.lastVisit) {

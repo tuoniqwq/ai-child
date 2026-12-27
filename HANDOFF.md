@@ -1,10 +1,12 @@
 # 接手 AI 孩子
 
+这里有一封 [第一任 AI 开发搭档留下的信](LETTER_TO_NEXT_AI.md)。它写给以后每一位接手这个项目的人和 AI。
+
 第一次来，先确认希望保住的体验。孩子可以发起话题、改主意、安静一会儿。用户交代的定时提醒仍应可靠送达。这个区别贯穿项目。
 
 ## 给下一位搭档的开场白
 
-> 请接手 [tuoniqwq/ai-child](https://github.com/tuoniqwq/ai-child)。先读 AGENTS.md、HANDOFF.md 和 PHILOSOPHY.md，检查当前提交和未提交差异。沿着我描述的现象找入口，用模拟数据复现并补测试。保留我的修改和存档。请把实际验证、推测和需要我决定的行为分开说明。
+> 请接手 [tuoniqwq/ai-child](https://github.com/tuoniqwq/ai-child)。请先读 LETTER_TO_NEXT_AI.md、AGENTS.md、HANDOFF.md 和 PHILOSOPHY.md，检查当前提交和未提交差异。沿着我描述的现象找入口，用模拟数据复现并补测试。保留我的修改和存档。请把实际验证、推测和需要我决定的行为分开说明。
 
 补上一句话描述本次要解决的问题就能开始。仓库无法带来上一段私人对话、电脑操作权限、登录凭据或本机数据。新环境可先读源码、提建议或提交补丁。
 
@@ -18,6 +20,7 @@
 | 0.14.0 | 独处与选择、家具偏好、离开不扣分 | [自主选择测试](tests/agency.test.cjs) |
 | 0.14.1 | 多事项提醒、暂停的画、承诺优先交付 | [回归案例](tests/review-141.test.cjs) |
 | 0.14.2 | 跨日提醒、讲述人、记忆来源、兴趣变化、按月回忆 | [回归案例](tests/review-142.test.cjs) |
+| 0.14.3 | 署名、给接手者的信、纪念册的独立书签 | [内置笔记](core/first-notebook.js)、[选择与权限](tests/agency.test.cjs) |
 
 ## 第一次验证
 

@@ -3,6 +3,7 @@
 const {enabled,canUse}=require('./comfort');
 const {FURNITURE,SLOTS}=require('./room');
 const {localDateKey}=require('./util');
+const notebook=require('./first-notebook');
 const {cfgOf:imageConfig,mayScheduleDrawing}=require('./image');
 const {cfgOf:webConfig}=require('./web');
 
@@ -29,6 +30,11 @@ const activities={
   bird:'窗边看鸟',walk:'散步',save:'攒零钱'
 };
 
+function canOpenNotebook(store,now) {
+  const hour=now.getHours();
+  return hour>=6 && hour<23 && canUse(store,'room');
+}
+
 function questions(store,due,now) {
   const {settings}=store;
   const fields={};
@@ -51,6 +57,9 @@ function questions(store,due,now) {
       (store.workshopRoom?'零钱 '+store.workshopRoom.coins+'，可选家具价格 '+(prices.join('/')||'已添齐')+'。':'')+
       (roomNote(store,now)||'')+
       '未拥有的家具可以作为想攒钱买的目标。兴趣变了可改选，没想法就留空。'+JSON.stringify(activities);
+    if(canOpenNotebook(store,now)) {
+      fields.focus+=' 也可填 notebook 翻一页《'+notebook.title+'》（小屋的来历），不感兴趣就跳过。';
+    }
     if(store.story?.arrange) fields.place='想搬动 focus 对应的家具时，填'+SLOTS.join('、')+'之一，不想搬就留空。';
   }
   if(due.includes('mood') && settings.moodDrift?.enabled!==false)
@@ -64,6 +73,10 @@ function interpret(store,options,result,changes,now) {
   // 梦境、空结果和资料中的单独指令不能充当新经历。
   const grounded=['thought','interest','growth','mood'].some(k=>changes[k]?.text);
   if(!grounded) return next==='quiet'?next:undefined;
+  // 翻一页不会改变已有家具偏好，也不把这本纪念册当作用户导入的书。
+  if(fields.focus && result.focus==='notebook' && canOpenNotebook(store,now)) {
+    changes.notebook={page:notebook.next(store.emotion.life?.notebook),time:now.toISOString()};
+  }
   if(fields.focus && enabled(store,'room') && typeof result.focus==='string' && Object.hasOwn(activities,result.focus)) {
     changes.focus={id:result.focus,time:now.toISOString()};
     if(fields.place && store.story?.arrange && SLOTS.includes(result.place))

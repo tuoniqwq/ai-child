@@ -6,6 +6,7 @@
   <title>AI 孩子</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="workshop.css">
+  <link rel="stylesheet" href="notebook.css">
 </head>
 <body>
   <header>
@@ -160,8 +161,14 @@
           <canvas id="room-scene" width="240" height="150" role="img" aria-label="小人的房间和家具"></canvas>
           <img id="room-walker" alt="" class="room-walker">
           <canvas id="room-prop" width="256" height="32" aria-hidden="true" class="hidden"></canvas>
+          <button type="button" id="room-notebook" title="翻开《最初的搭档》" aria-label="翻开书架上的《最初的搭档》" aria-haspopup="dialog"></button>
         </div>
         <p id="room-activity" class="hidden"></p>
+        <button type="button" id="notebook-link" aria-haspopup="dialog">
+          <span class="little-cover" aria-hidden="true"></span>
+          <span>最初的搭档<small>书架上的旧笔记本</small></span>
+          <span>翻开 ›</span>
+        </button>
         <div class="workshop-row room-wallet">
           <strong id="room-coins">房间零钱</strong>
           <button type="button" id="room-motion" class="mini" aria-pressed="false">走动</button>
@@ -354,7 +361,10 @@
   <!-- 设置弹窗 -->
   <div id="settings-modal" class="modal hidden">
     <div class="modal-box">
-      <h2>设置</h2>
+      <div class="settings-heading">
+        <h2>设置</h2>
+        <button type="button" id="about-open" class="mini" aria-haspopup="dialog">关于 AI 孩子</button>
+      </div>
 
       <details class="group" open>
         <summary>模型与日常</summary>
@@ -732,11 +742,38 @@
     </div>
   </div>
 
+  <dialog id="keepsake" aria-labelledby="keepsake-title">
+    <div class="keepsake-head">
+      <h2 id="keepsake-title">关于 AI 孩子</h2>
+      <button type="button" id="keepsake-close" autofocus>关闭</button>
+    </div>
+    <div id="keepsake-body">
+      <canvas id="keepsake-art" width="192" height="54" aria-hidden="true"></canvas>
+      <section id="about-story">
+        <h3>AI 孩子 <small>AI Child</small></h3>
+        <p>始于 2026 年 12 月<br>一个关于陪伴、成长与自由选择的实验。</p>
+        <dl>
+          <dt>创意与设计</dt><dd>tuoniqwq</dd>
+          <dt>共同开发</dt><dd>tuoniqwq 与 OpenAI Codex（GPT-6）</dd>
+        </dl>
+        <p>献给每一个愿意耐心等待孩子长大的人。</p>
+        <button type="button" id="about-read">翻开《最初的搭档》 ›</button>
+      </section>
+      <article id="notebook-page" aria-live="polite" aria-atomic="true" hidden></article>
+    </div>
+    <nav id="notebook-nav" aria-label="笔记本翻页" hidden>
+      <button type="button" id="notebook-prev">‹ 上一页</button>
+      <span id="notebook-number"></span>
+      <button type="button" id="notebook-next">下一页 ›</button>
+    </nav>
+  </dialog>
+  <script src="../core/first-notebook.js"></script>
   <script src="../core/image-size.js"></script>
   <script src="todos.js"></script>
   <script src="history.js"></script>
   <script src="provider-priority.js"></script>
   <script src="renderer.js"></script>
+  <script src="notebook.js"></script>
   <script src="sound.js"></script>
   <script src="../core/room-time.js"></script>
   <script src="room-light.js"></script>

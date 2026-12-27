@@ -99,7 +99,7 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
     const original=store.settings;
     const recall=comfort.canUse(store,'recall');
     const usedKeys=new Set();
-    const notes=comfort.lines(store,new Date(),usedKeys);
+    const notes=comfort.lines(store,new Date(),usedKeys,/最初的搭档|旧笔记本|纪念册/.test(turn.clean));
     const interest=relatedInterest(store,turn.clean);
     if(interest) { notes.push(interest); usedKeys.add('interest'); }
     const key=recall?'recall':[...usedKeys].find(k=>comfort.canUse(store,k));

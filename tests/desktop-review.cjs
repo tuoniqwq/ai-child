@@ -474,6 +474,19 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.doesNotMatch(await js("$('room-skills').textContent"),/熟练度|熟练 ·/);
     await js("document.querySelector('[data-room=home]').click();true");
     await wait(()=>js("$('room-coins').textContent.includes('35') && $('workshop-status').textContent.includes('书架')"));
+    const roomBefore=read('workshop.json'), lifeBefore=read('emotion.json').life;
+    await js("$('room-notebook').click();true");
+    assert.ok(await js("$('keepsake').open && $('keepsake-title').textContent==='最初的搭档'"));
+    assert.ok(await js("$('notebook-page').textContent.includes('Codex') && $('notebook-prev').disabled"));
+    for(let i=1;i<5;i++) {
+      await js("$('notebook-next').click();true");
+      assert.ok(await js("$('notebook-number').textContent.startsWith('0"+(i+1)+"')"));
+      assert.ok(await js("$('keepsake').scrollWidth <= $('keepsake').clientWidth+1"));
+    }
+    await js("$('notebook-next').click();$('notebook-link').click();document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));true");
+    assert.ok(await js("!$('keepsake').open && !$('workshop-modal').classList.contains('hidden')"));
+    assert.deepEqual(read('workshop.json'),roomBefore);
+    assert.deepEqual(read('emotion.json').life,lifeBefore);
     await js("$('room-catalog').querySelector('button').click();true");
     await wait(()=>js("$('room-coins').textContent.includes('23')"));
     await js("$('room-choose').click();true");
@@ -482,6 +495,10 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.equal(read('skills.json').progress.art.done,20);
     assert.equal(read('emotion.json').intimacy,37);
     assert.equal(read('emotion.json').mood,'好奇');
+    await js("$('workshop-close').click();$('btn-settings').click();$('about-open').click();true");
+    assert.ok(await js("$('keepsake').open && $('about-story').innerText.includes('tuoniqwq') && $('about-story').innerText.includes('OpenAI Codex')"));
+    await js("$('about-read').click();$('notebook-prev').click();$('keepsake-close').click();true");
+    assert.ok(await js("!$('keepsake').open && !$('settings-modal').classList.contains('hidden')"));
     assert.equal(calls.length,before);
     report.agency=true;server.close();return finish();
   }

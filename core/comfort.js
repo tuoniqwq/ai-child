@@ -1,6 +1,7 @@
 // 增强功能独立计量。日常对话、原有的定时任务不依赖这份预算。
 const {localDateKey, sumTokens, withoutAttachment, validCount, usageCount} = require('./util');
 const {backgroundRows} = require('./file-context');
+const notebook = require('./first-notebook');
 const KEYS = ['recall','thought','outreach','detail','review','mood','interest','room','dream','polish','growth','canvas'];
 const MODES = {
   save:{budget:10000, history:4000, prompt:4400, art:900, strokes:24, interval:240},
@@ -103,7 +104,7 @@ function recent(s,count=12,dated=false) {
     return day+(m.role==='user'?'对方':'我')+'：'+clean(withoutAttachment(m.content,m),120);
   }).join('\n');
 }
-function lines(s,now=new Date(),usedKeys) {
+function lines(s,now=new Date(),usedKeys,readNotebook=false) {
   const life = s.emotion.life || {};
   const parts=[];
   for(const [k,label,hours] of [['thought','最近想到',24],['interest','最近感兴趣',720],['mood','心情余波',48],
@@ -114,6 +115,11 @@ function lines(s,now=new Date(),usedKeys) {
     const faded = k==='mood' && age>12 ? '（已经淡了，以当前心情为准）' :
       k==='interest' && age>=168 ? '（一周前的兴趣，可以改变）' : '';
     parts.push(label+faded+'：'+clean(item.text,160));
+  }
+  const page=readNotebook && canUse(s,'room') && notebook.opened(life.notebook,now,24);
+  if(page) {
+    usedKeys?.add('room');
+    parts.push('自己翻到的《'+notebook.title+'》 · '+page.heading+'（项目往事，非亲历，无需主动提起）：'+page.lines.join(''));
   }
   if (enabled(s,'interest') && s.settings.web?.enabled && s.settings.web.autonomous && fresh(life.collection?.at?.(-1),now,168)) {
     usedKeys?.add('interest');

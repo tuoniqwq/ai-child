@@ -111,6 +111,17 @@ function drawRoom(items, now = new Date(), weather='clear', art) {
   }
   drawWallClock(rect, now);
 
+  // 没添置落地书架时，笔记本放在门上的小搁板，不占家具格。
+  const shelf=items.find(item=>item.id==='shelf');
+  const [bx,by]=shelf ? furniturePositions[shelf.slot] : [41,26];
+  if(!shelf) {
+    rect('#523949',26,26,28,3);
+    rect('#d3996d',25,24,30,2);
+    rect('#f7c878',28,17,3,7);
+    rect('#c98072',32,15,4,9);
+    rect('#93ae89',47,18,4,6);
+  }
+
   for (const { id, slot } of [...items].sort((a,b) => furniturePositions[a.slot][1]-furniturePositions[b.slot][1])) {
     const [x,y] = furniturePositions[slot];
     const part = (color, dx,dy,w,h) => rect(color,x+dx,y+dy,w,h);
@@ -137,7 +148,17 @@ function drawRoom(items, now = new Date(), weather='clear', art) {
       part('#805d60',-12,-28,24,29); part('#c58f76',-13,-30,26,3);
       part('#664d5d',-9,-25,18,9); part('#664d5d',-9,-13,18,10);
       part('#db9c87',-8,-24,4,7); part('#8bb39a',-3,-23,3,6);
-      part('#e9c892',2,-25,5,8); part('#8295ac',-6,-11,5,7); part('#d58a85',1,-9,6,5);
+      part('#8295ac',-6,-11,5,7); part('#d58a85',1,-9,6,5);
     }
   }
+  const x=bx+(shelf?4:0), y=by-(shelf?22:7);
+  rect('#243e42',x-4,y-5,9,10);
+  rect('#3e8277',x-3,y-4,7,8);
+  rect('#82b9a0',x-3,y-4,1,8);
+  rect('#ffda85',x-1,y,4,1);
+  rect('#ffda85',x,y-1,1,3);
+  rect('#bd6054',x+2,y+3,1,4);
+  const button=document.getElementById('room-notebook');
+  button.style.left=x/240*100+'%';
+  button.style.top=y/150*100+'%';
 }

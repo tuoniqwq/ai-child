@@ -293,7 +293,7 @@
     const walker = $('room-walker');
     if (typeof activity?.text !== 'string') activity = null;
     const pos = activity && (furniturePositions[activity.slot] ||
-      ({bird:[72,81],water:[119,105],sleep:[128,107]})[activity.pose]);
+      ({bird:[72,81],water:[119,105],sleep:[128,107],book:[61,85]})[activity.pose]);
     $('room-activity').textContent=activity ? '它'+activity.text+'。' : '';
     $('room-activity').classList.toggle('hidden',!activity);
     const offset=activity?.id ? (pos?.[0]<120 ? 19 : -19) : 0;
