@@ -15,7 +15,7 @@ const journal=(()=>{
     const data=await window.child.workshop.living();
     if(!current() || turn!==lifeTurn) return;
     const now=new Date(data.now), latest=data.recent[0];
-    const active=latest && +now-Date.parse(latest.time)<60*60000;
+    const active=latest && +now-Date.parse(latest.time)<30*60000 && roomSleeping(now)===roomSleeping(new Date(latest.time));
     $('living-date').textContent=dateLabel(now)+' · 小屋生活';
     $('living-now').textContent=!data.roomOn?'自主生活已关闭':active?latest.text:'还没有新的活动';
     $('room-living').classList.toggle('night',roomTime(now).night);
@@ -28,12 +28,21 @@ const journal=(()=>{
     const results=$('daily-results');
     results.replaceChildren(...data.results.map(text=>element('span',text)));
     if(!data.results.length) results.textContent='今天还没有记录。';
+    const pages=$('growing-pages');
+    pages.replaceChildren();
+    for(const item of data.growth || []) {
+      const row=element('article','','growth-page');
+      row.append(element('small',item.label),element('div',item.text));
+      for(const note of item.notes || []) row.append(element('p',note));
+      pages.append(row);
+    }
+    $('growing-notes').hidden=!pages.childElementCount;
     const list=$('interest-list');
     list.replaceChildren();
     if(!data.interests.length) list.textContent=data.interestOn?'等它慢慢发现喜欢的事。':'可在陪伴增强里打开「兴趣与收藏」。';
     for(const item of data.interests) {
       const row=element('article','','interest-row');
-      row.append(element('span',item.text),element('small',dateLabel(item.first)+' 起 · 在 '+item.countDays+' 天的手记里出现过'));
+      row.append(element('span',item.text),element('small',dateLabel(item.first)+' 起 · '+(item.rested?'已经放下，留作回忆':'在 '+item.countDays+' 天的手记里出现过')));
       if(item.memory) row.append(element('p','想起了：'+item.memory));
       list.append(row);
     }

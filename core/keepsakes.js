@@ -68,6 +68,10 @@ function scanAlbum(store,state,archive,now,summary) {
     if(d && !d.placeholder && d.content) add(d.time || d.date,'diary',summary?'':clean(d.title,48)||'那天的日记',d.content);
   }
   for(const edition of state.editions) add(edition.time,'together','一起画',edition.note,edition.image);
+  for(const work of list(store.emotion.life?.sketches).slice(-400)) {
+    if(generatedImagePath(work?.image) && Date.parse(work.time)<=+now)
+      add(work.time,'art','留在画册里的画','自由创作 · 没有自动发到聊天',work.image);
+  }
   for(const rows of [store.history.messages,archive]) {
     for(let i=0;i<rows.length;i++) {
       const m=rows[i];
@@ -131,7 +135,8 @@ function livingView(store,state,now=new Date()) {
       if(related && related.content!==topic.text) topic.memory=clean(related.content,80);
     }
   }
-  return {roomOn,interestOn,autoWater:state.autoWater===true,now:+now,recent,interests:topics,results:receipts(store,state,now)};
+  return {roomOn,interestOn,autoWater:state.autoWater===true,now:+now,recent,interests:topics,
+    growth:require('./growth').view(store,now),results:receipts(store,state,now)};
 }
 
 module.exports={album,readAlbum,interests,recentInterests,livingView,activityChanges,receipts};

@@ -5,6 +5,7 @@ const {generatedImagePath}=require('./image');
 const {backgroundRows}=require('./file-context');
 
 const themes=[
+  {pattern:/纸飞机|折纸/,poses:[],label:'折纸',question:'纸飞机的机翼为什么能让它转弯',scene:'一架纸飞机在空中划过弧线'},
   {pattern:/小鸟|燕子|麻雀|候鸟|鸟类|飞鸟/,poses:['bird'],label:'小鸟',question:'候鸟怎样辨认方向',scene:'窗台上一只抖开翅膀的小鸟'},
   {pattern:/植物|叶子|花盆|发芽|花朵|开花/,poses:['leaf','water'],label:'花草',question:'幼苗如何朝着阳光生长',scene:'阳光里探出花盆的一对嫩叶'},
   {pattern:/星空|星星|月亮|月相/,poses:[],label:'星空',question:'月相为什么会变化',scene:'弯月下的屋顶和星星'},
@@ -17,8 +18,12 @@ function inspiration(store,now,forDraw=false) {
   const from=item=>themes.find(t=>t.pattern.test(clean(item?.text,100)));
   const studied=store.settings.web?.enabled && store.settings.web.autonomous && fresh(collection,now,48) && from(collection);
   const current=canUse(store,'room') && currentRoomActivity(life.room,now) && themes.find(t=>t.poses.includes(life.room.pose));
-  const topic=fresh(life.interest,now,168) && from(life.interest);
-  const theme=forDraw?(studied || current || topic):(current || topic);
+  const active=fresh(life.interest,now,168);
+  const question=require('./growth').openQuestion(life,now);
+  const rested=Array.isArray(life.interests)?life.interests.filter(t=>t?.rested).map(from):[];
+  const fallback=forDraw?(studied || current):current;
+  // 不了解的新兴趣也可以自由发挥，不拿旧收藏顶替。画图服务只收到内置词，不传原始问题。
+  const theme=active?from(life.interest):question?from(question):rested.includes(fallback)?null:fallback;
   if(!theme) return '';
   if(!forDraw) return studied===theme?'上次已查过'+theme.label+'，没有新问题就跳过。':'可以从'+theme.label+'想到一个公开问题，比如“'+theme.question+'”。不必勉强。';
   const recent=backgroundRows(store.history?.messages || [],40);

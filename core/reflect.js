@@ -55,14 +55,8 @@ async function reflect(store, brain, log = console.log) {
   }
 
   store._withRollback(['persona','memory','profile','promises','emotion'], () => {
-    // 2) 应用性格更新（增量合并，不覆盖历史）
-    if (Array.isArray(r.traitsAdded)) {
-      for (const t of r.traitsAdded) {
-        const s = typeof t === 'string' ? t.trim().slice(0, 30) : ''; // 只收文字，最长 30 字
-        if (s && !store.persona.traits.includes(s)) store.persona.traits.push(s);
-      }
-      store.persona.traits = store.persona.traits.slice(-8); // 特质收敛，防止无限膨胀
-    }
+    // 2) 新观察先留待验证，不按先后顺序淘汰旧特质。
+    require('./growth').reviseTraits(store,r,nowForPrompt,messageCount);
     if (typeof r.speechStyle === 'string' && r.speechStyle.trim()) store.persona.speechStyle = r.speechStyle.trim().slice(0, 200);
     if (typeof r.selfNote === 'string' && r.selfNote.trim()) store.persona.selfNote = r.selfNote.trim().slice(0, 300);
 

@@ -22,6 +22,8 @@ function matchQuery(text,name) {
   if(/^(?:你自己|你|现在|刚才|这会儿|此刻|又|都|正|呀|呢|[，,\s]){0,10}在(?:你的)?(?:小屋|房间)(?:里|中|现在|正|在|又|都|\s){0,5}(?:干嘛|做什么|干什么|忙什么|做啥|干啥)$/.test(q))
     return {kind:'activity',current:!q.includes('刚才')};
   if(/^(?:你)?(?:最近|这阵子|这几天)?(?:都)?(?:对什么感兴趣|感兴趣的事有哪些|在研究什么|有什么兴趣|对啥感兴趣)$/.test(q)) return {kind:'interests'};
+  if(/^(?:你)?(?:最近|现在|这几天)?(?:在琢磨什么|有什么好奇的事|有什么想弄明白的(?:事|问题)|在好奇什么)$/.test(q)) return {kind:'question'};
+  if(/^(?:你)?(?:有没有|有)?给未来的自己写(?:过|了)?信$/.test(q)) return {kind:'letter'};
   if(/^(?:你)?(?:现在|还有|的)?(?:画画进度|画图进度|画画心愿|待画清单|哪些画还没画完|还有哪些画没画完|有哪些画没画完)(?:怎么样|如何|到哪了?)?$/.test(q)) return {kind:'progress'};
   const inquiry=drawingInquiry(addressed);
   if(inquiry?.kind==='progress') return inquiry;
@@ -84,6 +86,17 @@ function progress(store,workshop,topic,now) {
 function queryLife(store,workshop,query,text,now=new Date()) {
   if(!workshop?.state || !query) return '';
   switch(query.kind) {
+    case 'question': {
+      if(!enabled(store,'interest')) return '「兴趣与收藏」还没开。';
+      const q=require('./growth').openQuestion(store.emotion.life,now);
+      return q?'我还在琢磨，'+clean(q.text,80):'最近没留下想继续琢磨的问题。';
+    }
+    case 'letter': {
+      if(!enabled(store,'growth')) return '「性格成长」还没开。';
+      const letter=require('./growth').waiting(store.emotion.life);
+      if(letter) return letter.openOn>localDateKey(now)?'我留了一封，打算 '+letter.openOn+' 再拆开。':'我留了一封，还没拆开。';
+      return store.emotion.life?.letters?.length?'写过，后来也拆开看了。':'还没写过。';
+    }
     case 'activity': return activity(store,text,now,query.current);
     case 'progress': return progress(store,workshop,query.topic,now);
     case 'results': {

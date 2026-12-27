@@ -108,6 +108,11 @@ function drawingSubject(text, promise = false) {
   return '';
 }
 
+function released(store,subject,time) {
+  const rows=store.emotion.life?.releases;
+  return Array.isArray(rows) && rows.some(r=>r?.key===subjectKey(subject) && Date.parse(time)<=Date.parse(r.source));
+}
+
 function pendingDrawing(store, now, includePaused = false, wantedKey) {
   const history = backgroundRows(store.history.messages,100);
   const completed = new Map(), legacy = [], commitments = new Map();
@@ -136,6 +141,7 @@ function pendingDrawing(store, now, includePaused = false, wantedKey) {
     const m = history[i];
     if (m?.role !== 'assistant' || m.image || m.drawingCancelledAt) continue;
     const subject = drawingSubject(m.content);
+    if (released(store,subject,m.time)) continue;
     if (!subject || (includePaused ? drawingStopped(store,subject,m.time,now,false) : !mayScheduleDrawing(store,subject,m.time,now))) continue;
     const key = subjectKey(subject);
     if (wantedKey && key !== wantedKey) continue;
@@ -144,6 +150,22 @@ function pendingDrawing(store, now, includePaused = false, wantedKey) {
     return { subject, time:m.time };
   }
   return null;
+}
+
+// 只允许放下来自自己闲聊、还未成稿的愿望。钉住的画、计划和约定由原流程管理。
+function looseWish(store,now) {
+  const item=pendingDrawing(store,now);
+  if(!item || item.promise || !(Date.parse(item.time)<=+now)) return;
+  const key=subjectKey(item.subject);
+  // 承诺可能还没等到下一轮反思入账。仅开放明确表达个人意愿的原话。
+  const source=store.history.messages.findLast(m=>m?.role==='assistant' && m.time===item.time && subjectKey(drawingSubject(m.content))===key);
+  if(!source || !/想(?:要)?(?:给你|为你)?画|打算画|准备画/.test(source.content) ||
+    /答应|保证|承诺|说好了|一定会|我会|交给我/.test(source.content)) return;
+  const same=w=>w && subjectKey(w.subject)===key;
+  if(store.workshopWishes?.some(same) || store.story?.plans?.some(same) ||
+    same(store.emotion.undeliveredDrawing) || store.emotion.pausedDrawings?.some?.(same) ||
+    store.promises?.items.some(p=>p && !p.done && !p.cancelledAt && !p.expiredAt && subjectKey(drawingSubject(p.text,true))===key)) return;
+  return {key,source:item.time,subject:item.subject};
 }
 
 function proactiveChoices(store, hooks, now) {
@@ -366,6 +388,13 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
       const wantsQuiet=sulkPlan(store,now,next);
       // 暂停或被占用的旧图由绘画轮次重试，不能一直抢走下一次说话机会。
       if(pending?.promise) next='draw';
+      else if(next==='sketch') {
+        // 画给自己时，就算没有画成也不改为发送一条闲聊。
+        recordAttempt(store,now,null,priorTries);
+        if(!drawing || !generate) return '这次留给自己';
+        const saved=await hooks.tryDrawCue(now,'',undefined,false,true);
+        return saved?.type==='kept'?'画留在成长相册了':'这次留给自己';
+      }
       else if(wantsQuiet) {
         recordAttempt(store,now,null,priorTries);
         return '这次想安静一会儿';
@@ -461,4 +490,4 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
   };
 }
 
-module.exports = { stopDrawingWish, startProactive, proactiveGate, inQuietHours, driftPlan, sulkPlan, drawingSubject };
+module.exports = { stopDrawingWish, startProactive, proactiveGate, inQuietHours, driftPlan, sulkPlan, drawingSubject, looseWish, released };

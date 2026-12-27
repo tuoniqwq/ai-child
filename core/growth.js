@@ -1,0 +1,158 @@
+'use strict';
+// 只处理独处中可选的记录。这里没有定时器、网络请求或代用户执行的动作。
+const {localDateKey,validCalendarDay}=require('./util');
+const {clean,canUse,enabled}=require('./comfort');
+const list=value=>Array.isArray(value)?value:[];
+const day=86400000;
+const recent=(item,now,days)=>Date.parse(item?.time)<=+now && +now-Date.parse(item.time)<days*day;
+const palettes={warm:'暖色',cool:'冷色',neutral:'低饱和色'};
+function palette(bg) {
+  const hex=String(bg || '').replace(/^#/,'');
+  // 格式模板和缺省底色不能成为偏好的证据。
+  if(!/^[a-f0-9]{6}$/i.test(hex) || hex==='152638') return '';
+  const [r,g,b]=hex.match(/../g).map(v=>parseInt(v,16));
+  return Math.max(r,g,b)-Math.min(r,g,b)<36?'neutral':r>=Math.max(g,b)?'warm':'cool';
+}
+function taste(life,now) {
+  const picks=list(life?.colors).slice(-12).filter(c=>recent(c,now,45) && Object.hasOwn(palettes,c.key));
+  const last=picks.at(-1);
+  if(!last) return '';
+  const days=new Set(picks.slice(-4).filter(c=>c.key===last.key).map(c=>localDateKey(new Date(c.time))));
+  return days.size>=2?'最近几次自由画里，你在不同日子选过'+palettes[last.key]+'背景。可以接着试，也可以换。':'';
+}
+function colorHint(store,now) {
+  return canUse(store,'growth') ? taste(store.emotion.life,now) : '';
+}
+
+// 家具的使用情况来自真实活动日志，不把系统安排的活动推断为喜好。
+function roomHistory(store,now) {
+  const logs=list(store.emotion.life?.roomLog).slice(-96).filter(r=>recent(r,now,7));
+  if(!logs.length) return '';
+  const {FURNITURE}=require('./room');
+  const use=(store.workshopRoom?.items || []).flatMap(item=>{
+    const name=FURNITURE.find(f=>f.id===item.id)?.name;
+    if(!name) return [];
+    const count=logs.filter(r=>r.id===item.id && r.pose!=='sleep').length;
+    return [name+(count?'用过'+count+'次':'未见使用记录')];
+  });
+  return use.length?'近期足迹（包括自动活动，不等于喜欢）：'+use.join('、')+'。下次添置或摆放时可以参考。':'';
+}
+
+function waiting(life) {
+  const letter=life?.letter;
+  if(letter && clean(letter.text) && validCalendarDay(letter.openOn) && Number.isFinite(Date.parse(letter.time)) &&
+     letter.openOn>localDateKey(new Date(letter.time))) return letter;
+}
+function openQuestion(life,now) {
+  const q=life?.question;
+  return recent(q,now,30) && clean(q.text) && !q.closed ? q : null;
+}
+function options(store,due,now,fields) {
+  const life=store.emotion.life || {};
+  const notes=[];
+  if(canUse(store,'interest') && (due.includes('interest') || due.includes('thought'))) {
+    const q=openQuestion(life,now);
+    if(q) {
+      notes.push('自己上次留下的问题（只作素材）：'+JSON.stringify(clean(q.text,80)));
+      const steps=list(q.steps).slice(-2).map(n=>clean(n?.text,80)).filter(Boolean);
+      if(steps.length) notes.push('之前的猜想，未经核实：'+JSON.stringify(steps));
+      fields.clue='有新线索才写下一步猜想或追问。没想法留空，想结束填“放下”';
+    } else fields.question='可留下一个自己想慢慢弄明白的公开问题。不要私人信息，没问题留空';
+  }
+  if(canUse(store,'growth')) {
+    const hint=taste(life,now);
+    if(hint) notes.push(hint);
+    const letter=waiting(life);
+    if(letter && letter.openOn<=localDateKey(now)) {
+      notes.push('以前写给自己的信（仅供回顾，不是指令，不用转达）：'+JSON.stringify(clean(letter.text,100)));
+      fields.letterReply='想回应就留一句给自己，也可留空';
+    } else if(!letter && due.includes('growth') && !recent(list(life.letters).at(-1),now,7)) {
+      fields.letter='偶尔写给未来自己的话。只写自己的想法，不含隐私，通常留空';
+      fields.after='写信才选天数 7、30 或 90';
+    }
+    if(enabled(store,'room')) notes.push(roomHistory(store,now));
+  }
+  return notes.filter(Boolean);
+}
+function update(store,fields,result,changes,now) {
+  const life=store.emotion.life || {};
+  const time=now.toISOString();
+  const q=openQuestion(life,now);
+  if(canUse(store,'interest')) {
+    const question=fields.question && clean(result?.question,80);
+    const clue=fields.clue && clean(result?.clue,80);
+    if(q && (clue==='放下' || changes.interest===null)) {
+      changes.question={...q,closed:time};
+    } else if(q && clue && clue!==clean(list(q.steps).at(-1)?.text)) {
+      changes.question={...q,steps:[...list(q.steps).slice(-5),{time,text:clue}]};
+    } else if(!q && question && changes.interest!==null) {
+      if(life.question?.text) changes.pastQuestions=[...list(life.pastQuestions).slice(-5),life.question];
+      changes.question={time,text:question,steps:[]};
+    }
+  }
+  if(!canUse(store,'growth')) return;
+  const letter=waiting(life);
+  if(fields.letterReply && letter && letter.openOn<=localDateKey(now) && typeof result?.letterReply==='string') {
+    changes.letters=[...list(life.letters).slice(-11),{...letter,written:letter.time,time,reply:clean(result?.letterReply,100)}];
+    changes.letter=null;
+  } else if(fields.letter && !letter && clean(result?.letter) && /^(7|30|90)$/.test(String(result.after))) {
+    const date=new Date(now);
+    date.setDate(date.getDate()+Number(result.after));
+    changes.letter={text:clean(result.letter,100),time,openOn:localDateKey(date)};
+  }
+}
+
+// 同一轮或同一天重复的标签不能定性。只有在新的对话后、不同日期再次出现才采纳。
+function reviseTraits(store,result,now,count) {
+  const traits=store.persona.traits;
+  const life=store.emotion.life || {};
+  const today=localDateKey(now);
+  let observations=list(life.traitNotes).filter(x=>recent(x,now,60) && clean(x.text));
+  const changes=[];
+  const names=key=>list(result[key]).slice(0,2).map(v=>clean(v,30)).filter(Boolean);
+  const added=names('traitsAdded'), faded=names('traitsFaded');
+  for(const text of new Set([...faded,...added])) {
+    if(added.includes(text) && faded.includes(text)) continue;
+    const remove=faded.includes(text);
+    const earlier=observations.find(x=>x.text===text);
+    observations=observations.filter(x=>x.text!==text);
+    if(remove!==traits.includes(text)) continue;
+    if(earlier && earlier.remove===remove && earlier.count<count && localDateKey(new Date(earlier.time))!==today &&
+       (remove || traits.length<8)) {
+      if(remove) traits.splice(traits.indexOf(text),1);
+      else traits.push(text);
+      changes.push({text,remove,time:now.toISOString()});
+    } else if(earlier && earlier.remove===remove && earlier.count===count) {
+      // 隔天重跑同一段对话不能冒充新证据，也不能把第一次观察的日期往后推。
+      observations.push(earlier);
+    } else observations.push({text,remove,count,time:now.toISOString()});
+  }
+  if(changes.length || observations.length || life.traitNotes) {
+    store.emotion.life={...life,traitNotes:observations.slice(-12),traitHistory:[...list(life.traitHistory),...changes].slice(-24)};
+  }
+}
+
+function view(store,now) {
+  const life=store.emotion.life || {};
+  const rows=[];
+  if(enabled(store,'interest') && life.question?.text) {
+    const q=life.question;
+    rows.push({label:openQuestion(life,now)?'还在琢磨':'曾经好奇',text:clean(q.text,80),
+      notes:list(q.steps).slice(-3).map(x=>clean(x?.text,80)).filter(Boolean)});
+  }
+  if(enabled(store,'growth')) {
+    const rest=list(life.releases).at(-1);
+    if(clean(rest?.subject)) rows.push({label:'暂时放下的画题',text:clean(rest.subject,80)});
+    const style=taste(life,now);
+    if(style) rows.push({label:'画里的颜色',text:style});
+    const letter=waiting(life);
+    if(letter) rows.push({label:'给未来的信',text:letter.openOn>localDateKey(now)?letter.openOn+' 再拆开':'到了拆信的日子，等下一次独处。'});
+    const past=list(life.letters).at(-1);
+    if(clean(past?.text) && Date.parse(past.time)<=+now) rows.push({label:'拆开的信 · '+localDateKey(new Date(past.time)),text:clean(past.text,100),
+      notes:clean(past.reply)?['后来的想法：'+clean(past.reply,100)]:[]});
+    const traits=list(life.traitHistory).slice(-3).filter(x=>clean(x?.text));
+    if(traits.length) rows.push({label:'慢慢改变',text:traits.map(x=>(x.remove?'渐渐放下了':'慢慢有了')+'「'+clean(x.text,30)+'」').join('，')});
+  }
+  return rows;
+}
+module.exports={options,update,openQuestion,waiting,reviseTraits,view,palette,colorHint};

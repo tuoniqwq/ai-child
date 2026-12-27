@@ -25,6 +25,8 @@ function diaryPlan(store, now = new Date()) {
   if (!cfg.enabled) return { write: null, reason: '日记功能已关闭' };
   const key = localDateKey(now);
   const count = todayUserMessages(store, now);
+  const rest=store.emotion?.life?.diaryRest;
+  if(rest?.date===key && count-rest.count<10) return {write:null,reason:'今天想留白'};
   if (count === 0) return { write: null, reason: '今天还没聊天' };
   const lateEnough = now.getHours() >= Number(cfg.hour);
   const entry = store.getDiary(key);
@@ -159,7 +161,7 @@ async function generateDiary(store, brain, now, log, opts) {
   const manualAppend = !!(opts.force && store.getDiary(key));
   const messageCount = todayUserMessages(store, now);
   let truncated = false;
-  const { reply } = await brain.chat([{ role: 'user', content: buildDiaryPrompt(store, now) }], null, {
+  const { reply } = await brain.chat([{ role: 'user', content: buildDiaryPrompt(store, now,!!opts.force) }], null, {
     task:'diary',
     canContinue, reportRequest: info => { if (info.outputLimit) truncated = true; }
   });
@@ -172,6 +174,13 @@ async function generateDiary(store, brain, now, log, opts) {
     // 允许纯文本，损坏的结构化输出不能作为正文覆盖原日记。
     if (/^\s*(?:```(?:json)?\s*)?(?:\{|\[\s*\{)/i.test(reply)) throw new Error('日记格式不完整，原日记已保留');
     raw = {content:reply};
+  }
+  if(!opts.force && raw?.skip===true && !raw.content) {
+    store._withRollback(['emotion'],()=>{
+      store.emotion.life={...store.emotion.life,diaryRest:{date:key,count:messageCount}};
+      store.saveEmotion();
+    });
+    return {ok:false,reason:'今天想留白'};
   }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || typeof raw.content !== 'string') {
     throw new Error('日记正文格式无效，原日记已保留');

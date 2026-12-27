@@ -143,7 +143,7 @@ function promptLines(store,now,text='') {
     if(p) lines.push('用户提到的这项绘画计划当前状态为「'+p.label+'」，以此为准。');
   }
   if(s.frame) lines.push('房间墙上挂着一幅收藏画，没看到原图时别猜内容。');
-  if(s.journal && enabled(store,'interest') && !s.journal.paused)
+  if(s.journal && enabled(store,'interest') && !s.journal.paused && /好奇心小册|小册.*进度/.test(text))
     lines.push('好奇心小册已记下 '+s.journal.pages.length+'/3 天的兴趣，只有记满三天才算完成。');
   const weather=require('./room-time').roomWeather(now,s.weather);
   if(weather!=='clear') lines.push('小屋窗外模拟'+(weather==='rain'?'雨':'雪')+'，不代表现实天气。');

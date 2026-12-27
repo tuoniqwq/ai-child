@@ -135,6 +135,10 @@
 #daily-results span::before { content: '✓ '; }
 .interest-row { padding: 8px 11px; background: #282c40; border-radius: 9px; margin-bottom: 5px; }
 .interest-row small { color: #a4c6bc; display: block; }
+.growth-page { margin:6px 0; padding:10px 13px; border-radius:4px 10px 10px 4px; border-left:3px solid #79b6a1;
+  background:linear-gradient(105deg,#253538,#22283a); color:#e2e5ed; overflow-wrap:anywhere; }
+.growth-page small { display:block; color:#ffda97; margin-bottom:4px; font-weight:600; }
+.growth-page p { color:#b1c9c8; margin:5px 0 0; padding-left:10px; border-left:1px solid #536c70; }
 .interest-row p { margin-top: 6px; border-top: 1px solid #41465b; padding-top: 5px; color: #c2badc; }
 .activity-row { display: flex; align-items: baseline; gap: 12px; padding: 6px 0; border-bottom: 1px solid #313548; }
 .activity-row time { color: #a1a9c0; font-size: 11px; font-variant-numeric: tabular-nums; flex: none; }

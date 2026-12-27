@@ -1313,9 +1313,10 @@ app.whenReady().then(() => {
     }
   }, console.log, {
     live:async(now,allowed) => {
-      const interest=store.emotion.life?.interest;
+      const previous=store.emotion.life;
       const next=await life.reflectLife(store,brain,now,allowed);
-      if(interest!==store.emotion.life?.interest && windowOpen()) win.webContents.send('child-living-changed');
+      if(['interest','question','letter','releases'].some(k=>previous?.[k]!==store.emotion.life?.[k]) && windowOpen())
+        win.webContents.send('child-living-changed');
       return next;
     },
     planContact:life.planContact,

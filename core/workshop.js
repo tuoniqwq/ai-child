@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
 const { digest } = require('./archive-text');
-const { drawingSubject } = require('./proactive');
+const { drawingSubject,released } = require('./proactive');
 const { localDateKey, validCalendarDay } = require('./util');
 const { subjectKey, drawingStopped, mayScheduleDrawing, generatedImagePath, saveImage, toDataUrl, IMAGE_DIR_NAME, EDITABLE_PIXEL_SIZES, storedImageRoot } = require('./image');
 const { storedImagePath } = require('./imagefs');
@@ -243,7 +243,8 @@ class Workshop {
         (d.wishId===w.id || (Date.parse(d.started)>=Date.parse(w.time) && subjectKey(d.subject)===subjectKey(w.subject))))
     }));
     return { wishes,
-      suggestions:candidateWishes(this.store.history.messages).filter(w => !pinned.has(w.id) && visible(w)).slice(0,limit).map(withPause) };
+      suggestions:candidateWishes(this.store.history.messages).filter(w => !pinned.has(w.id) && visible(w) &&
+        !released(this.store,w.subject,w.time)).slice(0,limit).map(withPause) };
   }
 
   pin(id) {

@@ -12,6 +12,7 @@
 | 许诺画画却没收到、无法识别旧画 | [计划](core/plan-state.js) → [绘画](ipc/drawing.js) → [像素渲染](core/pixelart.js) → [画作索引](core/artwork-index.js) → [重发](core/artwork-replay.js) | [主动画画](tests/proactive-drawing.test.cjs)、[重发](tests/artwork-replay.test.cjs) |
 | 旧聊天不见了、回忆不相关 | [归档格式](core/archive-text.js) → [历史检索](core/historyview.js) → [增强请求](ipc/chat-request.js) 或 [历史界面](renderer/history.js) | [索引](tests/review-056.test.cjs)、[月档](tests/migration-intent.test.cjs) |
 | 不主动、只画画、反复提同一件事 | [主动调度](core/proactive.js) → [独处记录](core/life.js) → [活动选择](core/agency.js) → [预算](core/comfort.js) | [自主选择](tests/agency.test.cjs)、[小屋生活](tests/living.test.cjs) |
+| 问题、未来信、性格变化与留画 | [反思](core/reflect.js) / [独处](core/life.js) → [成长记录](core/growth.js) → [手记和相册](core/keepsakes.js) → [展示](renderer/journal.js) | [多日模拟](tests/growth.test.cjs)、[桌面 growth 场景](tests/desktop-review.cjs) |
 | 房间、兴趣、技能状态异常 | [小屋](core/workshop.js) → [布置](core/room.js) / [故事](core/story.js) / [技能](core/skills.js) → [界面](renderer/workshop.js) | [小屋](tests/workshop.test.cjs)、[故事](tests/story.test.cjs)、[技能](tests/skills.test.cjs) |
 | 电脑音量、音频确认异常 | [音量界面](renderer/sound.js) → [声音 IPC](ipc/sound.js) → [系统音频](core/system-sound.js) | 先查模拟桌面场景。真实设备另需授权 |
 

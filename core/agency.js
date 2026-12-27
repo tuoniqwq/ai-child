@@ -45,9 +45,12 @@ function questions(store,due,now) {
     if(settings.sulk?.enabled!==false) choices.push('quiet');
     const available=tools(store,now);
     for(const key of ['draw','web','file']) if(available[key]) choices.push(key);
+    if(available.generate && canUse(store,'growth') && +now-Date.parse(store.emotion.lastInteraction)>=3*3600000)
+      choices.push('sketch');
     if(store.skills?.invitation(now)) choices.push('bedtime');
     fields.next='只为这一次选一项 '+choices.join('/')+'，结合你自己的念头。'+
       (choices.includes('quiet')?'quiet 表示想独处。':'')+
+      (choices.includes('sketch')?'sketch 表示自由画留在本机相册，不发聊天。':'')+
       (choices.includes('bedtime')?'bedtime 表示邀请听连载。':'')+'不确定就留空。';
   }
   if(enabled(store,'room')) {
@@ -56,7 +59,7 @@ function questions(store,due,now) {
     fields.focus='从近况选在小屋想做的事，填一个英文键。已有家具 '+(owned.join('/')||'无')+'。'+
       (store.workshopRoom?'零钱 '+store.workshopRoom.coins+'，可选家具价格 '+(prices.join('/')||'已添齐')+'。':'')+
       (roomNote(store,now)||'')+
-      '未拥有的家具可以作为想攒钱买的目标。兴趣变了可改选，没想法就留空。'+JSON.stringify(activities);
+      '可以继续原来的活动，也能改选、为未买的家具攒钱或填 release 放下旧打算。没想法留空。'+JSON.stringify(activities);
     if(canOpenNotebook(store,now)) {
       fields.focus+=' 也可填 notebook 翻一页《'+notebook.title+'》（小屋的来历），不感兴趣就跳过。';
     }
@@ -72,7 +75,8 @@ function interpret(store,options,result,changes,now,finished=now) {
   const next=enabled(store,'outreach') && choices.includes(result?.next) ? result.next : undefined;
   // 梦境、空结果和资料中的单独指令不能充当新经历。
   const grounded=['thought','interest','growth','mood'].some(k=>changes[k]?.text);
-  if(!grounded) return next==='quiet'?next:undefined;
+  if(!grounded) return next==='quiet' || next==='sketch'?'quiet':undefined;
+  if(fields.focus && enabled(store,'room') && result.focus==='release') changes.focus=null;
   // 翻一页不会改变已有家具偏好，也不把这本纪念册当作用户导入的书。
   if(fields.focus && result.focus==='notebook' && canOpenNotebook(store,now) && canOpenNotebook(store,finished)) {
     changes.notebook={page:notebook.next(store.emotion.life?.notebook),time:finished.toISOString()};

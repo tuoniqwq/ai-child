@@ -110,6 +110,11 @@ const server=http.createServer((req,res)=>{
         };
         return;
       }
+      if(auditMode==='growth') {
+        const content=JSON.stringify(pixel?pixelPlan:{thought:'想试试自由画',next:'sketch',question:'纸飞机是怎么转弯的？',letter:'七天后再看看这张画',after:'7'});
+        res.writeHead(200,{'Content-Type':'application/json'});
+        res.end(JSON.stringify({choices:[{message:{content}}],usage:{prompt_tokens:100,completion_tokens:50}}));return;
+      }
       if(auditMode==='review-049'){
         const q=typeof requestText==='string'?requestText:requestText[0].text;
         const content=q.includes('独处片刻')?JSON.stringify({thought:'想知道燕子怎么认路',interest:'候鸟迁徙',mood:'有点期待',growth:'更喜欢观察身边的小事',dream:'我梦见一片云'}):
@@ -396,6 +401,12 @@ server.listen(0,'127.0.0.1',async()=>{try {
       role:'assistant',archiveId:'paper-'+i,time:new Date(2026,5,12,9,0,i).toISOString(),content:'纸条'+i
     }))});
   }
+  if(auditMode==='growth') {
+    settings.onboarded=true;
+    settings.comfort={enabled:true,flags:{thought:true,interest:true,growth:true,outreach:true}};
+    Object.assign(settings.image,{drawMode:'pixel',maxPerDay:1,autonomous:true});
+    save('chat-history.json',{messages:[{role:'user',content:'看看纸飞机',time:pixelAgo}]});
+  }
   if(auditMode==='priority') {
     settings.proactive=false;settings.onboarded=true;settings.image.autonomous=false;
     for(const id of ['other','third']) settings.providers.push({...settings.providers[0],id,name:id,
@@ -428,6 +439,28 @@ server.listen(0,'127.0.0.1',async()=>{try {
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if(auditMode==='growth') {
+    w.showInactive();
+    const before=read('chat-history.json').messages;
+    await js("window.child.proactiveNow()");
+    const state=read('emotion.json');
+    assert.equal(calls.length,2);
+    assert.equal(state.drawAutonomous.count,1);
+    assert.equal(state.undeliveredDrawing,undefined);
+    const rel=state.life.sketches[0].image;
+    assert.ok(!nativeImage.createFromPath(path.join(data,rel)).isEmpty());
+    assert.deepEqual(read('chat-history.json').messages,before);
+    const album=await js('window.child.growthAlbum()');
+    assert.ok(album.cards.some(c=>c.image===rel && c.kind==='art'));
+    await js("$('btn-workshop').click();document.querySelector('[data-room=living]').click();true");
+    await wait(()=>js("$('growing-pages').textContent.includes('纸飞机')"));
+    assert.match(await js("$('growing-pages').textContent"),/再拆开/);
+    assert.doesNotMatch(JSON.stringify(await js('window.child.workshop.living()')),/七天后再看看/);
+    await js("window.child.proactiveNow()");
+    assert.equal(calls.length,2);
+    assert.deepEqual(read('chat-history.json').messages,before);
+    report.growth=true;server.close();return finish();
+  }
   if(auditMode==='review-141') {
     w.showInactive();
     const before=calls.length;
