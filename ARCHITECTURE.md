@@ -14,7 +14,7 @@
 | 不主动、只画画、反复提同一件事 | [主动调度](core/proactive.js) → [独处记录](core/life.js) → [活动选择](core/agency.js) → [预算](core/comfort.js) | [自主选择](tests/agency.test.cjs)、[小屋生活](tests/living.test.cjs) |
 | 问题、未来信、性格变化与留画 | [反思](core/reflect.js) / [独处](core/life.js) → [成长记录](core/growth.js) → [手记和相册](core/keepsakes.js) → [展示](renderer/journal.js) | [多日模拟](tests/growth.test.cjs)、[桌面 growth 场景](tests/desktop-review.cjs) |
 | 房间、兴趣、技能状态异常 | [小屋](core/workshop.js) → [布置](core/room.js) / [故事](core/story.js) / [技能](core/skills.js) → [界面](renderer/workshop.js) | [小屋](tests/workshop.test.cjs)、[故事](tests/story.test.cjs)、[技能](tests/skills.test.cjs) |
-| 家具、礼物、跨房间移动、相册或小游戏 | [目录与寻路](core/house.js) → [状态与权限](core/house-state.js) → [小屋界面](renderer/house-ui.js) / [像素场景](renderer/house-art.js) / [小游戏](renderer/house-games.js) | [小屋 2.0](tests/house.test.cjs)、桌面场景 `house` |
+| 家具、礼物、跨房间移动、相册或小游戏 | [目录与寻路](core/house.js) → [状态与权限](core/house-state.js) → [小屋界面](renderer/house-ui.js) / [像素场景](renderer/house-art.js) / [小游戏](renderer/house-games.js) / [本机进度](core/room-games.js) | [小屋 2.0](tests/house.test.cjs)、桌面场景 `house` |
 | 电脑音量、音频确认异常 | [音量界面](renderer/sound.js) → [声音 IPC](ipc/sound.js) → [系统音频](core/system-sound.js) | 先查模拟桌面场景。真实设备另需授权 |
 
 ## 一轮聊天里的四个判断

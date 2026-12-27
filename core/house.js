@@ -53,6 +53,11 @@ const houseKit=(()=>{
   const find=id=>catalog.find(f=>f.id===id);
   const owned=room=>[...(room?.items||[]),...(room?.house?.extra||[])];
   const space=id=>Object.hasOwn(rooms,id) && typeof id==='string';
+  const inBedroom=(room,id)=>(room.house?.places[id]?.space??'bedroom')==='bedroom';
+  function available(room,item,space,x,y) {
+    const p={...find(item.id),space,x,y},all=layout(room);
+    return fits(p,all) || !!nearest(p,all,x,y);
+  }
   function layout(room) {
     return owned(room).map(({id,slot,acquired})=>{
       const [x,y]=spots[slot]||spots[0];
@@ -105,6 +110,6 @@ const houseKit=(()=>{
     const n=Math.floor(Date.UTC(date.getFullYear(),date.getMonth(),date.getDate())/86400000);
     return groups.map((_,i)=>{const a=catalog.filter(f=>f.group===i);return a[Math.abs(n+i)%a.length];});
   }
-  return {rooms,spots,themes,groups,catalog,find,owned,space,layout,fits,nearest,route,location,daily};
+  return {rooms,spots,themes,groups,catalog,find,owned,space,inBedroom,available,layout,fits,nearest,route,location,daily};
 })();
 if(typeof module!=='undefined') module.exports=houseKit;

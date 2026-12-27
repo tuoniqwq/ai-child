@@ -481,12 +481,33 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await tool('礼物');await click('[data-buy=scope]');await press('请它拆开');
     await wait(()=>js("!$('house-panel').textContent.includes('请它拆开')"));
     assert.equal(read('workshop.json').room.coins,5);
-    await tool('互动');await press('五子棋');await click('.chess button');
+    const play=async(name,kind)=>{
+      await press(name);await wait(()=>js("!!document.querySelector('."+kind+" button')"));
+    };
+    const saved=()=>wait(()=>js("$('house-panel').textContent.includes('已自动保存')"));
+    const resume=async(name,kind)=>{
+      await click('[data-space=study]');await click('[data-space=studio]');
+      await tool('互动');await play(name,kind);
+    };
+    assert.equal(await js("window.child.workshop.room('peek').then(r=>'album' in r.room.house)"),false);
+    await tool('互动');await play('五子棋','chess');await click('.chess button');
     assert.equal(await js("document.querySelectorAll('.chess [data-piece=\"2\"]').length"),1);
-    await press('结束');await press('拼图');await click('.puzzle button');await click('.puzzle button:nth-child(2)');
-    await press('结束');await press('搭积木');await click('.blocks button');await press('保存');
+    await saved();await resume('五子棋','chess');
+    assert.equal(await js("document.querySelector('.chess button').dataset.piece"),'1');
+    await press('结束');await play('拼图','puzzle');await click('.puzzle button');await click('.puzzle button:nth-child(2)');
+    await saved();
+    const puzzle=await js("Array.from(document.querySelectorAll('.puzzle canvas'),c=>c.toDataURL())");
+    await resume('拼图','puzzle');
+    assert.deepEqual(await js("Array.from(document.querySelectorAll('.puzzle canvas'),c=>c.toDataURL())"),puzzle);
+    await press('结束');await play('搭积木','blocks');await click('.blocks button');await saved();
+    await resume('搭积木','blocks');
+    assert.match(await js("document.querySelector('.blocks button').getAttribute('aria-label')"),/列 1$/);
+    await press('保存');
     await wait(()=>read('workshop.json').room.house.blocks?.[0]===1);
-    await press('结束');await tool('相册');
+    await press('结束');await wait(()=>js("!document.querySelector('.house-game')"));
+    for(const name of ['chess','puzzle','blocks'])assert.equal(read('room-'+name+'.json').state,null);
+    await tool('相册');
+    await wait(()=>js("!!document.querySelector('.house-photo')?.title"));
     assert.ok(await js("!!document.querySelector('.house-photo').title && $('room-home').scrollWidth<=$('room-home').clientWidth+1"));
     await tool('互动');await press('一起读');
     await wait(()=>js("$('room-story').textContent.includes('一起读一本书')"));

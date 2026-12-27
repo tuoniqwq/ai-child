@@ -7,7 +7,7 @@ const { localDateKey, validCalendarDay } = require('./util');
 const { subjectKey, drawingStopped, mayScheduleDrawing, generatedImagePath, saveImage, toDataUrl, IMAGE_DIR_NAME, EDITABLE_PIXEL_SIZES, storedImageRoot } = require('./image');
 const { storedImagePath } = require('./imagefs');
 const {backgroundRows} = require('./file-context');
-const { validRoom, visitRoom, plantView } = require('./room');
+const { validRoom, recoverRoom, visitRoom, plantView } = require('./room');
 const agency=require('./agency');
 const {enabled}=require('./comfort');
 const plans=require('./plan-state');
@@ -64,8 +64,7 @@ function loadWorkshop(store) {
   if (validWorkshop(source)) return source;
   const repaired = { ...source, autoWater:source.autoWater===true,
     story:require('./story').recover(source.story),
-    plant: validPlant(source.plant) ? source.plant : null, room: validRoom(source.room) ? source.room :
-      validRoom({...source.room,house:undefined}) ? {...source.room,house:undefined} : null,
+    plant: validPlant(source.plant) ? source.plant : null, room:recoverRoom(source.room),
     wishes:recoverList(source.wishes, validWish, 'id'), editions:recoverList(source.editions, validEdition, 'image'),
     topics:recoverList(source.topics, validTopic, 'id').slice(0,50)
   };

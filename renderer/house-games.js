@@ -28,7 +28,7 @@ const houseGames=(()=>{
     });
     return best;
   }
-  function start(kind,panel,control,data,save) {
+  function start(kind,panel,control,data,save,resume,picture,persist) {
     const line=document.createElement('p'),grid=document.createElement('div'),bar=document.createElement('div');
     grid.className='house-game '+kind;bar.className='house-row';line.setAttribute('role','status');
     const size=kind==='chess'?11:kind==='blocks'?8:3;
@@ -37,7 +37,10 @@ const houseGames=(()=>{
     const cells=Array.from({length:size*size},(_,i)=>{
       const b=control('',()=>play(i));grid.append(b);return b;
     });
-    let board,selected=-1,done=false,color=1;
+    let board,selected=-1,done=false,color=1,sourceURL;
+    function checkpoint() {
+      persist({board:board.slice(),selected,color,picture:sourceURL});
+    }
     function paint() {
       cells.forEach((b,i)=>{
         const v=board[i];
@@ -66,33 +69,50 @@ const houseGames=(()=>{
         else {
           [board[i],board[selected]]=[board[selected],board[i]];selected=-1;
           done=board.every((v,k)=>v===k);
-          if(done)line.textContent='拼好了，是今天的小屋。';
+          if(done)line.textContent='拼好了，是开局时的小屋。';
         }
       } else board[i]=board[i]===color?0:color;
-      paint();
+      paint();checkpoint();
     }
     function reset() {
       board=cells.map((_,i)=>kind==='puzzle'?i:0);done=false;selected=-1;
       if(kind==='puzzle') {
+        source.getContext('2d').drawImage(document.getElementById('room-scene'),0,0);
+        sourceURL=source.toDataURL('image/png');
         for(let i=8;i>0;i--){const j=Math.floor(Math.random()*i);[board[i],board[j]]=[board[j],board[i]];}
       }
-      line.textContent={puzzle:'依次点两块交换，还原眼前的小屋。',blocks:'选颜色搭积木，再点同一块可以拿掉。',chess:'你执黑先行，白棋由本机落子。'}[kind];
+      line.textContent={puzzle:'依次点两块交换，还原开局时的小屋。',blocks:'选颜色搭积木，再点同一块可以拿掉。',chess:'你执黑先行，白棋由本机落子。'}[kind];
     }
     const source=document.createElement('canvas');
     if(kind==='puzzle') {
-      source.width=240;source.height=150;source.getContext('2d').drawImage(document.getElementById('room-scene'),0,0);
+      source.width=240;source.height=150;
       cells.forEach(b=>{const c=document.createElement('canvas');c.width=80;c.height=50;b.append(c);});
     }
-    reset();
+    if(resume && kind==='puzzle')line.textContent='依次点两块交换，还原开局时的小屋。';
+    else reset();
+    if(resume) {
+      board=resume.board.slice();
+      if(kind==='puzzle') {
+        selected=resume.selected;
+        sourceURL=resume.picture;
+        source.getContext('2d').drawImage(picture,0,0);
+        done=board.every((v,i)=>v===i);
+        if(done)line.textContent='已经拼好了。';
+      } else if(kind==='chess') {
+        const winner=board.find((v,i)=>v && score(board,i,v)===1e6);
+        done=!!winner || !board.includes(0);
+        line.textContent=done?(winner?['','黑棋','白棋'][winner]+'连成五子。':'平局。'):'接着上一局，轮到你执黑。';
+      } else color=resume.color;
+    } else if(kind==='puzzle')checkpoint();
     if(kind==='blocks') {
-      if(data.blocks?.length===64)board=data.blocks.slice();
+      if(!resume && data.blocks?.length===64)board=data.blocks.slice();
       ['珊瑚','琥珀','青竹','靛蓝','丁香'].forEach((v,i)=>{
-        const b=control(v,()=>{color=i+1;for(const child of bar.children)child.setAttribute('aria-pressed',String(child===b));});
-        b.setAttribute('aria-pressed',String(!i));bar.append(b);
+        const b=control(v,()=>{color=i+1;for(const child of bar.children)child.setAttribute('aria-pressed',String(child===b));checkpoint();});
+        b.setAttribute('aria-pressed',String(i+1===color));bar.append(b);
       });
       bar.append(control('保存',()=>save({op:'blocks',cells:board.slice()})));
     }
-    bar.append(control(kind==='blocks'?'清空':'再来一次',()=>{reset();paint();}));
+    bar.append(control(kind==='blocks'?'清空':'再来一次',()=>{reset();paint();checkpoint();}));
     paint();
   }
   return {start,reply,score};

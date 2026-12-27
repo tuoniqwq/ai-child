@@ -17,20 +17,57 @@ const decor=d=>record(d) && Object.entries(d).every(([k,v])=>kit.space(k) && rec
 const list=(v,max,valid)=>Array.isArray(v) && v.length<=max && v.every(valid);
 const id=k=>!!kit.find(k);
 const book=v=>v==='' || kit.space(v);
+const extraItem=i=>id(i?.id) && !kit.find(i.id).legacy && time(i.acquired);
+const gift=g=>id(g?.id) && time(g.time) && ['pending','use','keep'].includes(g.state);
+const event=e=>time(e?.time) && typeof e.text==='string' && e.text.length<200;
+const uses=n=>Number.isSafeInteger(n) && n>=0;
+const blocks=v=>list(v,64,n=>Number.isInteger(n) && n>=0 && n<=5) && v.length===64;
+const photo=s=>time(s?.time) && validCalendarDay(s.day) && decor(s.decor) && book(s.book) &&
+  (!s.frame || image(s.frame)) && (!s.canvasArt || image(s.canvasArt)) &&
+  list(s.items,42,i=>id(i?.id) && place(i));
 function valid(h) {
   if(h===undefined) return true;
-  return record(h) && list(h.extra,36,i=>id(i?.id) && !kit.find(i.id).legacy && time(i.acquired)) &&
+  return record(h) && list(h.extra,36,extraItem) &&
     new Set(h.extra.map(i=>i.id)).size===h.extra.length &&
     record(h.places) && Object.entries(h.places).every(([k,v])=>id(k) && place(v)) &&
     decor(h.decor) && book(h.book) && list(h.stars,42,id) && typeof h.projects==='boolean' &&
-    list(h.gifts,42,g=>id(g?.id) && time(g.time) && ['pending','use','keep'].includes(g.state)) &&
-    list(h.events,48,e=>time(e?.time) && typeof e.text==='string' && e.text.length<200) &&
-    record(h.uses) && Object.entries(h.uses).every(([k,v])=>id(k) && Number.isSafeInteger(v) && v>=0) &&
-    (!h.art || image(h.art)) && (!h.blocks || list(h.blocks,64,n=>Number.isInteger(n) && n>=0 && n<=5)) &&
-    list(h.album,120,s=>time(s?.time) && validCalendarDay(s.day) && decor(s.decor) && book(s.book) &&
-      (!s.frame || image(s.frame)) && (!s.canvasArt || image(s.canvasArt)) &&
-      list(s.items,42,i=>id(i?.id) && place(i)));
+    list(h.gifts,42,gift) && list(h.events,48,event) &&
+    record(h.uses) && Object.entries(h.uses).every(([k,v])=>id(k) && uses(v)) &&
+    (!h.art || image(h.art)) && (!h.blocks || blocks(h.blocks)) && list(h.album,120,photo);
 }
+
+// 加载器会先留底再写入修复结果。这里仅清理坏条目，不重建钱包或回放购买。
+function recover(source,legacy) {
+  const h=empty();
+  if(!record(source))return h;
+  const clean=(rows,check,limit=Infinity)=>Array.isArray(rows)?rows.filter(check).slice(0,limit):[];
+  const entries=v=>record(v)?Object.entries(v):[];
+  const owned=new Set(legacy.map(p=>p.id));
+  for(const item of clean(source.extra,extraItem)) {
+    if(owned.has(item.id))continue;
+    owned.add(item.id);h.extra.push(item);
+  }
+  for(const [key,p] of entries(source.places)) if(owned.has(key) && place(p))h.places[key]=p;
+  for(const [key,n] of entries(source.uses)) if(owned.has(key) && uses(n))h.uses[key]=n;
+  for(const [space,d] of entries(source.decor)) if(kit.space(space))
+    h.decor[space]=Object.fromEntries(entries(d).filter(([key,n])=>theme(key,n)));
+  h.stars=clean(source.stars,id,42);
+  h.gifts=clean(source.gifts,g=>gift(g) && owned.has(g.id),42);
+  h.events=clean(source.events,event,48);
+  h.album=clean(source.album,photo,120);
+  if(book(source.book))h.book=source.book;
+  if(image(source.art))h.art=source.art;
+  if(blocks(source.blocks))h.blocks=source.blocks;
+  for(const key of ['projects','bookPinned'])h[key]=source[key]===true;
+  for(const key of ['arranged','arrangeDay','artKey'])if(typeof source[key]==='string')h[key]=source[key];
+  // 缺少有效坐标的新增物品先放回收纳，避免叠在窗边。
+  for(const {id} of [...legacy,...h.extra]) {
+    if(!h.places[id] && (!kit.find(id).legacy || h.gifts.some(g=>g.id===id && g.state==='pending')))
+      h.places[id]={space:'store',x:105,y:75};
+  }
+  return h;
+}
+
 function note(h,now,text) {
   h.events=[{time:now.toISOString(),text},...h.events].slice(0,48);
 }
@@ -53,6 +90,8 @@ function position(room,id,space,x,y,exact=false,manual=false) {
 function syncSlots(room,ids) {
   if(!room.house) return;
   const h=room.house={...room.house,places:{...room.house.places}};
+  // 其他房间和收纳中的旧家具仍需占一个唯一的兼容槽号，不能因此重置实际坐标。
+  ids=ids.filter(id=>kit.inBedroom(room,id));
   for(const id of ids) delete h.places[id];
   for(const id of ids) {
     const p=kit.layout(room).find(item=>item.id===id);
@@ -62,16 +101,18 @@ function syncSlots(room,ids) {
 function acquire(room,f,now,space,gift=false) {
   if(!f || kit.owned(room).some(p=>p.id===f.id)) throw Error('这件家具已拥有或不在目录里');
   if(!gift && room.coins<f.price) throw Error('房间零钱不够');
+  const [x,y]=kit.spots[(kit.owned(room).length+1)%kit.spots.length];
+  if(!gift && !kit.available(room,f,space,x,y))return false;
   if(!gift) room.coins-=f.price;
   const h=room.house, item={id:f.id,acquired:now.toISOString()};
   if(f.legacy) {
     item.slot=kit.spots.findIndex((_,slot)=>!room.items.some(p=>p.slot===slot));
     room.items.push(item);
   } else h.extra.push(item);
-  const [x,y]=kit.spots[kit.owned(room).length%6];
   position(room,f.id,gift?'store':space,x,y);
   if(gift) h.gifts.unshift({id:f.id,time:item.acquired,state:'pending'});
   h.stars=h.stars.filter(k=>k!==f.id);
+  return true;
 }
 function act(room,v,now,home) {
   const h=room.house,f=kit.find(v?.id),p=kit.layout(room).find(i=>i.id===v?.id);
@@ -81,7 +122,7 @@ function act(room,v,now,home) {
   switch(v?.op) {
     case 'gift': case 'buy':
       if(!kit.space(v.space)) break;
-      acquire(room,f,now,v.space,v.op==='gift');
+      if(!acquire(room,f,now,v.space,v.op==='gift'))throw Error('这个房间已经放满了，请先收起一件家具。');
       return v.op==='gift'?'送出'+name+'，留给它自己拆。':'添了一件'+name+'。';
     case 'star':
       if(!f || p) break;
@@ -103,7 +144,7 @@ function act(room,v,now,home) {
       h.projects=v.value===true;
       return h.projects?'可以按自己的想法布置角落了。':'已暂停自主布置角落。';
     case 'blocks':
-      if(!list(v.cells,64,n=>Number.isInteger(n)&&n>=0&&n<=5)||v.cells.length!==64) break;
+      if(!blocks(v.cells)) break;
       h.blocks=v.cells.slice();return '积木留在原地了。';
     case 'use':
       if(!p || p.space==='store') break;
@@ -165,17 +206,37 @@ function arrange(home,room,focus,now) {
   // 只选实际保存过的本地像素画。不读附件、未寄出的信或随笔，不替换手动选的画。
   const subject={sky:/星|月亮|夜空|银河|宇宙/,bird:/鸟|雀|燕/,plant:/花|草|树/,fish:/鱼|海/,read:/书|阅读/}[goal.use];
   if(subject && !home.store.story?.frame && h.artKey!==key) {
-    const row=home.state.wishes.findLast(w=>w.status==='finished' && subject.test(w.subject) && image(w.image)) ||
-      home.store.history?.messages?.findLast(m=>m.role==='assistant' && !m.fileOrigin && !m.localOnly &&
-        subject.test(m.drawingSubject) && image(m.image));
-    if(row) {
-      try { home.readDrawing(row.image);h.art=row.image;h.artKey=key;note(h,now,'挑了一幅和'+goal.name+'有关的旧画挂起来。'); }
-      catch { /* 画作文件不在了。 */ }
+    const candidates=home.state.wishes.filter(w=>w.status==='finished' && subject.test(w.subject) && pixel(w.image));
+    for(const m of home.store.history?.messages||[]) {
+      if(m.role==='assistant' && !m.fileOrigin && !m.localOnly && subject.test(m.drawingSubject) && pixel(m.image))
+        candidates.push(m);
+    }
+    const tried=new Set();
+    for(const row of candidates.sort((a,b)=>finished(b)-finished(a))) {
+      if(tried.has(row.image))continue;
+      tried.add(row.image);
+      try {home.readDrawing(row.image);} catch {continue;}
+      h.art=row.image;h.artKey=key;
+      note(h,now,'挑了一幅和'+goal.name+'有关的旧画挂起来。');
+      break;
     }
   }
 }
+const pixel=rel=>image(rel) && rel.startsWith('图片/像素画-') && rel.endsWith('.png');
+const finished=w=>Date.parse(w.finishedAt)||Date.parse(w.time)||0;
 function latestCanvas(state) {
-  return state.wishes.findLast(w=>w.status==='finished' && typeof w.image==='string' && w.image.startsWith('图片/像素画-'))?.image;
+  let latest;
+  for(const w of state.wishes) {
+    if(w.status==='finished' && pixel(w.image) && (!latest || finished(w)>=finished(latest)))latest=w;
+  }
+  return latest?.image;
+}
+// 只裁剪给窗口的副本。相册仍由主进程持有，打开相册时再取。
+function displayRoom(result) {
+  const {room}=result;
+  if(!room.house)return result;
+  const {album,...house}=room.house;
+  return {...result,room:{...room,house}};
 }
 function snapshot(room,story,now,canvasArt) {
   const h=room.house,day=localDateKey(now);
@@ -208,10 +269,12 @@ function update(home,action,value,now,preference,visitRoom) {
     const may=action==='choose'||(room.autoBuy && room.lastChoice<day);
     result.message='想添'+f.name+'，'+(room.coins<f.price?'还差 '+(f.price-room.coins)+' 个零钱。':'需要 '+f.price+' 个零钱。');
     if(may && room.coins>=f.price) {
-      acquire(room,f,now,['bedroom','study','studio','attic','yard','attic'][f.group]);
-      room.lastChoice=day;
-      result.message='它给自己挑了'+f.name+'。';
-      note(h,now,result.message);
+      const space=['bedroom','study','studio','attic','yard','attic'][f.group];
+      if(acquire(room,f,now,space)) {
+        room.lastChoice=day;
+        result.message='它给自己挑了'+f.name+'。';
+        note(h,now,result.message);
+      } else result.message=kit.rooms[space]+'放不下'+f.name+'，零钱先留着。';
     }
   }
   if(action==='visit'||action==='tick'||action==='choose') arrange(home,room,preference,now);
@@ -226,4 +289,4 @@ function update(home,action,value,now,preference,visitRoom) {
   else if(action==='tick' && h.arranged===previous.house.arranged) result.room=previous;
   return result;
 }
-module.exports={valid,update,syncSlots,latestCanvas};
+module.exports={valid,recover,update,syncSlots,latestCanvas,displayRoom};

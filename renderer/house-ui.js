@@ -2,7 +2,7 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
   const kit=houseKit,panel=$('house-panel'),walker=$('room-walker'),prop=$('room-prop'),scene=$('room-scene');
   const sky=$('house-sky'),hits=$('house-hits'),reduce=matchMedia('(prefers-reduced-motion: reduce)');
   let space='bedroom',tab='',filter='今日',selected='',game='',shared='',data,h,list=[],first=true;
-  let timer,walk,forecast,sequence=0,guest='',animation,previewKey=0;
+  let timer,walk,forecast,sequence=0,guest='',animation,previewKey=0,walkPreference=null;
   const available=()=>active() && !document.hidden;
   const text=(tag,value,css='')=>{const el=document.createElement(tag);el.textContent=value;el.className=css;return el;};
   const note=value=>panel.append(text('p',value));
@@ -18,10 +18,12 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     blocks:'搭积木',puzzle:'拼图',chess:'五子棋',art:'挑一幅画',album:'翻相册',mail:'拆信',gift:'送礼物',store:'打开收纳箱',
     tree:'看看小树',globe:'转转地球仪',fish:'看水波',train:'开小火车',beat:'打节拍',clay:'捏陶泥'};
   function choose(next,id='') {
+    if(!data)return;
     tab=next;selected=id;game='';shared='';guest='';
     panel.replaceChildren();renderPanel();motion();
   }
   function travel(key) {
+    if(!data)return;
     if(space!==key) {space=key;choose('');}
     render(data);refresh();
   }
@@ -101,12 +103,25 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
   function stop() {
     clearInterval(forecast);clearTimeout(timer);walk?.cancel();animation?.cancel();sequence++;
   }
+  $('room-motion').addEventListener('click',()=>{
+    walkPreference=$('room-motion').getAttribute('aria-pressed')!=='true';
+    motion();
+  });
   function motion() {
     clearTimeout(timer);walk?.cancel();animation?.cancel();
     const turn=++sequence;
     if(!data || !available())return;
-    const target=here().find(p=>p.id===data.activity?.id),moving=walker.classList.contains('is-moving');
-    const visitor=here().find(p=>p.id===guest);
+    const items=here(),target=items.find(p=>p.id===data.activity?.id);
+    const visitor=items.find(p=>p.id===guest);
+    const pose=shared?(shared.includes('晚安')?'sleep':'rest'):data.activity?.pose;
+    const resting=!!target || (pose && pose!=='walk');
+    const moving=!shared && (walkPreference??(!reduce.matches && !resting));
+    $('room-motion').setAttribute('aria-pressed',String(moving));
+    walker.classList.toggle('is-moving',moving);
+    const expression=moving?'idle':pose==='sleep'?'sleepy':pose==='bird'?'happy':'idle';
+    const url=avatarImgs[expression]?.dataUrl || avatarImgs.idle?.dataUrl || '../assets/character/'+expression+'.png';
+    if(walker.getAttribute('src')!==url)walker.src=url;
+    prop.classList.toggle('still',walkPreference===false);
     const present=resident()===space || !!shared;
     walker.hidden=!present;prop.hidden=!present;
     const activity=$('room-activity');
@@ -114,14 +129,13 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     activity.classList.toggle('hidden',!activity.textContent);
     $('room-board').classList.toggle('bedtime',shared.includes('晚安'));
     if(!present)return;
-    const items=here(),goal=visitor||target;
-    const dest=goal?[goal.x,goal.y+12]:data.activity?.pose==='bird'?[89,82]:[108,116];
+    const goal=visitor||target;
+    const dest=goal?[goal.x,goal.y+12]:({bird:[89,82],water:[119,105],sleep:[128,107],book:[61,85]})[pose]||[108,116];
     let pos=kit.route(items,dest,dest)[0]||[115,117];
     function at([x,y]){position(walker,x,y);position(prop,x,y);}
     at(pos);
-    const canWalk=!reduce.matches && $('room-motion').dataset.paused!=='true';
-    const pose=shared?(shared.includes('晚安')?'sleep':'rest'):data.activity?.pose;
-    prop.classList.toggle('hidden',moving&&!shared || !drawRoomAction(prop,pose));
+    const canWalk=!reduce.matches && walkPreference!==false;
+    prop.classList.toggle('hidden',moving || !drawRoomAction(prop,pose));
     if(!canWalk)return;
     const reading=goal?.use==='read' && data.bookPage && !shared && !['yard','balcony'].includes(space);
     const painting=goal?.use==='paint' && data.recentArt && !shared && !['yard','balcony'].includes(space);
@@ -157,6 +171,7 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
   }
   function render(result) {
     data=result;h=data.room.house||{places:{},extra:[],stars:[],decor:{},uses:{},events:[],gifts:[],album:[]};
+    $('room-auto').checked=data.room.autoBuy;
     list=kit.layout(data.room);
     if(first){space=resident();first=false;}
     for(const b of $('house-rooms').children) {
@@ -190,7 +205,7 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     if(tab==='布置')decor();
     if(tab==='小店'||tab==='礼物')shop();
     if(tab==='收纳')storage();
-    if(tab==='相册')album();
+    if(tab==='相册')album().catch(err=>{if(tab==='相册' && active())tell(friendlyError(err));});
     if(tab==='一起')together();
     panel.scrollTop=offset;
   }
@@ -214,7 +229,54 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     if(data.recentArt)row(btn('看看最近完成的画',()=>show('paint',data.recentArt)));
     if(resident()!==space)row(btn('去找它 · '+kit.rooms[resident()],()=>travel(resident())));
   }
+  async function openGame(kind,p) {
+    game=kind;tab='互动';panel.hidden=false;panel.replaceChildren();
+    const status=text('small','读取进度中…');
+    const current=()=>game===kind && status.isConnected;
+    const call=(op,state)=>window.child.workshop.room('game',{kind,op,state});
+    let ending=false;
+    const end=btn('结束',async()=>{
+      if(ending)return;
+      ending=true;
+      panel.inert=true;
+      try {
+        await call('end');
+        if(current())choose('互动');
+      }catch(err){if(current())tell(friendlyError(err));}
+      finally {panel.inert=false;ending=false;}
+    });
+    row(text('strong',labels[kind]),btn('暂离',()=>choose('互动')),end,status);
+    let revision=0;
+    function persist(state) {
+      const version=++revision;
+      status.textContent='保存中…';
+      call('save',state).then(()=>{
+        if(current() && version===revision)status.textContent='已自动保存';
+      }).catch(err=>{
+        if(current() && version===revision)status.replaceChildren(btn('保存失败，重试',()=>persist(state)));
+        if(active())tell(friendlyError(err));
+      });
+    }
+    try {
+      const saved=await call('load');
+      if(!current() || ending)return;
+      let picture;
+      if(saved && kind==='puzzle') {
+        picture=new Image();picture.src=saved.picture;
+        await picture.decode();
+        if(!current() || ending)return;
+      }
+      status.textContent=saved?'已接上上次进度':'本机自动保存';
+      houseGames.start(kind,panel,btn,h,send,saved,picture,persist);
+      if(p)send({op:'use',id:p.id});
+    }catch(err){if(current())status.textContent='无法恢复进度。'+friendlyError(err);}
+  }
   function interact(kind,p) {
+    const busy=['sleep','book','sketch'].includes(data.activity?.pose);
+    if((busy && kind==='sit') || (kind==='night' && ['book','sketch'].includes(data.activity?.pose))) {
+      choose('互动');note('它还在忙自己的事，等会儿再邀请吧。');return;
+    }
+    if(['chess','puzzle','blocks'].includes(kind))return openGame(kind,p);
     if(p)send({op:'use',id:p.id});
     if(kind==='read')return story('共读');
     if(kind==='art')return story('画廊');
@@ -224,15 +286,6 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     if(kind==='store')return choose('收纳');
     if(kind==='gift')return choose('礼物');
     if(kind==='album')return choose('相册');
-    if(['chess','puzzle','blocks'].includes(kind)) {
-      game=kind;tab='互动';panel.hidden=false;panel.replaceChildren();
-      row(text('strong',labels[kind]),btn('结束',()=>choose('互动')));
-      houseGames.start(kind,panel,btn,h,send);return;
-    }
-    const busy=['sleep','book','sketch'].includes(data.activity?.pose);
-    if((busy && kind==='sit') || (kind==='night' && ['book','sketch'].includes(data.activity?.pose))) {
-      choose('互动');note('它还在忙自己的事，等会儿再邀请吧。');return;
-    }
     guest=p?.id||'';tab='一起';selected=kind;game='';
     shared=kind==='sit'?'一起安静地坐一会儿。':kind==='night'?'晚安，留一盏小灯。':'';
     renderPanel();motion();
@@ -318,15 +371,18 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     }
     if(!list.length)row(btn('去挑第一件',()=>choose('小店')));
   }
-  function album() {
+  async function album() {
+    const turn=++previewKey;
+    const photos=await window.child.workshop.room('album');
+    if(turn!==previewKey || tab!=='相册' || !active())return;
     const select=document.createElement('select');select.setAttribute('aria-label','过去的布置');
-    h.album.forEach((s,i)=>select.add(new Option(s.day,i)));
+    photos.forEach((s,i)=>select.add(new Option(s.day,i)));
     const c=document.createElement('canvas');c.width=240;c.height=150;c.className='house-photo';
     const label=text('p','');
     row(select,btn('记下今天',()=>send({op:'photo'})),btn('成长月册',()=>story('月册')));
     panel.append(c,label);
     async function preview(){
-      const s=h.album[+select.value];if(!s)return;
+      const s=photos[+select.value];if(!s)return;
       const key=++previewKey;
       const view={canvas:c,space,book:s.book,decor:s.decor,shelfSpace:visibleShelf(s.items),uses:s.uses,bookPage:s.bookPage};
       const draw=art=>drawRoom(s.items.filter(p=>p.space===space),new Date(s.time),s.weather,art,view);

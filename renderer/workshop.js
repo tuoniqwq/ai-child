@@ -266,46 +266,7 @@
     roomTimer = setTimeout(refreshRoomScene, 60000 - (now.getSeconds()*1000 + now.getMilliseconds()));
   }
   document.addEventListener('visibilitychange', refreshRoomScene);
-  let walkPreference = null;
-  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-  function updateRoomMotion() {
-    const moving = walkPreference ?? (!reducedMotion.matches && !$('room-walker').classList.contains('at-furniture'));
-    $('room-motion').setAttribute('aria-pressed', String(moving));
-    $('room-walker').classList.toggle('is-moving', moving);
-    const pose=confirmedRoom?.activity?.pose;
-    const walker=$('room-walker');
-    const expression=moving?'idle':pose==='sleep'?'sleepy':pose==='bird'?'happy':'idle';
-    const url=avatarImgs[expression]?.dataUrl || avatarImgs.idle?.dataUrl || '../assets/character/'+expression+'.png';
-    if (walker.getAttribute('src') !== url) walker.src=url;
-    const prop=$('room-prop');
-    prop.style.left=walker.style.left;
-    prop.style.top=walker.style.top;
-    prop.classList.toggle('hidden',moving || !drawRoomAction(prop,pose));
-    prop.classList.toggle('still',walkPreference===false);
-  }
-  reducedMotion.addEventListener('change', updateRoomMotion);
-  $('room-motion').addEventListener('click', () => {
-    walkPreference = $('room-motion').getAttribute('aria-pressed')!=='true';
-    $('room-motion').dataset.paused=String(!walkPreference);
-    updateRoomMotion();
-    house.motion();
-  });
-  function renderFurniture({ room:home, catalog, slots, activity }) {
-    const balance = $('room-coins');
-    balance.textContent = '房间零钱 ' + home.coins;
-    $('room-auto').checked = home.autoBuy;
-    $('room-choose').disabled = !catalog.some(item => item.price <= home.coins && !home.items.some(owned => owned.id === item.id));
-    const walker = $('room-walker');
-    if (typeof activity?.text !== 'string') activity = null;
-    const pos = activity && (furniturePositions[activity.slot] ||
-      ({bird:[72,81],water:[119,105],sleep:[128,107],book:[61,85]})[activity.pose]);
-    $('room-activity').textContent=activity ? '它'+activity.text+'。' : '';
-    $('room-activity').classList.toggle('hidden',!activity);
-    const offset=activity?.id ? (pos?.[0]<120 ? 19 : -19) : 0;
-    walker.style.left=pos ? ((pos[0]+offset)/240*100)+'%' : '';
-    walker.style.top=pos ? ((pos[1]+7)/150*100)+'%' : '';
-    walker.classList.toggle('at-furniture',!!pos);
-    updateRoomMotion();
+  function renderFurniture({ room:home, catalog, slots }) {
     house.render(confirmedRoom);
     refreshRoomScene();
     const catalogEl = $('room-catalog');
@@ -317,12 +278,16 @@
       const name = document.createElement('span');
       name.textContent = item.name;
       card.append(name);
-      if (owned) {
+      if(owned && !houseKit.inBedroom(home,owned.id)) {
+        const label=document.createElement('small');
+        label.textContent=houseKit.location(home.house.places[owned.id]);
+        card.append(label);
+      } else if (owned) {
         const select = document.createElement('select');
         select.setAttribute('aria-label','移动' + item.name);
         for (const [index, title] of slots.entries()) {
           const option = new Option(title,index,index === owned.slot,index === owned.slot);
-          const other = home.items.find(entry => entry.id !== owned.id && entry.slot === index);
+          const other = home.items.find(entry => entry.id !== owned.id && entry.slot === index && houseKit.inBedroom(home,entry.id));
           if (other) option.text = title + '（与' + catalog.find(f => f.id === other.id).name + '换位）';
           select.add(option);
         }
@@ -350,7 +315,12 @@
     const controls = [...$('room-home').querySelectorAll('#room-choose,#room-auto,#room-catalog button,#room-catalog select')]
       .filter(control => !control.disabled);
     for (const control of controls) control.disabled = true;
-    const task = roomTask = api.room(action, value);
+    // 首次进入时即便日常操作失败，也尽量显示最近一次成功保存的布局。
+    const task = roomTask = api.room(action, value).catch(async err=>{
+      if(action!=='visit')throw err;
+      const saved=await api.room('peek');
+      return {...saved,message:friendlyError(err)};
+    });
     try {
       const result = await task;
       confirmedRoom = result;

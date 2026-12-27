@@ -131,3 +131,108 @@ test('家具挡路时绕行，不能穿过封闭的一排，棋手能赢也能�
   assert.equal(games.score(board,15,2),1e6);
   assert.notEqual(games.score(board,11,1),1e6);
 });
+
+test('书房和卧室放满仍能进屋、收纳和再次自选，失败不扣钱也不消耗当天次数',()=>{
+  for(const [space,id] of [['study','scope'],['bedroom','sofa']]) {
+    const {home,store,act,room}=fixture(999);
+    for(const item of kit.catalog.slice().sort((a,b)=>b.w-a.w)) {
+      if(item.id===id)continue;
+      try {act('buy',item.id,{space});}
+      catch(e) {assert.match(e.message,/放满/);}
+    }
+    const before=room('auto',true);
+    store.emotion.life.focus={id,time:now.toISOString()};
+    for(const day of [0,1]) {
+      const result=home.furnishRoom('visit',null,later(day));
+      assert.match(result.message,/放不下/);
+      assert.equal(result.room.coins,before.coins+day*8);
+      assert.equal(result.room.lastChoice,'');
+      assert.ok(!kit.owned(result.room).some(p=>p.id===id));
+    }
+    for(const p of kit.layout(before))act('place',p.id,{space:'store'},later(1));
+    const after=room('visit',null,later(1));
+    assert.equal(after.coins,before.coins+8-kit.find(id).price);
+    assert.ok(kit.owned(after).some(p=>p.id===id));
+  }
+});
+
+test('旧格换位保留跨房间和收纳坐标，待拆礼物也不会被带回卧室',()=>{
+  const {act,room}=fixture();
+  room('buy','plant');room('buy','stool');
+  for(const space of ['store','attic']) {
+    const r=act('place','plant',{space,flip:true});
+    const p=r.house.places.plant;
+    const after=room('move',{id:'stool',slot:r.items[0].slot});
+    assert.deepEqual(after.house.places.plant,p);
+    assert.ok(validRoom(after));
+  }
+  const gift=act('gift','shelf');
+  const after=room('move',{id:'stool',slot:gift.items.at(-1).slot});
+  assert.equal(after.house.places.shelf.space,'store');
+  assert.equal(after.house.gifts[0].state,'pending');
+});
+
+test('一帧相册损坏不会清掉家具、钱包、礼物和装修，错误位置可以单独收纳',()=>{
+  const {act,room}=fixture(200);
+  room('buy','plant');act('buy','scope');act('buy','easel');act('gift','tree');
+  const r=act('decor',null,{key:'floor',value:2},later(1));
+  const broken=structuredClone(r);
+  broken.house.album[0].day='bad';broken.house.places.easel.x=999;
+  broken.house.decor.study.rug=99;
+  broken.items.push({id:'bad',slot:27});
+  assert.equal(validRoom(broken),false);
+  const recovered=require('../core/room').recoverRoom(broken);
+  assert.ok(validRoom(recovered));
+  assert.deepEqual(recovered.house.album,[r.house.album[1]]);
+  assert.equal(recovered.coins,r.coins);
+  assert.deepEqual(recovered.house.extra,r.house.extra);
+  assert.deepEqual(recovered.house.gifts,r.house.gifts);
+  assert.equal(recovered.house.places.easel.space,'store');
+  assert.deepEqual(recovered.house.places.scope,r.house.places.scope);
+  assert.equal(recovered.house.decor.study.floor,2);
+  assert.equal(broken.house.album[0].day,'bad');
+});
+
+test('按完成时间挑画，挂画遇到缺失原件继续找，跳过聊天附件和仅本机消息',()=>{
+  const {home,store,room,act}=fixture();
+  act('buy','scope');act('projects','',{value:true});
+  store.emotion.life.focus={id:'scope',time:now.toISOString()};
+  const work=(title,d)=>({subject:'星空',status:'finished',image:'图片/像素画-'+title+'.png',finishedAt:later(d).toISOString()});
+  const newest=work('最近完成',0),other=work('旧画',-1);
+  home.state.wishes=[newest,other];
+  store.history.messages=[{role:'assistant',drawingSubject:'星',image:'图片/像素画-附件.png',fileOrigin:true,time:now.toISOString()},
+    {role:'assistant',drawingSubject:'星',image:'图片/像素画-私人.png',localOnly:true,time:now.toISOString()}];
+  const seen=[];
+  home.readDrawing=rel=>{seen.push(rel);if(rel===newest.image)throw Error('missing');};
+  assert.equal(state.latestCanvas(home.state),newest.image);
+  assert.equal(room('tick').house.art,other.image);
+  assert.deepEqual(seen,[newest.image,other.image]);
+});
+
+test('窗口常规刷新不复制历史相册，主进程的存档仍然完整',()=>{
+  const {room,home}=fixture();
+  for(let i=0;i<120;i++)room('tick',null,later(i));
+  const result=home.furnishRoom('peek');
+  const brief=state.displayRoom(result);
+  assert.equal(brief.room.house.album,undefined);
+  assert.equal(result.room.house.album.length,120);
+  assert.equal(home.state.room.house.album.length,120);
+  assert.ok(JSON.stringify(brief).length<JSON.stringify(result).length/10);
+});
+
+test('游戏存档互不覆盖，错误棋盘和切换记忆期间不写入，主动结束只清本局',()=>{
+  const {change}=require('../core/room-games');
+  const files=new Map(),store={_save:(name,val)=>files.set(name,JSON.stringify(val)),_load:(name,def)=>files.has(name)?JSON.parse(files.get(name)):def};
+  const move=(kind,op,state)=>change(store,{kind,op,state});
+  const chess={board:Array(121).fill(0)},blocks={board:Array(64).fill(3),color:4};
+  chess.board[5]=1;chess.board[60]=2;
+  move('chess','save',chess);move('blocks','save',blocks);
+  assert.throws(()=>move('chess','save',blocks));
+  assert.throws(()=>move('puzzle','save',{board:Array(9).fill(1)}));
+  assert.throws(()=>move('../invalid','load'));
+  store.locked=true;assert.throws(()=>move('blocks','end'));
+  store.locked=false;
+  assert.deepEqual(move('chess','load'),chess);
+  move('chess','end');assert.equal(move('chess','load'),null);
+  assert.deepEqual(move('blocks','load'),blocks);
+});

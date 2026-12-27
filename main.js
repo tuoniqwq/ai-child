@@ -1093,6 +1093,8 @@ function registerWorkshopIPC(paintTogether) {
     return workshop.changeTopic(action, value);
   });
   handleIPC('workshop-room', (_event, action, value) => {
+    if(action==='album')return workshop.state.room?.house?.album||[];
+    if(action==='game')return require('./core/room-games').change(store,value);
     const result=workshop.furnishRoom(action,value);
     result.frame=store.story?.frame||result.room.house?.art;
     result.focus=require('./core/agency').focus(store,new Date());
@@ -1103,7 +1105,7 @@ function registerWorkshopIPC(paintTogether) {
     result.roomEnabled=comfort.enabled(store,'room');
     result.weather=store.story?.weather || 'season';
     try { result.activity=life.roomActivity(store,result.room); } catch { /* 房间本身仍可使用。 */ }
-    return result;
+    return require('./core/house-state').displayRoom(result);
   });
   handleIPC('workshop-paint-together', (_event, edit) => paintTogether(edit));
 }

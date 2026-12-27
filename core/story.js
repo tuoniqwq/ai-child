@@ -5,6 +5,7 @@ const {clean,enabled}=require('./comfort');
 const {backgroundRows}=require('./file-context');
 const {subjectKey,generatedImagePath}=require('./image');
 const {visitRoom,SLOTS}=require('./room');
+const {inBedroom}=require('./house');
 const agency=require('./agency');
 const plans=require('./plan-state');
 const goals=require('./goals');
@@ -197,7 +198,7 @@ function tick(home,now=new Date()) {
     const slot=SLOTS.indexOf(pref?.place);
     // 同一个想法只落实一次。用户后来移动家具，次日也不会照旧想法搬回去。
     const locked=room.items.some(p=>(p.id===item?.id || p.slot===slot) &&
-      (room.house?.places[p.id]?.manual || room.house?.places[p.id]?.space==='store'));
+      (room.house?.places[p.id]?.manual || !inBedroom(room,p.id)));
     if(item && !locked && slot>=0 && (!s.arranged || localDateKey(new Date(pref.time))>s.arranged)) {
       if(slot!==item.slot) {
         const moved=visitRoom(room,'move',{id:item.id,slot},now).room;

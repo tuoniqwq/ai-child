@@ -25,6 +25,24 @@ function validRoom(room) {
   return require('./house-state').valid(room.house);
 }
 
+function recoverRoom(source) {
+  if(validRoom(source))return source;
+  if(!source || typeof source!=='object' || Array.isArray(source))return null;
+  const items=[],slots=new Set();
+  for(const row of Array.isArray(source.items)?source.items:[]) {
+    if(!kit.find(row?.id)?.legacy || items.some(p=>p.id===row.id))continue;
+    const slot=Number.isInteger(row.slot) && SLOTS[row.slot] && !slots.has(row.slot) ?
+      row.slot : SLOTS.findIndex((_,i)=>!slots.has(i));
+    items.push({...row,slot});slots.add(slot);
+  }
+  const house=require('./house-state').recover(source.house,items);
+  const walletOK=Number.isSafeInteger(source.coins) && source.coins>=0 && source.coins<=999;
+  const dayOK=validCalendarDay(source.lastVisit);
+  const choiceOK=source.lastChoice==='' || validCalendarDay(source.lastChoice);
+  return {items,house,coins:walletOK?source.coins:0,lastVisit:dayOK?source.lastVisit:localDateKey(),
+    lastChoice:choiceOK?source.lastChoice:'',autoBuy:walletOK && dayOK && choiceOK && source.autoBuy===true};
+}
+
 function pickFurniture(room) {
   return FURNITURE.filter(item => item.price <= room.coins && !room.items.some(owned => item.id === owned.id));
 }
@@ -32,6 +50,7 @@ function pickFurniture(room) {
 function buy(room, item) {
   if (!item || !pickFurniture(room).includes(item)) throw new Error('这件家具已拥有，或房间零钱不够');
   const slot = SLOTS.findIndex((_name, index) => !room.items.some(owned => owned.slot === index));
+  if(room.house && !kit.available(room,item,'bedroom',...kit.spots[slot]))return '';
   room.items.push({ id:item.id, slot });
   require('./house-state').syncSlots(room,[item.id]);
   room.coins -= item.price;
@@ -49,18 +68,20 @@ function visitRoom(previous, action, value, now = new Date(), random = Math.rand
     room.lastVisit = today;
   }
   if (action === 'buy') {
-    message = '添了一件' + buy(room, FURNITURE.find(item => item.id === value)) + '。';
+    const name=buy(room, FURNITURE.find(item => item.id === value));
+    if(!name)throw Error('卧室已经放满了，请先收起一件家具。');
+    message = '添了一件' + name + '。';
   } else if (action === 'move') {
     const index = room.items.findIndex(item => item.id === value?.id);
     const slot = value?.slot;
     if (index < 0 || !Number.isInteger(slot) || slot < 0 || slot >= SLOTS.length) throw new Error('这个位置放不了这件家具');
     const other = room.items.findIndex((item,i) => item.slot === slot && i !== index);
-    if(room.house?.gifts.some(g=>g.state==='pending' && (value.id===g.id || room.items[other]?.id===g.id)))
-      throw Error('这里有还没拆的礼物，请先拆开');
+    if(!kit.inBedroom(room,value.id))throw Error('请先从收纳页把这件家具搬回卧室。');
+    const swap=other>=0 && kit.inBedroom(room,room.items[other].id);
     if (other >= 0) room.items[other] = { ...room.items[other], slot:room.items[index].slot };
     room.items[index] = { ...room.items[index], slot };
     require('./house-state').syncSlots(room,[value.id,...(other>=0?[room.items[other].id]:[])]);
-    message = other >= 0 ? '两件家具已经互换位置。' : '家具搬好啦。';
+    message = swap ? '两件家具已经互换位置。' : '家具搬好啦。';
   } else if (action === 'auto') {
     room.autoBuy = value === true;
     message = room.autoBuy ? '每天可以自己挑一件，也可以把零钱攒起来。' : '已暂停自己添家具。';
@@ -84,8 +105,8 @@ function visitRoom(previous, action, value, now = new Date(), random = Math.rand
     } else if (options.length) {
       const chosen = desired || options[Math.floor(random() * options.length)];
       const name = buy(room, chosen);
-      if (room.lastChoice < today) room.lastChoice = today;
-      message = '它给房间挑了一件' + name + '。';
+      if (name && room.lastChoice < today) room.lastChoice = today;
+      message = name ? '它给房间挑了一件' + name + '。' : '卧室放不下'+chosen.name+'，零钱先留着。';
     } else if (action === 'choose') {
       message = room.items.length === FURNITURE.length ? '家具都添齐了。' : '房间零钱还不够。';
     }
@@ -203,4 +224,4 @@ function furniturePrices() {
   return kit.catalog.map(item => item.name + ' ' + item.price).join('、');
 }
 
-module.exports = { validRoom, visitRoom, describeRoom, furniturePrices, asksFurniturePrice, isRoomTopic, roomViewFacts, localRoomAnswer, plantView, roomScene, FURNITURE, SLOTS };
+module.exports = { validRoom, recoverRoom, visitRoom, describeRoom, furniturePrices, asksFurniturePrice, isRoomTopic, roomViewFacts, localRoomAnswer, plantView, roomScene, FURNITURE, SLOTS };
