@@ -2,6 +2,8 @@
 
 一个在 Windows 上运行的 Electron 桌面伙伴，支持聊天、记忆、主动消息、像素画、共创画布和小屋活动。
 
+**接手开发**　先读 [维护约定](AGENTS.md) 和 [交接说明](HANDOFF.md)。另有 [设计初心](PHILOSOPHY.md)、[代码地图](ARCHITECTURE.md)、[测试、打包与回滚](BUILD.md) 和 [后续方向](ROADMAP.md)。仓库提供源码，日常使用请看下面的下载步骤。
+
 ## 下载与初次使用
 
 1. 打开 [最新版本](https://github.com/tuoniqwq/ai-child/releases/latest)，在 Assets 中下载文件名以 `Windows-x64-Setup.exe` 结尾的安装程序。GitHub 自动生成的 Source code 压缩包只含源码。

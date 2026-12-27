@@ -3,6 +3,16 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/AGENTS.md
+!/HANDOFF.md
+!/ARCHITECTURE.md
+!/PHILOSOPHY.md
+!/BUILD.md
+!/ROADMAP.md
+!/tools/
+/tools/*
+!/tools/app-asar.cjs
+!/tools/check-desktop.ps1
 !/main.js
 !/preload.js
 !/package.json
