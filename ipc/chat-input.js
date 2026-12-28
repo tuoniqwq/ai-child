@@ -169,6 +169,11 @@ function createChatInput({
     const localOnly = localOnlyRequest(original);
     if(!withImage && !payload?.file && !payload?.artworkRef) {
       // 在查找附件、提取画题和读取往期作品之前区分例句。只在本机的要求仍优先。
+      if(payload?.listening===true) {
+        if(localOnly || original.split(/\r?\n/).some(line=>localOnlyRequest(line) || store.story?.codes.some(c=>c.key===line.trim())))
+          throw Error('这段含有仅限本机的内容或暗号，请分开处理。');
+        return {discussion:true,listening:true,imgCfg,initialFileRoute:fileRoute()};
+      }
       if(discussingWords(localOnly?localQuestion(original):original))
         return {discussion:true,localOnly,imgCfg,initialFileRoute:fileRoute()};
       const skillCommand=store.skills?.prepareCommand(original);
@@ -220,7 +225,7 @@ function createChatInput({
   }
 
   async function routeTurn(payload, { clean, withImage }, media) {
-    if(media.discussion) return {discussion:true,hasAttachment:false,directDraw:false,
+    if(media.discussion) return {discussion:true,listening:media.listening,hasAttachment:false,directDraw:false,
       localReply:media.localOnly?'这次只在本机处理，没有执行例句里的操作，也没有发送给模型。':'',
       localProvider:media.localOnly?'仅本机':undefined};
     if(media.skillCommand) return {localProvider:'本机技能本',hasAttachment:false,directDraw:false};

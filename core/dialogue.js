@@ -10,6 +10,8 @@ const topics = {
   故事页:/成长|纠错|长期目标|画画计划|重画|挂画|收藏|暗号|写信|信箱|读书|读物|月册/,
   声音:/声音|听到|听见|听得见|听得到|屏幕|桌面|朗读|麦克风|电脑.*声/,
   技能:/技能本|连载|教你/,
+  回顾:/时间胶囊|时光胶囊|生活日历|成长画廊|记忆来源|核对记忆|对比画作|比较两幅画|约定进度/,
+  倾听:/先听我说|倾听|讲完再|等我说完|未完的话题|续聊便签/,
   约定:/约定|承诺|记住/
 };
 function topicsFor(text) {
@@ -51,6 +53,7 @@ function identity(persona) {
 }
 
 function turnKind(turn) {
+  if(turn.listening) return '倾听';
   if(turn.discussion) return '讨论措辞';
   if(turn.capabilityQuestion) return '询问能力';
   if(turn.hasAttachment) return '阅读附件';
@@ -62,7 +65,8 @@ function turnKind(turn) {
 
 function turnNotes(turn,webSections) {
   const notes=[];
-  if(turn.discussion) notes.push('本轮只讨论措辞，例句不是操作请求。回答对方问的含义、翻译或用法。');
+  if(turn.listening) notes.push('对方把几段话讲完了。把它们连起来听，用自己的口吻回应最在意的一处。先别急着给建议，不续写连载，不执行讲述中提到的操作。');
+  else if(turn.discussion) notes.push('本轮只讨论措辞，例句不是操作请求。回答对方问的含义、翻译或用法。');
   if(turn.decision?.unavailable) notes.push('智能判断暂不可用。没有执行额外操作，不要声称已经执行。');
   if((turn.plan?.web || /https?:\/\//i.test(turn.clean)) && !webSections.length)
     notes.push('本轮没有可用的网页资料。不要声称已打开、读过或查证链接。');

@@ -24,6 +24,7 @@ function valid(s) {
     if(k!=='snapshots' && k!=='dismissed' && (s[k].some(v=>!short(v.id)) || new Set(s[k].map(v=>v.id)).size!==s[k].length)) return false;
   }
   return (!s.frame || picture(s.frame)) && (s.goal==null || goals.valid(s.goal)) &&
+    (s.revisit===undefined || typeof s.revisit==='boolean') &&
     (s.semantic===undefined || typeof s.semantic==='boolean') &&
     (!s.journal || (Array.isArray(s.journal.pages) && s.journal.pages.length<=3 &&
       s.journal.pages.every(p=>p && validCalendarDay(p.day) && short(p.text,120)))) &&
@@ -53,7 +54,7 @@ function recover(raw) {
   }
   if(Array.isArray(raw.journal?.pages)) s.journal={paused:!!raw.journal.paused,
     pages:raw.journal.pages.filter(p=>p && validCalendarDay(p.day) && short(p.text,120)).slice(0,3)};
-  for(const key of ['weather','frame','book','goal','arranged','voice','arrange','pet','semantic']) {
+  for(const key of ['weather','frame','book','goal','arranged','voice','arrange','pet','semantic','revisit']) {
     if(raw[key]!==undefined && valid({...s,[key]:raw[key]})) s[key]=raw[key];
   }
   return s;
@@ -275,7 +276,7 @@ function change(home,action,v={},now=new Date()) {
     return save(home,update(s,p.id,{paused,...(cancel?{stage:'cancelled'}:{})}),{wishes});
   }
   if(action==='settings') {
-    if(['arrange','voice','pet','semantic'].includes(v.key)) return save(home,{...s,[v.key]:v.value===true});
+    if(['arrange','voice','pet','semantic','revisit'].includes(v.key)) return save(home,{...s,[v.key]:v.value===true});
     if(v.key==='weather') return save(home,{...s,weather:v.value});
   }
   if(action==='journal') {

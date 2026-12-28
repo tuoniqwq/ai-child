@@ -154,6 +154,7 @@
           <label for="topic-text">下次想接着聊什么</label>
           <textarea id="topic-text" rows="2" maxlength="240" placeholder="比如：等我拍到楼下的鸟，再一起认认"></textarea>
           <div class="workshop-row topic-actions">
+            <label><input type="checkbox" id="topic-thread"> 未完的话题 · 明天起一周内可接话一次</label>
             <label title="这张便签可在现有的主动聊天轮次中发给对话服务商"><input type="checkbox" id="topic-proactive" checked>允许它主动提起</label>
             <button type="button" id="topic-use-draft" class="mini">用聊天草稿</button>
             <button type="submit" id="topic-save" class="mini">留张便签</button>
@@ -246,6 +247,11 @@
     <button id="image-cancel" class="mini">撤掉</button>
   </div>
 
+  <div id="listen-panel" class="hidden">
+    <div class="listen-controls"><strong>先听我说</strong><span id="listen-count"></span><button class="mini" id="listen-exit">收起</button></div>
+    <textarea id="listen-text" rows="3" maxlength="9000" placeholder="每段按 Enter 换行。讲完再一起送出，不执行里面的指令。" aria-label="分段讲述"></textarea>
+    <div class="listen-controls"><button class="mini" id="listen-later" title="只保留你确认的一句话作为临时便签">下次再聊</button><button class="mini" id="listen-clear">清空</button><button class="mini" id="listen-finish">讲完了，送出</button></div>
+  </div>
   <footer>
     <div class="chat-tools" role="group" aria-label="聊天工具">
       <button id="btn-draw" class="tool" title="把输入框里的描述画成图片">
@@ -263,6 +269,10 @@
       <button id="btn-sound" class="tool" title="电脑声音 · 已关闭" aria-pressed="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3Zm13-.5a5 5 0 0 1 0 7m3-10a9.2 9.2 0 0 1 0 13"/></svg>
         <span>声音</span>
+      </button>
+      <button id="btn-listen" class="tool" title="分段讲述，一次送出" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13V11a9 9 0 0 1 18 0v2M3 13h4v7H5a2 2 0 0 1-2-2ZM21 13h-4v7h2a2 2 0 0 0 2-2Z"/></svg>
+        <span>倾听</span>
       </button>
       <button id="btn-teach" class="tool" title="教它一件事，直接写进长期记忆">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18V5a2 2 0 0 1 2-2h12v18H7a2.5 2.5 0 0 1 0-5h12M9 8h6m-6 4h4"/></svg>

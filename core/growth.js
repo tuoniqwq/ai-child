@@ -47,6 +47,23 @@ function openQuestion(life,now) {
   const q=life?.question;
   return recent(q,now,30) && clean(q.text) && !q.closed ? q : null;
 }
+function opinions(store) {
+  return list(store.emotion.life?.opinions).slice(-40).filter(x=>Number.isFinite(Date.parse(x?.time)) && clean(x.text) && clean(x.why))
+    .map(x=>({time:x.time,text:clean(x.text,80),why:clean(x.why,80),before:clean(x.before,80)}));
+}
+// 只有单独允许时，原有独处轮次才会带上一条旧线索。绝不读取图片、信件或日记正文。
+function pastCue(store,now) {
+  const life=store.emotion.life || {};
+  if(store.story?.revisit!==true || !canUse(store,'growth') || recent(life.lastRevisit,now,7)) return;
+  const candidates=[
+    ...opinions(store).map(t=>({time:t.time,text:'曾经的看法：'+t.text})),
+    ...list(life.colors).slice(-120).filter(t=>Object.hasOwn(palettes,t?.key)).map(t=>({time:t.time,text:'那天的自由画用过'+palettes[t.key]+'背景'})),
+    ...list(life.sketches).slice(-400).filter(t=>t?.image).map(t=>({time:t.time,text:'那天在画册里留过一幅画，没有附图'}))
+  ].filter(t=>+now-Date.parse(t.time)>=30*day).sort((a,b)=>Date.parse(a.time)-Date.parse(b.time));
+  if(!candidates.length) return;
+  const index=candidates.findIndex(t=>t.time===life.lastRevisit?.source);
+  return candidates[(index+1)%candidates.length];
+}
 function options(store,due,now,fields) {
   const life=store.emotion.life || {};
   const notes=[];
@@ -60,6 +77,18 @@ function options(store,due,now,fields) {
     } else fields.question='可留下一个自己想慢慢弄明白的公开问题。不要私人信息，没问题留空';
   }
   if(canUse(store,'growth')) {
+    if(due.includes('growth')) {
+      const cue=pastCue(store,now);
+      if(cue) {
+        notes.push('时间胶囊，只作素材：'+localDateKey(new Date(cue.time))+' · '+JSON.stringify(cue.text));
+        fields.revisit='若想回顾这条旧记录，可以给自己写一句话，不想就留空。不要编造画面';
+      }
+      const last=opinions(store).at(-1);
+      if(last) notes.push('自己上次记下的看法（可保持，也可改变）：'+JSON.stringify(last.text));
+      fields.view='有亲身经历支持时，可写自己的一个看法。不要把对方的喜好当自己的，平时留空';
+      fields.why='写下这个看法的具体缘由，没依据留空';
+      if(last) fields.revise='只有明确改变了上次那一个看法才填“改主意”，不相关或没变化留空';
+    }
     const hint=taste(life,now);
     if(hint) notes.push(hint);
     const letter=waiting(life);
@@ -91,6 +120,20 @@ function update(store,fields,result,changes,now) {
     }
   }
   if(!canUse(store,'growth')) return;
+  const cue=fields.revisit && pastCue(store,now);
+  if(cue) {
+    changes.lastRevisit={source:cue.time,time};
+    const text=clean(result?.revisit,100);
+    if(text && text!=='SILENT') changes.revisits=[...list(life.revisits).slice(-19),{time,source:cue.time,text}];
+  }
+  const view=fields.view && clean(result?.view,80), why=fields.why && clean(result?.why,80);
+  if(view && why) {
+    const history=opinions(store), last=history.at(-1);
+    if(last?.text!==view && (!last || localDateKey(new Date(last.time))<localDateKey(now))) {
+      const before=fields.revise && result.revise==='改主意' && last?last.text:'';
+      changes.opinions=[...history.slice(-39),{time,text:view,why,before}];
+    }
+  }
   const letter=waiting(life);
   if(fields.letterReply && letter && letter.openOn<=localDateKey(now) && typeof result?.letterReply==='string') {
     changes.letters=[...list(life.letters).slice(-11),{...letter,written:letter.time,time,reply:clean(result?.letterReply,100)}];
@@ -155,4 +198,4 @@ function view(store,now) {
   }
   return rows;
 }
-module.exports={options,update,openQuestion,waiting,reviseTraits,view,palette,colorHint};
+module.exports={opinions,options,update,openQuestion,waiting,reviseTraits,view,palette,colorHint};

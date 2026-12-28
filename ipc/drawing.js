@@ -344,6 +344,11 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
   }
 
   async function tryAutonomousDraw(now, subject = '', wishTime, promised=false, keep=false) {
+    const attempt={subject,time:wishTime};
+    try { return await runDrawing(now,subject,wishTime,promised,keep,attempt); }
+    finally { if(store.drawingNow===attempt) delete store.drawingNow; }
+  }
+  async function runDrawing(now,subject,wishTime,promised,keep,attempt) {
     const cfg = imageCfg();
     const initial=store.settings;
     if(keep && (subject || promised || wishTime || !comfort.canUse(store,'growth'))) return null;
@@ -413,6 +418,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
       try { store.saveEmotion(); }
       catch (err) { Object.assign(e,previous); throw err; }
       attempted=true;
+      if(subject && wishTime) store.drawingNow=attempt;
     };
     const lastTry = store.emotion.lastDrawTry ? new Date(store.emotion.lastDrawTry).getTime() : 0;
     const retryingWish = promptPixel && formatRetry(store.emotion,subject,wishTime);

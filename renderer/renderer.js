@@ -1133,7 +1133,7 @@ document.addEventListener('visibilitychange', () => {
 let liveBubble = null;
 let lastFailedTurn = null; // 只保留最近一次失败的原始消息和附件授权
 function canSleepChatWindow() {
-  return !!(historyReady && settings?.sleepWhenHidden && !inputEl.value && !sendBtn.disabled &&
+  return !!(historyReady && settings?.sleepWhenHidden && !$("listen-text").value && !inputEl.value && !sendBtn.disabled &&
     !window.soundActive?.() && !pendingFile && !pendingImage && !pendingArtworkRef && !readingAttachment && !readingImage &&
     !liveBubble && !lastFailedTurn && !window.speechSynthesis?.speaking && !window.speechSynthesis?.pending &&
     !document.querySelector('.modal:not(.hidden), .reminder-card:not(.done), #rename-bar:not(.hidden), #teach-bar:not(.hidden)') &&
@@ -1220,7 +1220,7 @@ function messagePayload(turn) {
   const permission = {visionOnce, allowVision, visionRoute};
   if (artworkRef) return { text:text || '这张画里有什么？', artworkRef, ...permission };
   if (file) return { text, file, fileRoute:turn.fileRoute };
-  return image ? { text, image, imageFingerprint, ...permission } : {text, ...permission, fileRoute:turn.fileRoute};
+  return image ? { text, image, imageFingerprint, ...permission } : {text, ...permission, fileRoute:turn.fileRoute,...(turn.listening?{listening:true}:{})};
 }
 
 // 诊断只保留当前窗口最后一次的分类和计数，不存原文、目录、网址或模型返回内容。
@@ -1296,11 +1296,12 @@ function finishSend(avatarImg) {
       [document.body, inputEl, sendBtn, $('attach-send')].includes(document.activeElement)) inputEl.focus();
 }
 
-async function send(textOverride, previousTurn, draw = false) {
+async function send(textOverride, previousTurn, draw = false, listening = false) {
   if (sendBtn.disabled || readingAttachment || readingImage) return;
   if (typeof textOverride !== 'string' && document.querySelector('.modal:not(.hidden)')) return;
   const fromInput = typeof textOverride !== 'string' && !previousTurn;
   const turn = previousTurn || {
+    listening,
     text: (draw ? '画图：' : '') + String(fromInput ? inputEl.value : textOverride).trim(),
     image: fromInput ? pendingImage : '',
     imageFingerprint: fromInput ? pendingImageFingerprint : null,
@@ -1322,6 +1323,7 @@ async function send(textOverride, previousTurn, draw = false) {
   if (previousTurn && !approveImageRetry(turn)) return;
   followLatest();
   if (fromInput) inputEl.value = '';
+  if(listening) { $('listen-text').value=''; setListening(false); }
   if (!previousTurn) {
     const shown = turn.file ? (text ? text + '\n\n' : '') + '附件《' + turn.file.name + '》' : text;
     const userBubble = addBubble('user', shown, fmtTime(new Date().toISOString()));
@@ -1362,6 +1364,12 @@ async function send(textOverride, previousTurn, draw = false) {
     flushDelta(); // 把最后几个还没画的字补上
     const provider = r && r.provider;
     describeTurn(r);
+    if(r?.ok && ['对话','倾听'].includes(r.stats?.kind) && !turn.file && !imageToSend && !turn.artworkRef) {
+      const later=document.createElement('button');
+      later.type='button';later.className='mini';later.textContent='留到下次聊';
+      later.onclick=()=>{closeTurnDetail();prepareThread(text);};
+      $('turn-detail').append(later);
+    }
     if (r?.stats?.totalChars !== undefined) {
       const st = r.stats;
       const usage = st.contextTokens ? `（${st.contextPct}% 上下文）` : '';
@@ -1415,6 +1423,35 @@ $('btn-draw').addEventListener('click', () => {
   if (!inputEl.value.trim()) { addBubble('note', '在输入框写下想画的内容，再点「画图」。'); inputEl.focus(); return; }
   send(undefined, undefined, true);
 });
+function setListening(on) {
+  window.child.workshop.story('listening',{active:on}).catch(()=>addBubble('note','主动聊天状态暂时未同步。'));
+  $('listen-panel').classList.toggle('hidden',!on);
+  $('btn-listen').setAttribute('aria-pressed',String(on));
+  document.querySelector('footer .composer').classList.toggle('hidden',on);
+  const area=$('listen-text');
+  $('listen-count').textContent=area.value.length+' / 9000 · 暂存本窗口';
+  (on?area:inputEl).focus();
+}
+$('btn-listen').onclick=()=>setListening($('listen-panel').classList.contains('hidden'));
+$('listen-exit').onclick=()=>setListening(false);
+$('listen-text').oninput=()=>{$('listen-count').textContent=$('listen-text').value.length+' / 9000 · 暂存本窗口';};
+$('listen-clear').onclick=()=>{
+  if(!$('listen-text').value || confirm('清空还没送出的讲述？')) { $('listen-text').value=''; setListening(true); }
+};
+$('listen-finish').onclick=()=>{
+  const text=$('listen-text').value.trim();
+  if(!text || sendBtn.disabled) return;
+  if(pendingImage || pendingFile || pendingArtworkRef) return addBubble('note','倾听只收文字，请先处理附件。');
+  send(text,undefined,false,true);
+};
+$('listen-later').onclick=()=>prepareThread($('listen-text').value);
+function prepareThread(text) {
+  if($('topic-text').value.trim() && !confirm('替换续聊便签里尚未保存的草稿？')) return;
+  $('topic-text').value=text.trim().split(/\n/).at(-1).slice(0,240);
+  $('topic-thread').checked=true;
+  $('topic-proactive').checked=false;
+  document.querySelector('[data-room="topics"]').click();
+}
 sendBtn.addEventListener('click', () => send());
 inputEl.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.isComposing) send();

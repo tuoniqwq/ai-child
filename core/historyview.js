@@ -345,6 +345,54 @@ async function historyMarkers(store, recent, pages, month) {
   return seen;
 }
 
+async function monthRows(store,month) {
+  const errors = new Map();
+  const archives = await archiveIndex(store,null,errors,false,{month});
+  const recent = store.history.messages.filter(m => m && localMonth(m.time) === month);
+  const seen = await historyMarkers(store,recent,archives,month);
+  const rows = [];
+  for (const {byMonth} of archives) for (const row of byMonth.get(month) || []) {
+    if (includeArchiveRecord(row.marker, seen)) rows.push(row);
+  }
+  for (const m of recent) rows.push({ item:recentMessage(m), timestamp:Date.parse(m.time) });
+  return {rows,errors};
+}
+
+// 只查对应月份的同一时间戳，最终由调用方再核对原文摘要。
+async function archivedQuote(store,at,match) {
+  const month=localMonth(at);
+  if(month===UNKNOWN) return '';
+  const files=new Map(), errors=new Map();
+  try {
+    for(const page of await archiveIndex(store,null,errors,false,{month})) {
+      for(const row of page.byMonth.get(month)||[]) {
+        if(row.timestamp!==Date.parse(at)) continue;
+        const excerpt=match(await readArchivedMessage(store,row,files));
+        if(excerpt) return excerpt;
+      }
+    }
+    if(errors.has(month)) throw Error('旧记录暂时读不到');
+    return '';
+  } finally { await Promise.all([...files.values()].map(f=>f.handle.close())); }
+}
+
+// 按天翻看的预览独立于历史窗口的翻页游标，不把整月正文传给界面。
+async function dayPreview(store,day) {
+  if(!require('./util').validCalendarDay(day)) throw Error('请选择日期');
+  const month=day.slice(0,7), {rows,errors}=await monthRows(store,month);
+  const matches=rows.filter(r=>Number.isFinite(r.timestamp) && localDateKey(new Date(r.timestamp))===day)
+    .sort((a,b)=>a.timestamp-b.timestamp);
+  const files=new Map(), lines=[];
+  try {
+    for(const r of matches.slice(-12)) {
+      const m=r.item || await readArchivedMessage(store,r,files);
+      const text=m.content.split('附件《',1)[0].slice(0,140);
+      lines.push({time:m.time,role:m.role,text:text || (m.image?'（图片）':'（附件）')});
+    }
+  } finally {await Promise.all([...files.values()].map(f=>f.handle.close()));}
+  return {count:matches.length,lines,warning:errors.get(month)||''};
+}
+
 async function readHistoryPage(store, month, cursor = null, limit = 50, includeIds = false) {
   if (typeof month !== 'string' || !(month === UNKNOWN || MONTH.test(month))) throw new Error('历史月份无效');
   const pageSize = Math.max(1, Math.min(100, Math.trunc(Number(limit)) || 50));
@@ -357,16 +405,7 @@ async function readHistoryPage(store, month, cursor = null, limit = 50, includeI
   if (cursor == null) {
     // 按打开顺序确定当前月份，避免较慢的旧请求挤掉刚切换到的新月份。
     const id = state.active = randomUUID();
-    const errors = new Map();
-    const archives = await archiveIndex(store,null,errors,false,{month});
-    const recent = store.history.messages.filter(m => m && localMonth(m.time) === month);
-    const seen = await historyMarkers(store,recent,archives,month);
-    const rows = [];
-    for (const {byMonth} of archives) for (const row of byMonth.get(month) || []) {
-      if (!includeArchiveRecord(row.marker, seen)) continue;
-      rows.push(row);
-    }
-    for (const m of recent) rows.push({ item:recentMessage(m), timestamp:Date.parse(m.time) });
+    const {rows,errors}=await monthRows(store,month);
     if (errors.has(month) && !rows.length) throw new Error(errors.get(month));
     // 旧归档的时间只有秒。保留相同时间的原顺序；未知时间同样保留。
     const order = row => Number.isFinite(row.timestamp) ? row.timestamp : -Infinity;
@@ -529,4 +568,4 @@ async function recallArchive(store, query, included = store._chatWindow?.('')?.i
   }
   return best.map(item=>item.date+' '+JSON.stringify(item.text));
 }
-module.exports = { historyMarkers, recallArchive, listHistoryMonths, readHistoryPage, localMonth, archivedArtworks, archiveActivityDays, locateHistoryMessage, releaseHistoryCache };
+module.exports = { archivedQuote, dayPreview, historyMarkers, recallArchive, listHistoryMonths, readHistoryPage, localMonth, archivedArtworks, archiveActivityDays, locateHistoryMessage, releaseHistoryCache };

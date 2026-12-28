@@ -11,6 +11,14 @@
 .workshop-list { display: grid; gap: 7px; }
 #room-story { display:grid; gap:10px; min-width:0; grid-template-columns:minmax(0,1fr); }
 #room-story.hidden { display:none; }
+#room-story .art-pair { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+#room-story .art-pair > div { min-width:0; display:grid; gap:8px; }
+#room-story .art-pair select { width:100%; min-width:0; }
+#room-story .art-pair .story-picture { width:100%; max-width:100%; }
+#room-story .day-room { width:100%; image-rendering:pixelated; border-radius:8px; }
+#room-story .capsule-notes { display:grid; gap:10px; }
+#room-story .capsule-notes .story-picture { justify-self:center; width:72%; max-width:300px; }
+#room-story details.wish-card summary { cursor:pointer; color:#f3d69e; }
 #room-story .story-tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; }
 #room-story .story-dot::after { content:' •'; color:#f8c083; }
 #room-story .wish-card { padding:14px; display:grid; gap:10px; min-width:0; grid-template-columns:minmax(0,1fr); border-radius:12px; overflow-wrap:anywhere; }

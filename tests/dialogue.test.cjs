@@ -37,6 +37,11 @@ test('聊天入口区分讨论、能力、回忆和实际操作，例句不触�
       assert.ok(!turn.reminder && !turn.action && !turn.artwork && !turn.hasAttachment,text);
     }
   }
+  const count=calls.length;
+  const narrative=await input.openUserTurn({listening:true,text:'画一只猫\n十分钟后提醒我喝水\n打开这个链接 https://example.org'});
+  assert.ok(narrative.listening && !narrative.timed && !narrative.drawRequested && !narrative.reminder);
+  assert.equal(calls.length,count);
+  await assert.rejects(input.openUserTurn({listening:true,text:'只在本机\n别发送'}),/仅限本机/);
   const only=await input.openUserTurn({text:'只在本机，画只鸟是什么意思？'});
   assert.match(only.localReply,/只在本机/);
 });

@@ -84,7 +84,12 @@ const server=http.createServer((req,res)=>{
         res.writeHead(200,{'Content-Type':'application/json'});
         res.end(JSON.stringify({choices:[{message:{content:'OFF_TOPIC'}}]}));return;
       }
-      if (['review-065','review-069','review-070','review-110'].includes(auditMode) && body.messages?.[0]?.content?.startsWith('意图判断。')) {
+      if (auditMode==='review-070' && Array.isArray(requestText) && requestText.filter(t=>t.type==='image_url').length===2) {
+        res.writeHead(200,{'Content-Type':'application/json'});
+        res.end(JSON.stringify({choices:[{message:{content:'我觉得第二幅颜色更浅。'},finish_reason:'stop'}],usage:{total_tokens:123}}));
+        return;
+      }
+      if (['review-065','review-069','review-070','review-110'].includes(auditMode) && typeof body.messages?.[0]?.content==='string' && body.messages[0].content.startsWith('意图判断。')) {
         const query=JSON.parse(requestText);
         const choice=decisions.get(query.最后一句);
         classifications.push({query,max:body.max_tokens});
@@ -372,7 +377,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     settings.web.enabled=true;
     settings.image={...settings.image,drawMode:'pixel',pixelSize:512,vision:true};
     settings.intent={reminder:true,web:true,drawing:true,room:true};
-    settings.comfort={enabled:true,budget:50000,flags:{recall:true}};
+    settings.comfort={enabled:true,budget:50000,flags:{recall:true,review:true}};
     mod('web').searchWeb=async query=>{searched.push(query);return {ok:false,reason:'模拟无结果'};};
   }
   if (auditMode==='review-069') {
@@ -911,7 +916,17 @@ server.listen(0,'127.0.0.1',async()=>{try {
     };
     const storyHas=text=>wait(()=>js("$('room-story').textContent.includes("+JSON.stringify(text)+")"));
     await storyHas('启动计划');
-    await storyPage('成长');await storyHas('回复自查');
+    await storyPage('成长');await storyHas('回复自查');await storyHas('慢慢形成的看法');
+    const localBefore=calls.length;
+    await storyPage('进度');await storyHas('刷新进度');
+    await storyPage('日历');await storyHas('窗边的常客');
+    await storyHas('聊天节选');
+    assert.ok(await js("!!$('room-story').querySelector('canvas.day-room')"));
+    assert.ok((await js("window.child.teachFact('我喜欢在窗边画画')")).ok);
+    await storyPage('记忆');await storyHas('我喜欢在窗边画画');
+    await js("const d17=$('room-story').querySelector('details');d17.open=true;d17.querySelector('textarea').value='我喜欢在阳台画画';true");
+    await storyPage('核对并保存');await storyHas('我喜欢在阳台画画');
+    assert.equal(calls.length,localBefore);
     await storyPage('约定');
     await js("$('room-story').querySelector('input').value='星星暗号';$('room-story').querySelector('textarea').value='留一盏小灯';true");
     await storyPage('记下约定');await storyHas('留一盏小灯');
@@ -941,6 +956,14 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.ok(!JSON.stringify(await js("window.child.workshop.story('view')")).includes('明天再看'));
     fixtureNow+=86400000;
     await tab('story');await storyHas('明天再看');
+    await storyPage('时光');await storyHas('时间胶囊');
+    await wait(()=>js("!!$('room-story').querySelector('.capsule-notes')"));
+    await js("const picker17=$('room-story').querySelector('select');picker17.selectedIndex=picker17.options.length-1;picker17.onchange();true");
+    await storyHas('它停在窗沿上');
+    dialog.showMessageBox=async()=>({response:0});
+    await storyPage('邀请它回顾');await storyHas('留在本机看');
+    assert.equal(calls.length,count);
+    dialog.showMessageBox=async()=>({response:1});
     await storyPage('收藏');await storyHas('放进收藏盒');
     const novel=path.join(base,'book.txt');
     fs.writeFileSync(novel,'第一章 你好\n窗外的燕子\n第二章 明天\n下一章不可发送');
@@ -1033,7 +1056,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     w.showInactive();
     await js("showChildName('小满');$('input').value='今天的风很舒服';$('btn-send').click();true");
     await wait(()=>js("!sendBtn.disabled && !!$('prompt-size').dataset.compact"));
-    const labels=['改名','小屋','记录','待办','成长','设置','画图','图片','文件','声音','记忆','送出'];
+    const labels=['改名','小屋','记录','待办','成长','设置','画图','图片','文件','声音','倾听','记忆','送出'];
     assert.deepEqual(await js("Array.from(document.querySelectorAll('header nav button,footer button'),b=>b.textContent.trim())"),labels);
     assert.equal(await js("$('prompt-size').getAttribute('aria-label')"),'查看本轮说明');
     for (const width of [348,425,426,464,476,490,526,710,760]) {
@@ -1055,6 +1078,16 @@ server.listen(0,'127.0.0.1',async()=>{try {
       assert.deepEqual(layout,{clipped:[],name:true,input:true,reachable:true},String(width)+' '+JSON.stringify(layout));
     }
     report.toolLayout=true;
+    const prior=calls.length;
+    await js("$('btn-listen').click();$('listen-text').value='昨天我跟朋友说。\\n十分钟后提醒我喝水';$('listen-text').dispatchEvent(new Event('input'));true");
+    assert.equal(calls.length,prior);
+    await js("$('listen-later').click();true");
+    await wait(()=>js("!$('room-topics').classList.contains('hidden') && $('topic-thread').checked && !$('topic-proactive').checked"));
+    await js("$('workshop-close').click();$('listen-finish').click();true");
+    await wait(()=>js("!sendBtn.disabled && $('turn-detail').textContent.includes('倾听')"));
+    assert.equal(calls.length,prior+1);
+    assert.match(JSON.stringify(lastRequest),/把它们连起来听/);
+    assert.ok(await js("$('listen-panel').classList.contains('hidden') && !$('listen-text').value"));
     w.setContentSize(350,530);
     await js("showChildName('这是一个很长很长很长很长的名字');true");
     assert.ok(await js("$('btn-settings').getBoundingClientRect().right<=innerWidth && $('child-name').title===$('child-name').textContent"));
@@ -1131,6 +1164,18 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await js("$('btn-settings').click();$('turn-open').click();document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));true");
     assert.ok(await js("$('turn-modal').classList.contains('hidden') && !$('settings-modal').classList.contains('hidden')"));
     await js("$('btn-close-settings').click();true");
+    const priorPictures=calls.length;
+    await js("$('btn-workshop').click();document.querySelector('[data-room=story]').click();true");
+    await wait(()=>js("!!$('room-story').querySelector('.story-tabs')"));
+    await js("Array.from($('room-story').querySelectorAll('button')).find(b=>b.textContent==='画廊').click();true");
+    await wait(()=>js("$('room-story').querySelectorAll('.art-pair img').length===2"));
+    assert.equal(calls.length,priorPictures);
+    await js("Array.from($('room-story').querySelectorAll('button')).find(b=>b.textContent==='邀请它看看区别').click();true");
+    await wait(()=>js("$('room-story').textContent.includes('第二幅颜色更浅')"));
+    assert.equal(calls.length,priorPictures+1);
+    assert.equal(lastRequest.messages[0].content.filter(t=>t.type==='image_url').length,2);
+    assert.doesNotMatch(JSON.stringify(lastRequest),/明天上午九点|周末想去山里/);
+    await js("$('workshop-close').click();true");
     await js("$('btn-settings').click();for(const id of ['set-web','set-image-enabled','set-image-vision']) $(id).checked=false;$('btn-save-settings').click();true");
     await wait(()=>js("$('settings-modal').classList.contains('hidden') && !settings.image.vision"));
     const off=await chat('现在你能做什么？');

@@ -4,7 +4,7 @@ const storyDesk=(()=>{
   let section='计划', data, active, revision=0, dirty=false, draft=null;
   const pending=new Set();
   root.addEventListener('input',()=>{dirty=true;});
-  const names=['计划','成长','画廊','收藏','约定','信箱','共读','月册'];
+  const names=['计划','成长','画廊','收藏','约定','信箱','共读','月册','记忆','进度','日历','时光'];
   function node(tag,text,css) {
     const el=document.createElement(tag);
     if(css) el.className=css;
@@ -167,6 +167,15 @@ const storyDesk=(()=>{
       const display=()=>{content.textContent=lines(s.find(t=>t.day===select.value));};
       select.onchange=display;display();prev.append(select,content);
     } else c.append(note('每天在本机留一份快照，第二天就可以对比。'));
+    const token=revision;
+    const views=card('慢慢形成的看法','只有它自己愿意写下理由时，才会留在这里。');
+    api.story('opinions').then(items=>{
+      if(!active() || token!==revision || !items.length) return;
+      const list=node('details');
+      list.append(node('summary','翻看 '+items.length+' 条记录'));
+      for(const t of items.reverse()) list.append(note(new Date(t.time).toLocaleDateString()+' · '+(t.before?'以前「'+t.before+'」\n现在 · ':'')+t.text+'\n缘由 · '+t.why));
+      views.append(note(items[0].text),list);
+    }).catch(e=>{if(active() && token===revision) error(e);});
     for(const pair of data.conflicts) {
       const item=card('我记得两种说法，哪条更准确？','① '+pair.a+'\n② '+pair.b);
       const keep=(label,key)=>button(label,()=>{
@@ -192,6 +201,7 @@ const storyDesk=(()=>{
     if(token!==revision || !active()) return;
     const list=[...g.originals,...g.editions.map(t=>({rel:t.image,title:t.note||'一起画的作品'}))];
     if(!list.length) return card('画廊还空着','有了像素画或共创作品就能在这里选画。');
+    if(list.length>1) compareArt(list);
     const c=card('从画册里挑一幅');
     const select=node('select');select.setAttribute('aria-label','选择旧画');
     list.forEach((item,i)=>select.add(new Option(item.title,String(i))));
@@ -279,6 +289,223 @@ const storyDesk=(()=>{
     }
     picker.onchange=load;load();
   }
+  function invite(container,label,action,value,after) {
+    const reply=note(''), token=revision;
+    const trigger=button(label,async()=>{
+      if(pending.size || !trigger.isConnected) return tell('请等上一轮结束。');
+      pending.add(action);trigger.disabled=true;
+      reply.textContent='等待确认和回应…';
+      try {
+        const response=await api.story(action,value());
+        if(!active() || token!==revision || !trigger.isConnected) return;
+        reply.textContent=response.cancelled?'留在本机看。':response.text || (response.redraw?'它想再画一次。':'这次没有留下想说的话。');
+        if(response.redraw) after?.();
+      } catch(e) {if(trigger.isConnected) reply.textContent=friendlyError(e);}
+      finally {pending.delete(action);trigger.disabled=false;}
+    });
+    container.append(trigger,reply);
+  }
+  function compareArt(list) {
+    const c=card('两幅画放在一起','先在本机看。邀请它聊聊时，确认后才会发送两幅图。');
+    const picks=[0,1].map((n)=>{
+      const s=node('select');s.setAttribute('aria-label',n?'第二幅作品':'第一幅作品');
+      for(const [i,t] of list.entries()) {
+        const date=t.rel.match(/-(\d{4})(\d{2})(\d{2})-/);
+        s.add(new Option((date?date.slice(1).join('.')+' · ':'')+t.title,i));
+      }
+      s.selectedIndex=n;return s;
+    });
+    const columns=node('div',undefined,'art-pair'), action=node('div');
+    c.append(columns,action);
+    function show(){
+      columns.replaceChildren();action.replaceChildren();
+      for(const [i,s] of picks.entries()){
+        const t=list[s.selectedIndex], side=node('div');
+        side.append(s,photo(t.rel,i?'第二幅画':'第一幅画'));columns.append(side);
+      }
+      const [left,right]=picks.map(s=>list[s.selectedIndex].rel);
+      if(left===right) return action.append(note('选两幅不同的画吧。'));
+      invite(action,'邀请它看看区别','compare',()=>({left,right}));
+    }
+    for(const s of picks) s.onchange=show;
+    show();
+  }
+  async function calendar() {
+    const c=card('共同生活日历','选一天，看看那天留下了什么。聊天节选只在本机显示。');
+    const date=input('翻到哪天');date.type='date';date.value=data.today;date.max=data.today;
+    const contents=node('div',undefined,'workshop-list');
+    let serial=0;
+    const token=revision;
+    function shift(delta){
+      if(!date.value) return;
+      if(delta<0) date.stepDown(); else if(date.value<data.today) date.stepUp();
+      load();
+    }
+    c.append(row(button('前一天',()=>shift(-1)),date,button('后一天',()=>shift(1))));
+    root.append(contents);
+    async function load(){
+      const id=++serial;
+      const current=()=>id===serial && token===revision && active();
+      contents.replaceChildren(note('正在翻记录…'));
+      try {
+        const result=await api.story('calendar',{day:date.value});
+        if(!current()) return;
+        const {history,room,plans,cards,opinions,warning}=result;
+        contents.replaceChildren();
+        const block=(title,detail)=>{
+          const el=node('div',undefined,'wish-card');el.append(node('strong',title));
+          if(detail) el.append(note(detail));
+          contents.append(el);return el;
+        };
+        if(warning || history.warning) contents.append(note([warning,history.warning].filter(Boolean).join('\n')));
+        if(room) {
+          const scene=block('那天的小屋'), canvas=node('canvas'), select=node('select');
+          canvas.width=240;canvas.height=150;canvas.className='day-room';
+          select.setAttribute('aria-label','那天的房间');
+          for(const [id,name] of Object.entries(houseKit.rooms)) select.add(new Option(name,id));
+          scene.append(select,canvas);
+          const view={canvas,book:room.book,decor:room.decor,uses:room.uses,blocks:room.blocks,bookPage:room.bookPage,
+            shelfSpace:room.items.find(p=>p.id==='shelf')?.space};
+          let wall;
+          function paint(){view.space=select.value;drawRoom(room.items.filter(p=>p.space===select.value),new Date(room.time),room.weather,wall,view);}
+          select.onchange=paint;paint();
+          for(const rel of new Set([room.frame,room.canvasArt].filter(Boolean))) {
+            window.child.readImage(rel,{thumb:true}).then(async pic=>{
+              if(!pic.ok) throw Error();
+              const img=new Image();img.src=pic.dataUrl;await img.decode();
+              if(!current()) return;
+              if(room.frame===rel) wall=img;
+              if(room.canvasArt===rel) view.canvasArt=img;
+              paint();
+            }).catch(()=>{if(current()) scene.append(note('有一幅旧画已经读不到了。'));});
+          }
+        }
+        for(const p of plans) block((p.by==='user'?'你':'孩子')+'的约定 · 那天'+p.when+' · 目前'+p.state,p.text);
+        for(const v of opinions) block('当时的看法',v.text+'\n'+v.why);
+        if(history.count){
+          const chats=block('聊了 '+history.count+' 条','展示最后 '+history.lines.length+' 条的节选，完整内容在「记录」。');
+          for(const t of history.lines) chats.append(note(new Date(t.time).toLocaleTimeString()+' · '+(t.role==='user'?'你':'孩子')+'　'+t.text));
+        }
+        let pos=0;
+        const more=button('再翻 12 条',page);
+        function page(){
+          more.remove();
+          for(const t of cards.slice(pos,pos+12)){
+            const el=block(t.title,t.detail);
+            if(t.image) el.append(photo(t.image,t.title));
+          }
+          pos+=12;if(pos<cards.length) contents.append(more);
+        }
+        page();
+        if(!contents.childElementCount) contents.append(note('这一天没有找到记录。'));
+      } catch(e) { if(current()) contents.replaceChildren(note(friendlyError(e))); }
+    }
+    date.onchange=load;await load();
+  }
+  async function capsules() {
+    const token=revision;
+    const c=card('时间胶囊 · 那时的自己','从昨天以前的记录里挑一天。你可以自己翻看，也可以邀请它重读。它可以安静地看完。');
+    c.append(toggle('允许它偶尔自己翻看','revisit'),
+      note('只在性格成长的独处轮次中，最多每周带入一条满 30 天的旧看法、用色或留画日期。不会自动发送画面、日记或信件。'));
+    const {items,warning,revisits}=await api.story('capsules');
+    if(!active() || token!==revision) return;
+    if(warning) c.append(note(warning));
+    if(revisits.length) {
+      const shelf=node('details');shelf.append(node('summary','它自己留下的话'));
+      for(const r of revisits.reverse()) shelf.append(note(r.day+' · 回望 '+r.past+'\n'+r.text));
+      c.append(shelf);
+    }
+    if(!items.length) return c.append(note('以前还没留下合适的材料。等有了画、日记或心愿再来看吧。'));
+    const picker=node('select'), detail=node('div',undefined,'capsule-notes');
+    picker.setAttribute('aria-label','胶囊日期');
+    for(const [i,item] of items.entries()) picker.add(new Option(item.day+(item.image?' · 有画':''),i));
+    function open(){
+      const t=items[picker.selectedIndex];
+      detail.replaceChildren();
+      const art=check('也让它看这张画（发送给看图服务）',false);
+      if(t.image) detail.append(photo(t.image,t.title),note(t.title),art);
+      for(const n of t.notes) detail.append(note(n));
+      const idea=node('div');
+      invite(detail,'邀请它回顾','revisit',()=>({day:t.day,preview:JSON.stringify(t),includeArt:!!t.image && art.box.checked}),()=>{
+        idea.replaceChildren(note('它有重画的想法。想把这件事约下来，再确认计划。'));
+        planForm(idea,t.title||'',t.image||'');
+      });
+      detail.append(idea);
+    }
+    picker.onchange=open;
+    c.append(row(picker,button('随手翻一天',()=>{picker.selectedIndex=Math.floor(Math.random()*items.length);open();})),detail);
+    open();
+  }
+
+  async function memories() {
+    const token=revision;
+    const top=card('它是怎么记住的','改正后以新说法为准，过去的聊天和日记保持原样。展开可核对原话，找不到就不补写。');
+    const search=input('找一条记忆');
+    top.append(search);
+    const records=await api.story('facts');
+    if(!active() || token!==revision) return;
+    const results=node('div',undefined,'workshop-list');
+    root.append(results);
+    function list(){
+      results.replaceChildren();
+      const filtered=records.filter(f=>f.text.includes(search.value.trim()));
+      if(!filtered.length) results.append(note('还没有符合的记忆。'));
+      let pos=0;
+      const more=button('再看 20 条',page);
+      function page(){
+        more.remove();
+        for(const f of filtered.slice(pos,pos+20)){
+          const item=node('details',undefined,'wish-card');
+          const source=({taught:'亲自教的',confirmed:'你核对过',reflected:'对话归纳'})[f.source] || '来源不详';
+          const stamp=t=>Number.isFinite(Date.parse(t))?new Date(t).toLocaleString():'日期不详';
+          item.append(node('summary',f.text),note(source+' · '+stamp(f.time)));
+          if(f.correctedAt) item.append(note('更正于 '+stamp(f.correctedAt)));
+          if(f.at) {
+            const sourceLine=note(stamp(f.at)+(f.excerpt?' · 原话「'+f.excerpt+'」':' · 展开后查找归档'));
+            item.append(sourceLine);
+            if(!f.excerpt) item.ontoggle=async()=>{
+              if(!item.open) return;
+              item.ontoggle=null;
+              try{
+                const original=await api.story('quote',{index:f.index,text:f.text,at:f.at});
+                sourceLine.textContent=stamp(f.at)+(original?' · 原话「'+original+'」':' · 未找到可核对的原话');
+              }catch{sourceLine.textContent=stamp(f.at)+' · 归档暂时无法读取';}
+            };
+          } else if(f.source==='reflected') item.append(note('没有可核对的原话。'));
+          const value=input('请写下准确的说法',200,true); value.value=f.text;
+          const save=button('核对并保存',async()=>{
+            if(save.disabled || token!==revision) return;
+            save.disabled=true;
+            try {
+              const next=await api.story('correct',{index:f.index,old:f.text,time:f.time,text:value.value});
+              if(!active() || token!==revision) return;
+              records.splice(0,records.length,...next);list();tell('已核对，本轮之后按新说法记。');
+            } catch(e){if(active() && token===revision) error(e);}
+            finally{save.disabled=false;}
+          });
+          item.append(value,save);results.append(item);
+        }
+        pos+=20;
+        if(pos<filtered.length) results.append(more);
+      }
+      page();
+    }
+    search.oninput=list;list();
+  }
+
+  async function progress() {
+    const token=revision;
+    card('说过的事，后来呢','心愿可以放下。只有记录到完成或分享，才会显示对应状态。')
+      .append(button('刷新进度',()=>{revision++;render();}));
+    const rows=await api.story('progress');
+    if(!active() || token!==revision) return;
+    if(!rows.length) return card('还没有约定或画画心愿');
+    for(const t of rows) {
+      const item=card(t.text,t.type+' · '+new Date(t.time).toLocaleDateString()+(t.due?' · 约在 '+new Date(t.due).toLocaleString():''));
+      item.append(node('span',t.status,'wish-status'));
+    }
+  }
+
   function render() {
     dirty=false;
     root.replaceChildren();
@@ -292,7 +519,7 @@ const storyDesk=(()=>{
     root.append(tabs);
     tell(data.today+' · '+(data.conflicts.length?'成长里有想和你核对的记忆':data.letters.some(t=>t.text && !t.opened)?'有信可以拆了':'今天也留一点小事'));
     const token=revision;
-    Promise.resolve([plans,growth,gallery,collection,codes,mailbox,reading,month][names.indexOf(section)]())
+    Promise.resolve([plans,growth,gallery,collection,codes,mailbox,reading,month,memories,progress,calendar,capsules][names.indexOf(section)]())
       .catch(e=>{if(active() && token===revision) error(e);});
   }
   async function refresh() {

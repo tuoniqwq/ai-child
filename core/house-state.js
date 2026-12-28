@@ -22,7 +22,7 @@ const gift=g=>id(g?.id) && time(g.time) && ['pending','use','keep'].includes(g.s
 const event=e=>time(e?.time) && typeof e.text==='string' && e.text.length<200;
 const uses=n=>Number.isSafeInteger(n) && n>=0;
 const blocks=v=>list(v,64,n=>Number.isInteger(n) && n>=0 && n<=5) && v.length===64;
-const photo=s=>time(s?.time) && validCalendarDay(s.day) && decor(s.decor) && book(s.book) &&
+const photo=s=>(!s?.blocks || blocks(s.blocks)) && time(s?.time) && validCalendarDay(s.day) && decor(s.decor) && book(s.book) &&
   (!s.frame || image(s.frame)) && (!s.canvasArt || image(s.canvasArt)) &&
   list(s.items,42,i=>id(i?.id) && place(i));
 function valid(h) {
@@ -242,7 +242,7 @@ function snapshot(room,story,now,canvasArt) {
   const h=room.house,day=localDateKey(now);
   const items=kit.layout(room).filter(p=>p.space!=='store').map(({id,x,y,space,flip,acquired})=>({id,x,y,space,flip,acquired}));
   const snap={day,time:now.toISOString(),items,decor:structuredClone(h.decor),book:h.book,canvasArt,
-    uses:{...h.uses},bookPage:story?.book?story.book.page+1:0,
+    uses:{...h.uses},...(h.blocks?{blocks:h.blocks.slice()}:{}),bookPage:story?.book?story.book.page+1:0,
     weather:story?.weather||'season',frame:story?.frame||h.art||''};
   h.album=[snap,...h.album.filter(s=>s.day!==day)].slice(0,120);
 }

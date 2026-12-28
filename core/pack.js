@@ -340,8 +340,13 @@ function preparePack(store, obj) {
     const writes = new Map(checked.files.map(n => [n, obj.files[n]]));
     if(writes.has(WORKSHOP_FILE)) {
       const home=readPackEntry(obj,WORKSHOP_FILE);
+      if(home.topics?.some(t=>t.thread)) {
+        for(const t of home.topics) if(t.thread) t.proactive=false;
+        writes.set(WORKSHOP_FILE,JSON.stringify(home));
+      }
       if(home.story) {
         home.story.semantic=false;
+        delete home.story.revisit;
         if(home.story.book) home.story.book.uid=require('node:crypto').randomUUID();
         const ids=new Set();
         for(const p of home.story.plans) if(['research','draw'].includes(p.stage)) {p.paused=true;ids.add(p.id);}

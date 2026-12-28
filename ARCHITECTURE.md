@@ -17,6 +17,10 @@
 | 家具、礼物、跨房间移动、相册或小游戏 | [目录与寻路](core/house.js) → [状态与权限](core/house-state.js) → [小屋界面](renderer/house-ui.js) / [像素场景](renderer/house-art.js) / [小游戏](renderer/house-games.js) / [本机进度](core/room-games.js) | [小屋 2.0](tests/house.test.cjs)、桌面场景 `house` |
 | 电脑音量、音频确认异常 | [音量界面](renderer/sound.js) → [声音 IPC](ipc/sound.js) → [系统音频](core/system-sound.js) | 先查模拟桌面场景。真实设备另需授权 |
 
+## 记忆、约定、日历和时光
+
+[经历记录](core/continuity.js) 读取各功能已有存档。更正只修改长期事实和同文档案，历史原文保留。引用核对依赖消息时间、摘要与位置，原话归档后展开时才查对应月份。[成长](core/growth.js) 处理有理由的观点和可选回顾。[故事交互](ipc/story.js) 单独核对手动比较和翻看时的接收方与授权。不要将日历的聊天预览或整份相册传给模型。
+
 ## 一轮聊天里的四个判断
 
 1. **收到了什么。** [聊天输入](ipc/chat-input.js) 核对媒体、权限、本地命令和用户原话。[意图判断](core/intent.js) 只能提议。检查本机能否直接处理、是否需要确认，以及本次哪些资料允许发出。

@@ -165,15 +165,18 @@ class Workshop {
       const text = typeof value?.text === 'string' ? value.text.trim().slice(0, 240) : '';
       if (!text) throw new Error('请先写下想接着聊的事');
       if (topics.length >= 50) throw new Error('便签已满，请先清理一张旧便签');
-      topics = [...topics, { id:randomUUID(), text, proactive:value.proactive === true, done:false, offered:false, created:new Date().toISOString() }];
+      if(value.thread===true && (require('./fileaccess').localOnlyRequest(text) ||
+        text.split(/\r?\n/).some(line=>this.store.story?.codes?.some(t=>t.key===line.trim())))) throw Error('本机限定的内容不能用于续聊，请另写一句');
+      topics = [...topics, { id:randomUUID(), text, ...(value.thread===true?{thread:true}:{}), proactive:value.proactive === true, done:false, offered:false, created:new Date().toISOString() }];
     } else {
       const existing = topics.find(topic => topic.id === value);
       if (!existing) throw new Error('这张便签已经移除了');
       if (action === 'remove') topics = topics.filter(topic => topic !== existing);
-      else if (action === 'done' || action === 'reopen' || action === 'offer') {
+      else if (action === 'done' || action === 'reopen' || action === 'pass' || action === 'offer') {
         if (action === 'offer' && existing.offered) return topics;
-        const next = action === 'offer' ? { ...existing, offered:true } :
-          { ...existing, done:action === 'done', offered:action === 'done' && existing.offered };
+        if(action==='pass' && (!existing.thread || existing.done || existing.offered)) return topics;
+        const next = action==='pass'?{...existing,passed:true}:action === 'offer' ? { ...existing, offered:true } :
+          { ...existing, ...(existing.thread && action==='reopen'?{created:new Date().toISOString(),passed:false}:{}), done:action === 'done', offered:action === 'done' && existing.offered };
         topics = topics.map(topic => topic === existing ? next : topic);
       } else throw new Error('不认识这项便签操作');
     }
@@ -185,13 +188,13 @@ class Workshop {
     return this.topicCues()[0] || null;
   }
 
-  topicCues() {
-    return this.topics().filter(item => item.proactive && !item.done && !item.offered)
-      .map(item => ({ type:'topic', id:item.id, text:item.text }));
+  topicCues(now=new Date()) {
+    return this.topics().filter(item => require('./continuity').topicOpen(item,now))
+      .map(item => ({ type:'topic', id:item.id, text:item.text,...(item.thread?{thread:true}:{}) }));
   }
 
-  topicStillAllowed(id) {
-    return this.topics().some(item => item.id === id && item.proactive && !item.done && !item.offered);
+  topicStillAllowed(id,now=new Date()) {
+    return this.topics().some(item => item.id === id && require('./continuity').topicOpen(item,now));
   }
 
   furnishRoom(action, value, now=new Date()) {

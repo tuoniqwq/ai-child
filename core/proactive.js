@@ -356,6 +356,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
       const lastTalk = store.emotion.lastInteraction;
       const settings=store.settings;
       const unavailable = () => {
+        if (hooks.listening?.()) return '正在听你讲，等讲完再聊';
         if (store.locked) return '正在切换记忆';
         if (stopped || !store.settings.proactive) return '主动联系已关闭';
         if (store.settings!==settings) return '设置已改变，等下一轮再试';
@@ -462,6 +463,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
         if (truncated) return '主动消息未完成，这次没有发送';
         message = proactiveText(reply);
         if (!message || silentReply(message) || repeatedMessage(message, recent)) {
+          if(cue?.thread && silentReply(reply)) hooks.passTopic?.(cue.id);
           log('[冒泡] 跳过空白或重复消息');
           return '这次没有新的合适内容';
         }

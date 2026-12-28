@@ -149,6 +149,30 @@ function drawRoom(items, now = new Date(), weather='clear', art, view={}) {
       if(view.bookPage)part('#ffd064',-6,-10,2,9);
     }
   }
+  // 只画有记录的物品。共创草稿仅留在本窗口，不写入历史快照。
+  if(space==='study' && view.bookPage) {
+    rect('#654754',83,126,38,5);rect('#c48058',82,123,40,5);
+    rect('#774b46',86,131,4,7);rect('#774b46',114,131,4,7);
+    rect('#9a6150',88,111,28,14);rect('#ffedbd',89,110,12,13);rect('#f6dca2',102,110,13,13);
+    for(let i=0;i<3;i++)rect('#cca07c',91,113+i*3,8-i,1);
+    rect('#b74d58',106,109,3,9);rect('#f7b27c',106,116,1,1);
+  }
+  if(space==='studio' && (view.draft || view.pending)) {
+    rect('#704546',152,91,3,42);rect('#704546',171,91,3,42);
+    rect('#ae6749',146,92,34,31);rect('#fbe2b1',148,94,30,27);
+    if(view.draft) {ctx.imageSmoothingEnabled=false;ctx.drawImage(view.draft,150,95,26,26);}
+    else {rect('#d1a372',154,102,18,1);rect('#d1a372',154,106,12,1);}
+    rect('#ffb467',144,122,38,3);rect('#be6b5a',157,90,12,6);
+  }
+  if(space==='bedroom' && view.blocks?.some(Boolean)) {
+    rect('#4d384580',90,111,34,34);
+    view.blocks.forEach((v,i)=>{
+      if(!v) return;
+      const x=91+i%8*4,y=111+Math.floor(i/8)*4;
+      rect(['','#d66b61','#d29c43','#559480','#667cbe','#95599f'][v],x,y,4,4);
+      rect('#ffefbc99',x,y,3,1);rect('#50304266',x+3,y+1,1,3);
+    });
+  }
   const button=document.getElementById('room-notebook');
   if(!view.canvas) button.hidden=!visible;
   if(!visible) {

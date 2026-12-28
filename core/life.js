@@ -66,7 +66,8 @@ async function reflectLife(s,brain,now=new Date(),stillIdle=()=>true) {
   const due=dueJobs(s,now);
   if(!due.length || !brain.hasUsable()) return;
   const deadline=Date.now()+12000;
-  const canContinue=()=>Date.now()<deadline && allowed() && due.every(k=>enabled(s,k));
+  const revisit=s.story?.revisit;
+  const canContinue=()=>Date.now()<deadline && allowed() && revisit===s.story?.revisit && due.every(k=>enabled(s,k));
   const options=agency.questions(s,due,now);
   const fields={...Object.fromEntries(due.map(key=>[key,jobs[key]])),...options.fields};
   const notes=due.some(k=>k!=='dream')?growth.options(s,due,now,fields):[];

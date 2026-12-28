@@ -267,6 +267,7 @@ function createWindow() {
   win.on('show', checkReminders);
   win.on('restore', checkReminders);
   win.webContents.on('did-finish-load', checkReminders);
+  win.webContents.on('did-start-loading',()=>{store.listeningWindow=null;});
   const window = win;
   window.webContents.on('render-process-gone',()=>{ if (win===window) store.soundLevel=null; });
   window.on('closed', () => { if (win === window) { store.soundLevel=null; win = null; } });
@@ -1298,6 +1299,8 @@ app.whenReady().then(() => {
       } catch (err) { console.log('[续聊便签] 更新失败：' + err.message); }
     }
   }, console.log, {
+    listening:()=>windowOpen() && win.isVisible() && !win.isMinimized() && store.listeningWindow===win.webContents.id,
+    passTopic:id=>{workshop.changeTopic('pass',id);sendVisible('child-workshop-changed');},
     live:async(now,allowed) => {
       const previous=store.emotion.life;
       const next=await life.reflectLife(store,brain,now,allowed);

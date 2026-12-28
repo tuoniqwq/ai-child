@@ -67,7 +67,7 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
   function draw(now) {
     if(!data)return;
     drawRoom(here(),now,data.weather,data.art,{space,decor:h.decor,book:h.book,shelfSpace:visibleShelf(list),canvasArt:data.canvasArt,
-      uses:h.uses,bookPage:data.bookPage});
+      uses:h.uses,bookPage:data.bookPage,blocks:h.blocks,draft:window.currentSketch?.(),pending:data.pendingArt});
     const season=['冬','春','夏','秋'][Math.floor(((now.getMonth()+1)%12)/3)];
     const skyName={clear:'晴',rain:'雨',snow:'雪'}[roomWeather(now,data.weather)];
     $('house-caption').textContent=season+' · '+scene.title+' · 模拟'+skyName+'　'+(data.newLetters?'有 '+data.newLetters+' 封信可拆':'点家具互动，拖动可搬家');
@@ -225,6 +225,7 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     for(const kind of ['sit','read','paint','sky','chess','blocks','puzzle','mail','night','gift'])r.append(btn(labels[kind],()=>interact(kind)));
     note('小游戏在本机运行。共读和一起画会先打开原来的页面。');
     if(data.bookPage)note('共读停在第 '+data.bookPage+' 页。');
+    if(window.currentSketch?.())row(btn('回到没画完的画',()=>show('paint')));
     if(data.pendingArt)row(btn('查看 '+data.pendingArt+' 个待画心愿',()=>show('wishes')));
     if(data.recentArt)row(btn('看看最近完成的画',()=>show('paint',data.recentArt)));
     if(resident()!==space)row(btn('去找它 · '+kit.rooms[resident()],()=>travel(resident())));
@@ -384,7 +385,7 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     async function preview(){
       const s=photos[+select.value];if(!s)return;
       const key=++previewKey;
-      const view={canvas:c,space,book:s.book,decor:s.decor,shelfSpace:visibleShelf(s.items),uses:s.uses,bookPage:s.bookPage};
+      const view={canvas:c,space,book:s.book,decor:s.decor,shelfSpace:visibleShelf(s.items),uses:s.uses,bookPage:s.bookPage,blocks:s.blocks};
       const draw=art=>drawRoom(s.items.filter(p=>p.space===space),new Date(s.time),s.weather,art,view);
       draw();label.textContent=kit.rooms[space]+' · '+c.title+' · 每天保留最后一次布置，最多 120 天。';
       let art;

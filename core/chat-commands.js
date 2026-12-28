@@ -87,7 +87,7 @@ function createChatCommands(store, attachmentCharCap, workshop) {
       const code=store.story?.codes.find(c=>c.key===comfort.clean(original,9000));
       if(code) return {original,clean,withImage,code};
     }
-    if (!payload?.file && /^(?:(?:好[的呀啊]?|行|那|那你|你|现在|就)[，,\s]*)*(?:画吧|画一下吧|开始画吧|画给我看)[啦呀啊！!。\s]*$/.test(original)) {
+    if (!payload?.listening && !payload?.file && /^(?:(?:好[的呀啊]?|行|那|那你|你|现在|就)[，,\s]*)*(?:画吧|画一下吧|开始画吧|画给我看)[啦呀啊！!。\s]*$/.test(original)) {
       const last = fileContext.backgroundRows(store.history.messages,1)[0];
       const subject = last?.role === 'assistant' && !last.image && drawingSubject(last.content);
       if (!subject) throw new Error('想让我画什么？可以说“画图：一只小鸟”。');

@@ -218,6 +218,11 @@
       const state = document.createElement('small');
       state.className = 'wish-status';
       state.textContent = topic.done ? '已聊完' : topic.offered ? '已用于一次主动接话' : topic.proactive ? '可以主动提起' : '留给你来开口';
+      if(topic.thread && !topic.done && !topic.offered && topic.proactive) {
+        const created=new Date(topic.created);
+        state.textContent=topic.passed?'它选择暂时放下':Date.now()- +created>=7*86400000?'已放下 · 仍可手动聊':
+          created.toDateString()===new Date().toDateString()?'明天起可接话一次':'一周内可接话一次';
+      }
       card.append(state,text,actions);
       target.append(card);
     }
@@ -235,7 +240,10 @@
     try {
       const topics = await api.changeTopic(action, value);
       if (turn !== revision || !visible()) return;
-      if (action === 'add' && $('topic-text').value === value.text) $('topic-text').value = '';
+      if (action === 'add' && $('topic-text').value === value.text) {
+        $('topic-text').value = '';
+        $('topic-thread').checked=false;
+      }
       renderTopics(topics);
       tell(action === 'add' ? '便签留好了。' : '');
     } catch (err) { if (turn === revision && visible()) tell(friendlyError(err)); }
@@ -244,7 +252,7 @@
 
   $('topic-form').addEventListener('submit', event => {
     event.preventDefault();
-    if (!$('topic-save').disabled) changeTopic('add', { text:$('topic-text').value, proactive:$('topic-proactive').checked });
+    if (!$('topic-save').disabled) changeTopic('add', { text:$('topic-text').value, proactive:$('topic-proactive').checked,thread:$('topic-thread').checked });
   });
   $('topic-use-draft').addEventListener('click', () => {
     const draft = inputEl.value.trim();
@@ -439,6 +447,7 @@
   const note = $('paint-note');
   window.workshopIdle = () => !dirty && !loading && !saving && !handBusy && !drawing && !selectionDrag &&
     !undo.length && !$('topic-text').value && !$('paint-idea').value && $('plant-name').value === $('plant-name').defaultValue;
+  window.currentSketch=()=>original && pixelsChanged && !loading ? canvas : null;
   function markCanvasSaved() {
     savedPixels = ctx.getImageData(0,0,size,size).data;
     savedNote = note.value;

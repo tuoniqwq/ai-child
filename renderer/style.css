@@ -231,6 +231,11 @@ footer {
   border-top: 1px solid #2a2c3a;
   flex-shrink: 0;
 }
+#listen-panel { padding:8px 14px; background:#202233; border-top:1px solid #393d55; }
+#listen-panel textarea { width:100%; resize:vertical; max-height:22vh; margin:6px 0; background:#141621; border:1px solid #424962; border-radius:8px; color:inherit; padding:8px; font:inherit; }
+.listen-controls { display:flex; align-items:center; justify-content:space-between; gap:5px; font-size:12px; flex-wrap:wrap; }
+.listen-controls strong, #btn-listen[aria-pressed=true], #listen-finish { color:#f2c98a; }
+#listen-count { color:#adb3ca; }
 .chat-tools { gap: 4px; margin-bottom: 6px; }
 .chat-tools .tool { flex: 1; max-width: 90px; font-size: 13px; }
 .composer { gap: 9px; align-items: stretch; }
@@ -265,6 +270,7 @@ footer {
   footer { padding: 5px 10px 10px; }
   .chat-tools { gap: 1px; }
   .chat-tools .tool { padding: 0 2px; gap: 4px; font-size: 12px; }
+  .chat-tools .tool { flex-direction:column; gap:2px; padding:3px 0; }
   #btn-send { padding-inline: 11px; }
 }
 
