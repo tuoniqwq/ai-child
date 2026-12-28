@@ -98,6 +98,10 @@ function normalizeEmotion(raw) {
   d.reflectedCount = Number.isFinite(Number(d.reflectedCount)) ? Math.max(0, Math.round(Number(d.reflectedCount))) : 0;
   d.reflectedCount = Math.min(d.totalMessages, d.reflectedCount);
   if (typeof d.mood !== 'string' || !d.mood.trim()) d.mood = DEFAULT_EMOTION.mood;
+  if (!Object.hasOwn(d,'moodAt')) {
+    const old=d.life?.mood;
+    d.moodAt=(old?.feeling===d.mood && old.time) || d.lastInteraction || null;
+  }
   if (Array.isArray(d.recentProactive)) {
     d.recentProactive = d.recentProactive.map(e => String(e?.cue).startsWith('file:')
       ? {...e,message:'（已分享文件）'} : e);

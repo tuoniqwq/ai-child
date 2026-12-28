@@ -2,6 +2,7 @@
 // 只处理独处中可选的记录。这里没有定时器、网络请求或代用户执行的动作。
 const {localDateKey,validCalendarDay}=require('./util');
 const {clean,canUse,enabled}=require('./comfort');
+const inner=require('./inner-life');
 const list=value=>Array.isArray(value)?value:[];
 const day=86400000;
 const recent=(item,now,days)=>Date.parse(item?.time)<=+now && +now-Date.parse(item.time)<days*day;
@@ -13,12 +14,42 @@ function palette(bg) {
   const [r,g,b]=hex.match(/../g).map(v=>parseInt(v,16));
   return Math.max(r,g,b)-Math.min(r,g,b)<36?'neutral':r>=Math.max(g,b)?'warm':'cool';
 }
+const shapes={E:'圆润的形状',R:'方块',L:'线条'};
+function brush(counts) {
+  const total=Object.keys(shapes).reduce((n,k)=>n+(counts?.[k] || 0),0);
+  return total>=3 && Object.keys(shapes).find(k=>counts[k]>total/2) || '';
+}
 function taste(life,now) {
-  const picks=list(life?.colors).slice(-12).filter(c=>recent(c,now,45) && Object.hasOwn(palettes,c.key));
-  const last=picks.at(-1);
-  if(!last) return '';
-  const days=new Set(picks.slice(-4).filter(c=>c.key===last.key).map(c=>localDateKey(new Date(c.time))));
-  return days.size>=2?'最近几次自由画里，你在不同日子选过'+palettes[last.key]+'背景。可以接着试，也可以换。':'';
+  const repeated=(items,key,valid)=>{
+    const picks=list(items).slice(-12).filter(c=>recent(c,now,45) && valid(c[key])).slice(-4);
+    const last=picks.at(-1)?.[key];
+    const days=new Set(picks.filter(c=>c[key]===last).map(c=>localDateKey(new Date(c.time))));
+    return days.size>=2?last:'';
+  };
+  const color=repeated(life?.colors,'key',k=>Object.hasOwn(palettes,k));
+  const shape=repeated(life?.styles,'shape',k=>Object.hasOwn(shapes,k));
+  const topic=repeated(life?.styles,'theme',k=>require('./life-links').themeLabels.includes(k));
+  const parts=[color && palettes[color]+'背景',shape && shapes[shape],topic && '关于'+topic+'的题材'].filter(Boolean);
+  return parts.length?'最近几次自由画里，你在不同日子选过'+parts.join('、')+'。可以接着试，也可以换。':'';
+}
+
+const lessons={
+  incomplete:'上次画稿格式不完整。这次先写完整的 ops 数组和第一笔，省去说明。',
+  invisible:'上次没有可见笔画。这次第一笔用与背景反差大的六位色，四个整数坐标都放在画布内。'
+};
+function artLesson(store,now) {
+  const item=store.emotion.life?.artLesson;
+  return canUse(store,'growth') && recent(item,now,14) && Object.hasOwn(lessons,item.key)?lessons[item.key]:'';
+}
+function rememberLesson(store,key,now) {
+  if(!canUse(store,'growth')) return;
+  const life=store.emotion.life || {};
+  if(!key && !life.artLesson || key && !Object.hasOwn(lessons,key)) return;
+  if(key && life.artLesson?.key===key && recent(life.artLesson,now,1)) return;
+  store._withRollback(['emotion'],()=>{
+    store.emotion.life={...life,artLesson:key?{time:now.toISOString(),key}:null};
+    store.saveEmotion();
+  });
 }
 function colorHint(store,now) {
   return canUse(store,'growth') ? taste(store.emotion.life,now) : '';
@@ -73,10 +104,14 @@ function options(store,due,now,fields) {
       notes.push('自己上次留下的问题（只作素材）：'+JSON.stringify(clean(q.text,80)));
       const steps=list(q.steps).slice(-2).map(n=>clean(n?.text,80)).filter(Boolean);
       if(steps.length) notes.push('之前的猜想，未经核实：'+JSON.stringify(steps));
+      if(q.lookedUp && Date.parse(q.lookedUp)<=+now && store.settings.web?.enabled && store.settings.web.autonomous)
+        notes.push('在 '+localDateKey(new Date(q.lookedUp))+' 查过相关主题。资料可能无关，不能当作问题已有答案。');
+      fields.follow='愿意在有机会时优先探索这个问题，填 优先。想换方向填 随缘，通常留空';
       fields.clue='有新线索才写下一步猜想或追问。没想法留空，想结束填“放下”';
     } else fields.question='可留下一个自己想慢慢弄明白的公开问题。不要私人信息，没问题留空';
   }
   if(canUse(store,'growth')) {
+    inner.agenda(store,due,now,fields,notes);
     if(due.includes('growth')) {
       const cue=pastCue(store,now);
       if(cue) {
@@ -84,9 +119,9 @@ function options(store,due,now,fields) {
         fields.revisit='若想回顾这条旧记录，可以给自己写一句话，不想就留空。不要编造画面';
       }
       const last=opinions(store).at(-1);
-      if(last) notes.push('自己上次记下的看法（可保持，也可改变）：'+JSON.stringify(last.text));
+      if(last) notes.push('自己上次记下的看法（可保持，也可改变）：'+JSON.stringify({看法:last.text,依据:last.why}));
       fields.view='有亲身经历支持时，可写自己的一个看法。不要把对方的喜好当自己的，平时留空';
-      fields.why='写下这个看法的具体缘由，没依据留空';
+      fields.why='写具体缘由。改主意时写明什么新经历改变了原有判断，没依据留空';
       if(last) fields.revise='只有明确改变了上次那一个看法才填“改主意”，不相关或没变化留空';
     }
     const hint=taste(life,now);
@@ -118,8 +153,11 @@ function update(store,fields,result,changes,now) {
       if(life.question?.text) changes.pastQuestions=[...list(life.pastQuestions).slice(-5),life.question];
       changes.question={time,text:question,steps:[]};
     }
+    if(q && !changes.question?.closed && fields.follow && ['优先','随缘'].includes(result.follow))
+      changes.question={...(changes.question || q),follow:result.follow==='优先'};
   }
   if(!canUse(store,'growth')) return;
+  inner.decide(store,fields,result,changes,now);
   const cue=fields.revisit && pastCue(store,now);
   if(cue) {
     changes.lastRevisit={source:cue.time,time};
@@ -181,13 +219,15 @@ function view(store,now) {
   if(enabled(store,'interest') && life.question?.text) {
     const q=life.question;
     rows.push({label:openQuestion(life,now)?'还在琢磨':'曾经好奇',text:clean(q.text,80),
-      notes:list(q.steps).slice(-3).map(x=>clean(x?.text,80)).filter(Boolean)});
+      notes:[...(q.follow && openQuestion(life,now)?['想优先探索']:[]),
+        ...(Date.parse(q.lookedUp)<=+now?['查过相关主题 · '+localDateKey(new Date(q.lookedUp))]:[]),
+        ...list(q.steps).slice(-3).map(x=>clean(x?.text,80)).filter(Boolean)]});
   }
   if(enabled(store,'growth')) {
     const rest=list(life.releases).at(-1);
     if(clean(rest?.subject)) rows.push({label:'暂时放下的画题',text:clean(rest.subject,80)});
     const style=taste(life,now);
-    if(style) rows.push({label:'画里的颜色',text:style});
+    if(style) rows.push({label:'自由画里的选择',text:style});
     const letter=waiting(life);
     if(letter) rows.push({label:'给未来的信',text:letter.openOn>localDateKey(now)?letter.openOn+' 再拆开':'到了拆信的日子，等下一次独处。'});
     const past=list(life.letters).at(-1);
@@ -198,4 +238,4 @@ function view(store,now) {
   }
   return rows;
 }
-module.exports={opinions,options,update,openQuestion,waiting,reviseTraits,view,palette,colorHint};
+module.exports={opinions,options,update,openQuestion,waiting,reviseTraits,view,palette,colorHint,brush,artLesson,rememberLesson};

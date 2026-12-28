@@ -11,6 +11,10 @@ const themes=[
   {pattern:/星空|星星|月亮|月相/,poses:[],label:'星空',question:'月相为什么会变化',scene:'弯月下的屋顶和星星'},
   {pattern:/书架|读书|书签|翻书/,poses:['book'],label:'书本',question:'古人用什么做书签',scene:'翻开的书里露出一片叶子书签'}
 ];
+// 来自问题、画题或搜索的自由文字只用于本地归类。
+function themeOf(text) {
+  return themes.find(t=>t.pattern.test(clean(text,100)))?.label || '';
+}
 function inspiration(store,now,forDraw=false) {
   if(!canUse(store,'interest')) return '';
   const life=store.emotion.life || {};
@@ -23,7 +27,10 @@ function inspiration(store,now,forDraw=false) {
   const rested=Array.isArray(life.interests)?life.interests.filter(t=>t?.rested).map(from):[];
   const fallback=forDraw?(studied || current):current;
   // 不了解的新兴趣也可以自由发挥，不拿旧收藏顶替。画图服务只收到内置词，不传原始问题。
-  const theme=active?from(life.interest):question?from(question):rested.includes(fallback)?null:fallback;
+  const pursuit=canUse(store,'growth') && require('./inner-life').currentPlan(store,now);
+  const chosen=question?.follow && from(question);
+  const theme=chosen || (active?from(life.interest):question?from(question):
+    pursuit?from(pursuit):rested.includes(fallback)?null:fallback);
   if(!theme) return '';
   if(!forDraw) return studied===theme?'上次已查过'+theme.label+'，没有新问题就跳过。':'可以从'+theme.label+'想到一个公开问题，比如“'+theme.question+'”。不必勉强。';
   const recent=backgroundRows(store.history?.messages || [],40);
@@ -58,4 +65,4 @@ function reminisce(store,now) {
   return candidates.length?candidates[Math.floor(+now/86400000)%candidates.length]:null;
 }
 
-module.exports={inspiration,reminisce};
+module.exports={inspiration,reminisce,themeOf,themeLabels:themes.map(t=>t.label)};

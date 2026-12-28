@@ -71,7 +71,7 @@ function capabilityParts(store,now,{question=false,text='',vision=false,proactiv
   if (relevant('提醒') || relevant('约定')) lines.push('可查本机时间、记忆与承诺、待办和一次性提醒。');
   if (relevant('文件')) lines.push('可读手选附件'+(named?'、按文件名查双重授权范围。':'，未配置点名读取。'));
   if (relevant('小屋')) lines.push('小屋有想做的事、小花盆、一起画、续聊便签、房间和生活手记。「成长」可看本地相册。');
-  if (relevant('故事页')) lines.push('小屋的「故事」可以查成长和纠错、设多周目标、启动或暂停画画计划、重画旧作、挂画、收藏、设暗号、封存信、分章读书和导出月册。操作需在故事页完成。');
+  if (relevant('故事页')) lines.push('小屋「故事」可分章读书、查成长里的心情与打算、纠错、设多周目标、启停画画计划、重画、挂画、收藏、设暗号、封信和导出月册。操作在故事页完成。');
   if(relevant('回顾')) lines.push('小屋 → 我们的故事里，记忆可核对出处，进度看约定，日历翻本地记录，画廊能并排看画，时光可回顾旧日。只有对方确认后才会发选定的材料，想回应再回应。');
   if(relevant('倾听')) lines.push('聊天框的「倾听」可分段写完再一起送出。在小屋的续聊便签里，可以留一条未完的话题，明天起一周内有机会主动接话一次。');
   const room=comfort.enabled(store,'room');

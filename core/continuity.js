@@ -5,8 +5,8 @@ const {createHash}=require('node:crypto');
 const digest=text=>createHash('sha256').update(text).digest('hex');
 const key=text=>text.trim().replace(/[。！! ]+$/u,'');
 const blocked=(memory,text)=>Array.isArray(memory?.superseded) && memory.superseded.includes(digest(key(text)));
-function evidenceRows(store) {
-  return backgroundRows(store.history.messages,30).filter(m=>m.role==='user' && typeof m.content==='string' && !m.localOnly && !m.image &&
+function evidenceRows(store,count=30) {
+  return backgroundRows(store.history.messages,count).filter(m=>m.role==='user' && typeof m.content==='string' && !m.localOnly && !m.image &&
     !m.fileOrigin && !m.content.includes('附件《') && Number.isFinite(Date.parse(m.time)));
 }
 function evidence(rows,quote) {

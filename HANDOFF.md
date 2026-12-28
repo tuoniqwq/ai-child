@@ -30,6 +30,7 @@
 | 0.16.4 | 连续提醒、拒绝新增、多链接选择、日志隐私和主动消息截断。独立服务商名单为空表示暂停，删除该项配置才恢复默认。检查提示词时同时验证字符预算和实际模型上下文。 | [回归案例](tests/review-164.test.cjs)、[主动消息](tests/agency.test.cjs)、[桌面测试](tests/desktop-review.cjs) |
 | 0.17.0 | 倾听整段不执行工具。续聊、成长和时光允许留白。只按可核对的时间和摘要显示原话。记忆包导入后撤销临时话题的主动许可和自主回顾开关。双图评价和手动回顾在确认前后核对接收方。 | [经历与选择](tests/continuity.test.cjs)、[对话](tests/dialogue.test.cjs)、[桌面交互](tests/desktop-review.cjs) |
 | 0.16.5 | 话题只控制提示内容，不授予工具权限。先区分例句和真实请求，按存档保留个性。诊断要跟随实际发送的窗口，尤其注意增强回退。新增误判时同时补正例和反例，常规测试不调用真实服务。 | [虚构对话](tests/dialogue-cases.cjs)、[提示词回归](tests/dialogue.test.cjs)、[桌面测试](tests/desktop-review.cjs) |
+| 0.18.0 | 反思不改关系分。口吻与自我认知需跨日复现。显示心情时统一读 inner-life.current，勿用最后互动刷新心情。个人打算可以改变或放下，不授予执行权限。自主画的偏好只存分类，画稿经验仅存错误类型。 | [心情与打算](core/inner-life.js)、[回归案例](tests/inner-life.test.cjs)、[桌面验证](tests/desktop-review.cjs) |
 
 ## 第一次验证
 

@@ -56,7 +56,7 @@ function coordinate(value, size) {
   return Math.max(0, Math.min(size - 1, Math.round(input)));
 }
 
-function renderBitmap(obj, { transparent = false, size = SIZE, width = size, height = size } = {}) {
+function renderBitmap(obj, { counts, transparent = false, size = SIZE, width = size, height = size } = {}) {
   if (!Array.isArray(obj?.ops) || !obj.ops.length) throw new PixelPlanError('画稿没有笔画');
   if (!EDITABLE_PIXEL_SIZES.includes(size) || ![width,height].every(n => Number.isInteger(n) && n >= 1 && n <= size)) throw new PixelPlanError('画布尺寸不支持');
   const pixels = Buffer.alloc(width * height * 4);
@@ -82,6 +82,7 @@ function renderBitmap(obj, { transparent = false, size = SIZE, width = size, hei
     if (!type || ink === null || coordinates.includes(null)) continue;
     const [x1,y1,x2,y2] = coordinates.map((value,i) => Math.round(value * ((i % 2 ? height : width) - 1) / (size - 1)));
     previousColor = fields[1];
+    if(counts && ink!==bg) counts[type]=(counts[type] || 0)+1;
     if (type === 'L') {
       const steps = Math.max(Math.abs(x2-x1), Math.abs(y2-y1), 1);
       for (let i=0; i<=steps; i++) put(Math.round(x1+(x2-x1)*i/steps), Math.round(y1+(y2-y1)*i/steps), ink);

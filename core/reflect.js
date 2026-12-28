@@ -32,6 +32,9 @@ async function reflect(store, brain, log = console.log) {
   const fitBackground = budget => buildReflectPrompt(store, nowForPrompt, budget);
   const continuity=require("./continuity");
   const evidence=continuity.evidenceRows(store);
+  const previousMoodAt=store.emotion.moodAt;
+  const {speechStyle,selfNote}=store.persona;
+  const withFeelings=require('./comfort').canUse(store,'mood');
   const prompt = fitBackground();
   const messageCount = store.emotion.totalMessages;
   const messages = [{ role: 'user', content: prompt }];
@@ -59,8 +62,8 @@ async function reflect(store, brain, log = console.log) {
   store._withRollback(['persona','memory','profile','promises','emotion'], () => {
     // 2) 新观察先留待验证，不按先后顺序淘汰旧特质。
     require('./growth').reviseTraits(store,r,nowForPrompt,messageCount);
-    if (typeof r.speechStyle === 'string' && r.speechStyle.trim()) store.persona.speechStyle = r.speechStyle.trim().slice(0, 200);
-    if (typeof r.selfNote === 'string' && r.selfNote.trim()) store.persona.selfNote = r.selfNote.trim().slice(0, 300);
+    if(messageCount>store.emotion.reflectedCount && speechStyle===store.persona.speechStyle && selfNote===store.persona.selfNote)
+      require('./inner-life').reviewVoice(store,r,nowForPrompt,messageCount);
 
     // 3) 抽取记忆。一次反思可能有 10 条：每条都全量重写 memory.json 是白写 9 次，
     // 所以批量期间只改内存，循环结束后统一保存一次。
@@ -82,13 +85,11 @@ async function reflect(store, brain, log = console.log) {
     // fixPast：模型算错日期（到期日早于说出口）时纠正到 24 小时后，别让它一进来就"到期"
     if (Array.isArray(r.pendingPromises)) store.addPromises(r.pendingPromises, new Date(), { fixPast: true });
 
-    // 4) 情感更新（钳制在合法区间）
-    if (Number.isFinite(Number(r.intimacyDelta))) {
-      const before = store.emotion.intimacy;
-      const delta = Math.max(-5, Math.min(5, Number(r.intimacyDelta)));
-      store.emotion.intimacy = Math.max(0, Math.min(100, before + delta));
-    }
-    if (typeof r.mood === 'string' && r.mood.trim()) store.emotion.mood = r.mood.trim().slice(0, 10);
+    // 4) 旧模型返回的关系分不再采用。迟到或重复的反思不能刷新当前心情。
+    if(messageCount===store.emotion.totalMessages && messageCount>store.emotion.reflectedCount && previousMoodAt===store.emotion.moodAt)
+      require('./inner-life').observe(store,r.mood,nowForPrompt,withFeelings && {
+        alsoFeeling:r.alsoFeeling,proof:continuity.evidence(evidence,r.moodQuote)
+      });
     store.savePersona();
     store.addEvent('reflect', String(r.reason || '一次自我反思').slice(0, 100));
     store.markReflected(messageCount);
@@ -139,7 +140,7 @@ async function reflect(store, brain, log = console.log) {
     }
   }
 
-  log(`[反思] 完成：亲密度 ${store.emotion.intimacy}，特质 ${store.persona.traits.length} 个，原因：${r.reason || '无'}`);
+  log('[反思] 完成，特质 '+store.persona.traits.length+' 个');
   return r;
 }
 

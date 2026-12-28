@@ -134,6 +134,7 @@ class Workshop {
     this.store.workshopRoom=this.state.room;
     this.store.workshopPlant=this.state.plant;
     this.store.workshopWishes=this.state.wishes;
+    this.store.lastSharedArt=this.state.editions?.at(-1)?.time;
     this.store.autoWater=this.state.autoWater===true;
   }
 

@@ -90,8 +90,16 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
   }
 
   async function requestPixelBitmap(subject, vision, opts, maxAttempts, onAttempt, size, reference) {
+    const learn=key=>{
+      if(!opts.canContinue?.() || !comfort.canUse(store,'growth')) return;
+      // 经验只是附加记录，写入失败不能吞掉画稿或多算一次尝试。
+      try { growth.rememberLesson(store,key,new Date()); }
+      catch { console.log('[画图] 本次绘画经验未保存'); }
+    };
     function planRequest(compact,strokes) {
-      let content=pixelPrompt(subject,store.emotion.mood,compact,size,strokes);
+      let content=pixelPrompt(subject,require('../core/inner-life').current(store),compact,size,strokes);
+      const lesson=growth.artLesson(store,new Date());
+      if(lesson) content+='\n'+lesson;
       const hint=store.skills?.hint('art');
       if(hint) content+='\n构图建议（不改变输出格式）：'+hint;
       if(!subject && onAttempt) {
@@ -122,11 +130,15 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
         const { reply,provider } = await brain.chat(messages, null, requestOptions);
         const plan = decodePixelPlan(reply);
         if (!subject && plan?.draw === false) return null;
-        return { plan, provider, bitmap:renderBitmap(plan, {size}) };
+        const counts={};
+        const bitmap=renderBitmap(plan,{size,counts});
+        learn('');
+        return {plan,provider,bitmap,shape:growth.brush(counts)};
       } catch (err) {
         const empty = String(err.message || '').includes('响应中没有可用的 content 字段');
         if (!empty && !(err instanceof PixelPlanError)) throw pixelServiceError(err);
         const reason = empty ? '对话模型没输出画稿' : err.message;
+        learn(reason==='画稿里没有可显示的笔画'?'invisible':'incomplete');
         if (attempt + 1 >= maxAttempts) throw new PixelPlanError('像素画没画成：' + reason + '。可以简化画面或在设置里换一个对话模型。');
         console.log('[画图] ' + reason + '，用更短的画稿格式在同一对话服务重试一次');
       }
@@ -203,7 +215,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     }
     const caption = String(plan.caption || subject || '我画了一张像素画。').trim().slice(0, 80) || '我画了一张像素画。';
     return { rel: saved.rel, dataUrl: toDataUrl(png, 'image/png'), caption, pixel: true, provider: artwork.provider || provider.id,
-      ...(!subject && onAttempt ? {palette:growth.palette(plan.bg)} : {}) };
+      ...(!subject && onAttempt ? {palette:growth.palette(plan.bg),shape:artwork.shape,theme:require('../core/life-links').themeOf(caption)} : {}) };
   }
 
   let paintingTogether = false;
@@ -377,11 +389,13 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     const used = st.date === today ? Number(st.count) || 0 : 0;
     if (used >= cfg.maxPerDay) return null;
     function finish(drawn) {
-      if(!subject && (keep || drawn.palette) && stillWanted() && comfort.enabled(store,'growth')) {
+      if(!subject && (keep || drawn.palette || drawn.shape || drawn.theme) && stillWanted() && comfort.enabled(store,'growth')) {
         const time=new Date().toISOString();
         store._withRollback(['emotion'],()=>{
           const life={...store.emotion.life};
           if(drawn.palette) life.colors=[...(Array.isArray(life.colors)?life.colors.slice(-11):[]),{time,key:drawn.palette}];
+          if(drawn.shape || drawn.theme) life.styles=[...(Array.isArray(life.styles)?life.styles.slice(-11):[]),
+            {time,shape:drawn.shape,theme:drawn.theme}];
           if(keep) life.sketches=[...(Array.isArray(life.sketches)?life.sketches.slice(-399):[]),{time,image:drawn.rel}];
           store.emotion.life=life;
           store.saveEmotion();

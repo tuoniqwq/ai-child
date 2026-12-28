@@ -116,6 +116,7 @@ function lines(s,now=new Date(),usedKeys,readNotebook=false) {
     ['dream','梦境，不能当成真实经历',24],['growth','近来的变化',2160],['room','在小屋里',8]]) {
     const item = life[k], age = (+now-Date.parse(item?.time))/3600000;
     if (!enabled(s,k) || !fresh(item,now,hours)) continue;
+    if(k==='mood' && (age>=48 || Date.parse(s.emotion.moodAt)>Date.parse(item.time))) continue;
     usedKeys?.add(k);
     const faded = k==='room' && !currentRoomActivity(item,now) ? '（之前的活动，'+localMinute(new Date(item.time))+'）' :
       k==='mood' && age>12 ? '（已经淡了，以当前心情为准）' :

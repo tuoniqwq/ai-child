@@ -23,6 +23,9 @@ const groups = {
   emotion: []
 };
 const tones = {
+  vent:'对方想倾诉。听具体发生了什么，先别开方子，不给情绪下定义。',
+  company:'对方想有人陪一会儿。简单接住这句话就好，不追问，不催着振作。',
+  advice:'对方在征求建议。回应难处，给一个能试的小办法，别替对方决定。',
   tired:'对方可能累了，简短温和，不追问。',
   upset:'对方可能不太开心，先听对方说，避免说教。',
   playful:'对方可能在开玩笑，顺着语气轻松回应。',
@@ -38,7 +41,7 @@ const rules = {
   promise:'promises查未完成承诺，promise记录明确约定，by填child或user，fulfilled标记已经兑现。text写承诺内容，愿望不算。',
   time:'clock问本地日期或时间，elapsed问距上次聊天的时间。可换算相对日期，时刻模糊则when留空。',
   room:'activity查今天或昨天小屋活动，results查今天完成事项，interests查兴趣，album查相册概况，plant查浇水状态，water明确要求给虚拟花盆浇水。room问小屋布置，buy买家具，move搬家具，walk走过去。text填用户说的家具全名或地毯。slot填窗边、左墙、右墙、门左、门右、书角或卧室、书房、画室、阳台、小院、阁楼。',
-  emotion:'tone仅在有依据时选tired、upset、happy或playful，不诊断。'
+  emotion:'tone优先区分想倾诉vent、只要陪伴company、明确求建议advice。也可选tired、upset、happy、playful。没依据留空，不诊断。'
 };
 function normalize(raw) {
   return Object.fromEntries(Object.keys(groups).map(k=>[k,raw?.[k]===true]));

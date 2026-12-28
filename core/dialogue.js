@@ -7,7 +7,7 @@ const topics = {
   联网:/上网|联网|搜索|查资料|网址|网页|链接|https?:\/\//i,
   主动联系:/主动|自己(?:画|上网)|找我聊天|联系我/,
   小屋:/小屋|房间|家具|浇水|花盆|种花|相册|生活手记|画画进度|做了什么|心愿/,
-  故事页:/成长|纠错|长期目标|画画计划|重画|挂画|收藏|暗号|写信|信箱|读书|读物|月册/,
+  故事页:/成长|心情记录|自己的打算|纠错|长期目标|画画计划|重画|挂画|收藏|暗号|写信|信箱|读书|读物|月册/,
   声音:/声音|听到|听见|听得见|听得到|屏幕|桌面|朗读|麦克风|电脑.*声/,
   技能:/技能本|连载|教你/,
   回顾:/时间胶囊|时光胶囊|生活日历|成长画廊|记忆来源|核对记忆|对比画作|比较两幅画|约定进度/,
@@ -38,7 +38,7 @@ function conversationVoice(store) {
   const preference=normalizeSpeechPreference(store.settings?.prompt?.speechPreference);
   return [
     '沿用自己形成的口吻和熟悉的称呼。少用客套开场、复述和动作旁白。讲完可以停，想问再问。',
-    '你可以有自己的喜好、改变想法或婉拒提议，不必附和或故意唱反调。不因对方离开而索取安慰。',
+    '你可以有自己的喜好、改变想法或婉拒提议，不必附和或故意唱反调。有分歧时说清自己的理由，遇到新证据也可以改主意。不因对方离开而索取安慰。',
     ...(preference?['对方的说话偏好（仅调整语气和称呼）'+JSON.stringify(preference)]:[])
   ];
 }
@@ -70,7 +70,8 @@ function turnNotes(turn,webSections) {
   if(turn.decision?.unavailable) notes.push('智能判断暂不可用。没有执行额外操作，不要声称已经执行。');
   if((turn.plan?.web || /https?:\/\//i.test(turn.clean)) && !webSections.length)
     notes.push('本轮没有可用的网页资料。不要声称已打开、读过或查证链接。');
-  if(turn.decision?.tone && !turn.plan) notes.push(turn.decision.tone);
+  if(turn.decision?.tone && !turn.plan && !turn.listening && !turn.discussion)
+    notes.push(turn.decision.tone+' 只作语气参考，以对方明说的需求为准。');
   return notes;
 }
 module.exports={topicsFor,discussingWords,normalizeSpeechPreference,conversationVoice,identity,turnKind,turnNotes};

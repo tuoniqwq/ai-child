@@ -475,12 +475,14 @@ server.listen(0,'127.0.0.1',async()=>{try {
     const cfg={enabled:true,autonomous:true,maxPerDay:4,drawMode:'pixel',pixelSize:256};
     const provider={id:'test',baseUrl:'http://127.0.0.1',model:'demo'};
     let attempts=0;
+    const hints=[];
     function open() {
       const s=new MemoryStore(dir);
-      Object.assign(s.settings,{proactive:true,quiet:{enabled:false},image:cfg});
+      Object.assign(s.settings,{proactive:true,quiet:{enabled:false},image:cfg,
+        comfort:{enabled:true,limited:false,flags:{growth:true}}});
       s.getProvider=()=>provider;
       const drawing=require(path.join(pkg,'ipc','drawing.js')).createDrawing({
-        store:s,brain:{chat:async()=>{attempts++;return {reply:'模拟无效画稿'}}},
+        store:s,brain:{chat:async rows=>{attempts++;hints.push(rows[0].content);return {reply:'模拟无效画稿'}}},
         workshop:{state:{wishes:[]},recordDrawing:()=>false},
         recipients:{imageCfg:()=>cfg,pixelProvider:()=>provider}});
       return {s,draw:drawing.tryAutonomousDraw};
@@ -498,6 +500,9 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await draw(later,'小花',b);
     assert.equal(attempts,4);
     assert.equal(s.emotion.drawAutonomous.count,4);
+    assert.doesNotMatch(hints[0],/上次画稿/);
+    assert.match(hints[2],/上次画稿格式不完整/);
+    assert.doesNotMatch(hints[2],/模拟无效画稿/);
     report.review162=true;server.close();return finish();
   }
   if(auditMode==='house') {
@@ -916,7 +921,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     };
     const storyHas=text=>wait(()=>js("$('room-story').textContent.includes("+JSON.stringify(text)+")"));
     await storyHas('启动计划');
-    await storyPage('成长');await storyHas('回复自查');await storyHas('慢慢形成的看法');
+    await storyPage('成长');await storyHas('回复自查');await storyHas('慢慢形成的看法');await storyHas('打算可以改变');
     const localBefore=calls.length;
     await storyPage('进度');await storyHas('刷新进度');
     await storyPage('日历');await storyHas('窗边的常客');
@@ -2133,6 +2138,8 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await say('我们来聊点别的');
     assert.ok(!JSON.stringify(lastRequest).includes('仅限本轮的文件原文'));
     report.noOldAttachment=true;
+    w.hide();
+    await wait(()=>js('document.hidden'));
     await js("$('btn-workshop').click();document.querySelector('[data-room=home]').click();true");
     await wait(()=>js("!!$('room-activity').textContent"));report.roomLife=true;
     const paint=async()=>{
@@ -2143,8 +2150,6 @@ server.listen(0,'127.0.0.1',async()=>{try {
       assert.match(await js("$('workshop-status').textContent"),/添好了一笔/);
       await js("$('paint-undo').click();$('workshop-close').click();true");
     };
-    w.hide();
-    await wait(()=>js('document.hidden'));
     await paint();assert.equal(calls.at(-1).image,true);
     report.hiddenCanvasReady=true;
     w.showInactive();

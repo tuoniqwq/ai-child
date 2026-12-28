@@ -49,7 +49,7 @@ test('改名中途写盘失败，重新打开仍是旧名字',t=>{
   }
 });
 
-test('反思落盘失败不推进进度，重试后只算一次，亲密度单次最多变化五点',async t=>{
+test('反思落盘失败不推进进度，重试后只算一次，不采纳模型返回的关系分',async t=>{
   const s=fixture(t),save=s.savePersona;
   s.emotion.intimacy=20;s.emotion.totalMessages=15;
   const b=fake({intimacyDelta:500,traitsAdded:['好奇'],newMemories:[{content:'喜欢春天',importance:3}]});
@@ -57,7 +57,7 @@ test('反思落盘失败不推进进度，重试后只算一次，亲密度单�
   await assert.rejects(reflect(s,b,quiet),{saveFailed:true});
   assert.equal(s.emotion.intimacy,20);assert.notEqual(s.emotion.reflectedCount,15);
   assert.ok(!JSON.stringify(new MemoryStore(s.dir).memory).includes('喜欢春天'));
-  s.savePersona=save;await reflect(s,b,quiet);assert.equal(s.emotion.intimacy,25);
+  s.savePersona=save;await reflect(s,b,quiet);assert.equal(s.emotion.intimacy,20);
   assert.equal(s.emotion.reflectedCount,15);
   await reflect(s,fake({intimacyDelta:-45}),quiet);assert.equal(s.emotion.intimacy,20);
 });
@@ -112,7 +112,7 @@ test('旧用量里的字符串按数字累加',t=>{
 test('小窗口反思保留名字、心情、性格和说话习惯',t=>{
   const s=fixture(t);
   Object.assign(s.persona,{name:'花卷',traits:['温和'],speechStyle:'喜欢短句',selfNote:'日记'.repeat(3000)});
-  s.emotion.mood='高兴';
+  s.emotion.mood='高兴';s.emotion.moodAt=new Date().toISOString();
   const text=buildReflectPrompt(s,new Date(),1000);
   for(const word of ['花卷','温和','喜欢短句','高兴'])assert.ok(text.includes(word),word);
   assert.ok(estimateTokens(text)<=1000);

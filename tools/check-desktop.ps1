@@ -26,7 +26,12 @@ $base = Join-Path $temp $prefix
 New-Item -ItemType Directory -Path $base | Out-Null
 function Remove-ChildCheckDirectory([string]$Path) {
     $resolved = (Resolve-Path -LiteralPath $Path).Path
-    $busy = Get-Process -Name ChildCheck -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Path + '\') }
+    # 主进程退出后，渲染进程和 GPU 进程可能还在收尾。只等待本次副本，不终止其他进程。
+    for ($i = 0; $i -le 50; $i++) {
+        $busy = Get-Process -Name ChildCheck -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Path + '\') }
+        if (-not $busy -or $i -eq 50) { break }
+        Start-Sleep -Milliseconds 100
+    }
     if ($base -cne (Join-Path $temp $prefix) -or $resolved -cne $Path -or
         ($resolved -cne $base -and (Split-Path -Parent $resolved) -cne $base) -or $busy -or
         (Get-Item -LiteralPath $base).LinkType -or (Get-Item -LiteralPath $Path).LinkType -or

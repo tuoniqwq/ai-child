@@ -168,6 +168,19 @@ const storyDesk=(()=>{
       select.onchange=display;display();prev.append(select,content);
     } else c.append(note('每天在本机留一份快照，第二天就可以对比。'));
     const token=revision;
+    const diary=card('心情与自己的打算');
+    api.story('inner').then(info=>{
+      if(!active() || token!==revision) return;
+      diary.append(note('现在 · '+info.current));
+      if(info.feelings.length) {
+        const list=node('details');
+        list.append(node('summary','翻看最近的感受'));
+        for(const line of info.feelings) list.append(note(line));
+        diary.append(list);
+      }
+      for(const idea of info.ideas) diary.append(note(idea));
+      diary.append(note('打算可以改变，也可以放下。这里的想法不会变成提醒或约定。'));
+    }).catch(e=>{if(active() && token===revision) error(e);});
     const views=card('慢慢形成的看法','只有它自己愿意写下理由时，才会留在这里。');
     api.story('opinions').then(items=>{
       if(!active() || token!==revision || !items.length) return;

@@ -110,7 +110,12 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
   function motion() {
     clearTimeout(timer);walk?.cancel();animation?.cancel();
     const turn=++sequence;
-    if(!data || !available())return;
+    if(!data)return;
+    // 窗口隐藏时仍同步活动文字，动画等重新可见再启动。
+    const activity=$('room-activity');
+    activity.textContent=shared || (data.activity?'它在'+kit.rooms[resident()]+'，'+data.activity.text+'。':'');
+    activity.classList.toggle('hidden',!activity.textContent);
+    if(!available())return;
     const items=here(),target=items.find(p=>p.id===data.activity?.id);
     const visitor=items.find(p=>p.id===guest);
     const pose=shared?(shared.includes('晚安')?'sleep':'rest'):data.activity?.pose;
@@ -124,9 +129,6 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     prop.classList.toggle('still',walkPreference===false);
     const present=resident()===space || !!shared;
     walker.hidden=!present;prop.hidden=!present;
-    const activity=$('room-activity');
-    activity.textContent=shared || (data.activity?'它在'+kit.rooms[resident()]+'，'+data.activity.text+'。':'');
-    activity.classList.toggle('hidden',!activity.textContent);
     $('room-board').classList.toggle('bedtime',shared.includes('晚安'));
     if(!present)return;
     const goal=visitor||target;

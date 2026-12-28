@@ -6,6 +6,7 @@ const {
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const innerLife = require('./core/inner-life');
 const fileContext = require('./core/file-context');
 const { artworkIndex } = require('./core/artwork-index');
 const { pathToFileURL } = require('url');
@@ -746,8 +747,8 @@ function registerChatIPC(sendMessageFlow, publicSettings) {
       history: store.history.messages.slice(-100),
       ready: hasUsable(),
       presets: PRESETS, // 常用服务商预设，供设置页的"添加服务商"下拉使用
-      emotion: { intimacy: store.emotion.intimacy, mood: store.emotion.mood },
-      avatarExpression: expressionForMood(store.emotion.mood),
+      emotion: { intimacy: store.emotion.intimacy, mood: innerLife.current(store) },
+      avatarExpression: expressionForMood(innerLife.current(store)),
       pending, paperFocus
     };
   });
@@ -880,8 +881,8 @@ function registerAvatarIPC() {
   // assetsSig：素材签名。界面每 30 秒本来就会问一次，签名没变就不必再拉那 8MB 的 dataUrl
   handleIPC('avatar-state', () => ({
     gestures:store.story?.pet!==false,
-    expression: expressionForMood(store.emotion.mood),
-    mood: store.emotion.mood,
+    expression: expressionForMood(innerLife.current(store)),
+    mood: innerLife.current(store),
     intimacy: store.emotion.intimacy,
     enabled: !!(store.settings.avatar && store.settings.avatar.enabled),
     side: (store.settings.avatar && store.settings.avatar.side) || 'right',
@@ -900,7 +901,7 @@ function registerAvatarIPC() {
         store.addEvent('pat', '摸了摸头');
       });
     }
-    return { ok: true, allowed: plan.allowed, add: plan.add, intimacy: store.emotion.intimacy, line: patLine(), expression: expressionForMood(store.emotion.mood) };
+    return { ok: true, allowed: plan.allowed, add: plan.add, intimacy: store.emotion.intimacy, line: patLine(), expression: expressionForMood(innerLife.current(store)) };
   });
 }
 

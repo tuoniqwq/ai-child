@@ -157,6 +157,7 @@ function register({handleIPC,workshop:home,store,brain,showOpen,showSave,askBox,
     }
     if(action==='calendar') return records.calendar(home,value.day);
     if(action==='capsules') return records.capsules(home);
+    if(action==='inner') return require('../core/inner-life').view(store);
     if(action==='opinions') return require('../core/growth').opinions(store);
     if(action==='quote') return records.originalQuote(store,value);
     if(action==='facts') return records.facts(store);
