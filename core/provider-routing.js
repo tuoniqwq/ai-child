@@ -6,7 +6,8 @@ function normalizeRoutes(raw,providers) {
   for(const key of tasks) {
     if(!Array.isArray(raw?.[key])) continue;
     const order=[...new Set(raw[key].filter(id=>ids.has(id)))];
-    if(order.length) routes[key]=order;
+    // 缺省才跟随全局。独立名单删空时保留 []，保存和重启都不能扩大接收范围。
+    if(order.length || key!=='global') routes[key]=order;
   }
   return routes;
 }

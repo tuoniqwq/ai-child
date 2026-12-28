@@ -766,6 +766,27 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.equal(read('settings.json').active,'test');
     assert.equal(read('settings.json').providers.find(p=>p.id==='other').disabled,true);
     assert.equal(calls.length,5);
+    await js("$('btn-settings').click();true");
+    for(const key of ['chat','vision']) {
+      await task(key);
+      await js("document.querySelector('#priority-list [data-id=test] input').click();true");
+      assert.deepEqual(await js("priorityEditor.value()."+key),['third']);
+    }
+    await js("document.querySelector('.provider-card[data-id=third] .p-del').click();true");
+    assert.match(await js("$('priority-paused').textContent"),/日常聊天.*图片识别/);
+    await saveOrder();
+    assert.deepEqual(read('settings.json').routes.chat,[]);
+    assert.deepEqual(read('settings.json').routes.vision,[]);
+    assert.equal(await js("settings.image.resolvedVisionId"),'');
+    assert.match(await js("window.child.sendMessage('测试暂停').catch(e=>String(e))"),/暂停/);
+    assert.equal(calls.length,5);
+    await js("$('btn-settings').click();true");
+    await task('chat');
+    assert.equal(await js("document.querySelectorAll('#priority-list input:checked').length"),0);
+    await js("document.querySelector('#priority-list [data-id=test] input').click();true");
+    await saveOrder();
+    assert.equal((await js("window.child.sendMessage('测试恢复')")).provider,'test');
+    assert.equal(calls.length,6);
     report.priority=true;server.close();return finish();
   }
   if (auditMode==='review-110') {

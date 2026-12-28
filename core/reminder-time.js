@@ -29,12 +29,21 @@ function readClock(q) {
 }
 const order = /^(?:请|麻烦你)?(?:帮我)?(?:记得|到时候)?(?:提醒一下我|提醒我|叫我|喊我)(?:一下)?/;
 
+// 拒绝新增不影响取消旧提醒。保留“别忘了提醒我”和“提醒我取消订阅”。
+function declinesNewReminder(text) {
+  const line=String(text).replace(/\s+/g,'').replace(/(?:别|不要)忘(?:了|记)?/g,'记得');
+  const refusal=/(?:取消|不必|不要|不用|无需|不需要|不想|不许|不允许|禁止|请勿|(?<![分特])别)[^，,。；;！？]{0,24}(?:提醒|叫我|喊我)/;
+  const withdrawal=/(?:提醒|待办)(?:我)?(?:就|也|先|都|请|帮我|可以)*(?:取消掉?了?|不用了|不要了)[吧啦。！!]*$/;
+  return refusal.test(line) || withdrawal.test(line);
+}
+
 function localReminder(text,now=new Date()) {
   return parseTimedRequest(text,now);
 }
 
 function parseTimedRequest(text,now,pending) {
   let q=String(text).trim().replace(/[。！!，,]+$/,'');
+  if (declinesNewReminder(q)) return null;
   if (!q || q.length>160 || /[?？]|不要|不用|取消|(?<!分)别提醒|每天|每周|每隔|能不能|如果|还是|或者/.test(q)) return null;
   q=q.replace(/^(?:麻烦你|请你|请|你|帮我|记得)[，,、\s]*/,'')
     .replace(/(\d)\s+(?=分钟|秒|小时|点)/g,'$1').replace(/^(今天|明天|后天)\s+/,'$1');
@@ -54,23 +63,23 @@ function parseTimedRequest(text,now,pending) {
   if (times.length>1) what=what.replace(/^(?:都|分别)\s*/,'');
   if (!what) what='时间到了';
   // “提醒我明晚六点吃饭，七点散步”有两件事。只拆有明确时间的分句，整批校验后再写入。
-  if(!/[，,；;]/.test(what)) return timedItem(parsed,what,now,pending);
+  if(!/[，,；;。！!\r\n]/.test(what)) return timedItem(parsed,what,now,pending);
   return scheduleClauses(parsed,what,!!prefix,now,pending);
 }
 
 function scheduleClauses(parsed,what,prefix,now,pending) {
-  const [first,...parts]=what.split(/(?=[，,；;])/u);
-  const groups=[{parsed,what:first}];
-  for(const part of parts) {
-    const lead=/^[，,；;]\s*(再|然后)?\s*/.exec(part);
-    const tail=part.slice(lead[0].length);
+  const parts=what.split(/([，,；;。！!\r\n]+\s*)/u);
+  const groups=[{parsed,what:parts[0]}];
+  for(let i=1;i<parts.length;i+=2) {
+    const lead=/^(再|然后)?\s*/.exec(parts[i+1]);
+    const tail=parts[i+1].slice(lead[0].length);
     const beforeTime=order.exec(tail);
     const clause=beforeTime ? tail.slice(beforeTime[0].length).trimStart().replace(/^在\s*/,'') : tail;
     const tomorrow=/^(?:第二天|翌日|次日)\s*/.exec(clause);
     const delay=/^再?过/.exec(clause);
     const next=readTimes(clause.slice((tomorrow || delay)?.[0].length || 0),!!delay);
     if(tomorrow && (!next || next.rel || next.times[0][1])) return {error:'提醒没有保存，请说清第二天的时间，比如“次日早上七点起床”。'};
-    if(!next) { groups.at(-1).what+=part; continue; }
+    if(!next) { groups.at(-1).what+=parts[i]+parts[i+1]; continue; }
     const repeat=order.exec(next.rest);
     if(!prefix && !repeat && !beforeTime && !tomorrow && !next.rel) return null;
     const task=next.rest.slice(repeat?.[0].length || 0).trim();
@@ -195,6 +204,7 @@ function timeOnly(q,what,now,targetDate) {
 
 function chatReminder(text,pending,now=new Date()) {
   const q=String(text).trim().replace(/[。！!，,]+$/,'').trim();
+  if (declinesNewReminder(q)) return null;
   const waiting=pending?.untimed && !pending.done && !pending.dueAt;
   const timed=parseTimedRequest(q,now,waiting ? pending : null);
   if (timed) return timed;
@@ -241,4 +251,4 @@ function reminderReply(item) {
   return '记下了，'+stamp+' 提醒你'+(item.text==='时间到了'?'':'「'+item.text+'」')+'。';
 }
 
-module.exports={localReminder,chatReminder,reminderReply};
+module.exports={localReminder,chatReminder,reminderReply,declinesNewReminder};

@@ -50,14 +50,17 @@ function capabilityLines(store,now,{question=false,text='',vision=false,proactiv
   const s=store.settings || {}, e=store.emotion || {};
   const image=imageConfig(s.image), web=webConfig(s.web);
   const quiet=inQuietHours(s.quiet,now);
-  const contact=!s.proactive ? '已关' : Date.parse(e.contactPausedUntil)>+now ? '暂停中' : quiet ? '勿扰中' : '已开';
-  const draw=image.enabled ? (image.drawMode==='pixel' ? '像素画'+image.pixelSize+'×'+image.pixelSize : '独立画图服务') : '画图已关';
-  const sight=image.vision ? '看图已开' : vision ? '仅本次看图' : '看图已关';
+  const paused=key=>s.routes?.[key]?.length===0;
+  const contact=!s.proactive ? '已关' : paused('proactive') || Date.parse(e.contactPausedUntil)>+now ? '暂停中' : quiet ? '勿扰中' : '已开';
+  const pixelPaused=image.enabled && image.drawMode==='pixel' && paused('pixel');
+  const draw=!image.enabled ? '画图已关' : pixelPaused ? '像素画暂停中' :
+    image.drawMode==='pixel' ? '像素画'+image.pixelSize+'×'+image.pixelSize : '独立画图服务';
+  const sight=paused('vision') ? '看图暂停中' : image.vision ? '看图已开' : vision ? '仅本次看图' : '看图已关';
   const internet=web.enabled ? '联网已开' : '联网已关';
   const dirs=s.fileAccess;
   const named=!!(dirs?.enabled && dirs.allowedDirs?.length && dirs.autonomousDirs?.length);
   const lines=[
-    '【当前能力】'+[draw,sight,internet,'主动联系'+contact,'日记'+(s.diary?.enabled?'已开':'已关')].join('、')+'。',
+    '【当前能力】'+[draw,sight,internet,'主动联系'+contact,'日记'+(!s.diary?.enabled?'已关':paused('diary')?'暂停中':'已开')].join('、')+'。',
     '可查本机时间、记忆与承诺、待办和一次性提醒。可读手选附件'+(named?'、按文件名查双重授权范围。':'，未配置点名读取。'),
     '小屋有想做的事、小花盆、一起画、续聊便签、房间和生活手记。「成长」可看本地相册。',
     '小屋的「故事」可以查成长和纠错、设多周目标、启动或暂停画画计划、重画旧作、挂画、收藏、设暗号、封存信、分章读书和导出月册。可问“你的长期目标是什么”。操作需在故事页完成，不能声称已替对方执行。'
@@ -66,7 +69,7 @@ function capabilityLines(store,now,{question=false,text='',vision=false,proactiv
   const state=k=>comfort.enabled(store,k)?(comfort.canUse(store,k)?'开':'预算已用完'):'关';
   lines.push('小屋作息'+(room?'开':'关')+'，自动浇水'+(!store.autoWater?'关':room?'开':'待开启作息')+
     '，每日选家具'+(store.workshopRoom?.autoBuy?'开':'关')+'，兴趣'+state('interest')+'，深度记忆'+state('recall')+'。');
-  lines.push('主动画图'+attempts(image,image.maxPerDay,e.drawAutonomous,now,contact)+'，主动联网'+attempts(web,web.maxAutonomousPerDay,e.webAutonomous,now,contact)+'。');
+  lines.push('主动画图'+(pixelPaused?'暂停中':attempts(image,image.maxPerDay,e.drawAutonomous,now,contact))+'，主动联网'+attempts(web,web.maxAutonomousPerDay,e.webAutonomous,now,contact)+'。');
   if (proactive) return lines;
   if (question) lines.push('仅询问能力，本轮没执行操作。只聊问到的事，笼统问时举两三个生活例子，不照念设置。');
   lines.push('开关只表示许可。以本轮结果为准，不凭旧聊天声称已操作、看过内容或功能损坏。');
@@ -84,7 +87,7 @@ function capabilityLines(store,now,{question=false,text='',vision=false,proactiv
   if (/看图|识图|画画|自己画|一起画|共创|你的画|你画的|重发|画作/.test(text)) {
     lines.push('说“重发最近一幅画”可在聊天中查看旧画，只有实际出现图片才算发出。');
     lines.push('点开原画可选「就这张画提问」，看图可单次授权。一起画可选像素画和区域，点「轮到它」，另存修改版。');
-    if (image.enabled && image.vision && comfort.canUse(store,'canvas')) lines.push('共创看图已开，可将整张画布交给看图服务。');
+    if (image.enabled && image.vision && !paused('vision') && !paused('pixel') && comfort.canUse(store,'canvas')) lines.push('共创看图已开，可将整张画布交给看图服务。');
   }
   if (/浇水|花盆|种花/.test(text)) lines.push('小花盆每天浇一次，可手动浇。房间自主生活'+
     (comfort.enabled(store,'room')?'已开':'已关')+'，自动浇水'+(store.autoWater?'已开':'已关')+'，两者都开启且程序运行时，7点至21点可自动浇。');

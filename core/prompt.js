@@ -107,20 +107,28 @@ function promptConfig(store) {
 }
 
 // 给说话规则先留空间，再按 trimOrder 裁剪可选段。
-function fitToBudget(fixed, sections, rules, maxChars) {
+function fitToBudget(fixed, sections, rules, maxChars, leadLines) {
   const size = (arr) => arr.reduce((n, l) => n + l.length + 1, 0);
   const trimmed = [];
   const ruleSize = size(rules);
+  // 给本轮工具结果预留标题、资料边界和一小段正文。避免身份背景占满小窗口。
+  let reserved=0;
+  for (const s of sections) {
+    if (!s.reserve || !s.items.length) continue;
+    reserved += s.header.length + 2 + (s.footer ? s.footer.length + 1 : 0) + Math.min(size(s.items),s.reserve);
+  }
+  const fixedLimit=maxChars-Math.min(reserved,Math.max(0,maxChars-ruleSize-280));
   let total = size(fixed) + ruleSize - 1;
-  if (total > maxChars) {
+  if (total > fixedLimit) {
     for (const [index, line] of fixed.entries()) {
-      if (total <= maxChars || line.length <= 60) continue;
-      const keep = Math.max(59, line.length - (total - maxChars) - 1);
+      if (total <= fixedLimit || line.length <= 60) continue;
+      const keep = Math.max(59, line.length - (total - fixedLimit) - 1);
       fixed[index] = line.slice(0, keep).replace(/[\ud800-\udbff]$/u, '') + '…';
       total -= line.length - fixed[index].length;
     }
-    if (total > maxChars) {
-      fixed = [fixed.join('\n').slice(0, Math.max(0, maxChars - ruleSize)).replace(/[\ud800-\udbff]$/u, '')];
+    if (total > fixedLimit) {
+      const clipped=fixed.join('\n').slice(0, Math.max(0, fixedLimit - ruleSize)).replace(/[\ud800-\udbff]$/u, '');
+      fixed=clipped.split('\n');
       total = size(fixed) + ruleSize - 1;
     }
     trimmed.push('身份背景（截短）');
@@ -154,11 +162,16 @@ function fitToBudget(fixed, sections, rules, maxChars) {
       trimmed.push(s.key + `（剩 ${s.items.length} 条）`);
     }
   }
-  const out = [...fixed];
-  for (const s of sections) if (s.items.length) {
+  // 服务商可能再按 token 裁掉中段。先放本机时钟和身份，再放刚取得的结果。
+  const out = fixed.slice(0,leadLines);
+  function append(s) {
+    if (!s.items.length) return;
     out.push('', s.header, ...s.items);
     if (s.footer) out.push(s.footer);
   }
+  for(const s of sections) if(s.reserve) append(s);
+  out.push(...fixed.slice(leadLines));
+  for(const s of sections) if(!s.reserve) append(s);
   out.push(...rules);
   return { text: out.join('\n'), trimmed };
 }
@@ -298,7 +311,7 @@ function buildWebSections(opts, maxChars) {
     if (!sec || !Array.isArray(sec.items) || !sec.items.length) continue;
     const items = capWebItems(sec.items, cap);
     if (!items.length) continue;
-    out.push(Object.assign({}, sec, { items }));
+    out.push({...sec,items,sliceable:true,reserve:200});
   }
   return out;
 }
@@ -345,7 +358,7 @@ function buildSystemPrompt(store, userText, opts = {}) {
     clockRule(now)
   ];
 
-  const fitted = fitToBudget(fixed, sections, rules, cfg.maxChars);
+  const fitted = fitToBudget(fixed, sections, rules, cfg.maxChars,clock.length+1);
   if (opts.requestOptions) {
     const header=fixed.slice(0,clock.length).join('\n');
     bindClock(opts.requestOptions,fitted.text,header,rules.at(-1),last,hasHistory,now);
@@ -367,7 +380,8 @@ function buildDrawSection(caption) {
   if (!c) return null;
   return {
     key: '刚画好的图',
-    trimOrder: 0,
+    reserve:200,
+    trimOrder: -1,
     header: '【你刚画好的一张图】（已经发给他了）',
     items: [
       '- 画的内容：' + c,
@@ -640,10 +654,10 @@ function buildWebIntentPrompt(text) {
     '【他说的话】' + String(text || '').slice(0, 500),
     '',
     '如果要搜索，提炼一句公开搜索词，不超过 20 字，不带网址、隐私或“查一下”这类词。',
-    '如果只是随口提到某个词、并不需要你现在去查，need 给 false。',
+    '只提到搜索、询问功能、引用、拒绝、假设或意图不明确时，返回 {"need":false}。',
     '',
     '严格 JSON（不要多余文字）：',
-    '{"need": true或false, "mode": "search", "query": "搜索词"}'
+    '确实需要查询时返回 {"need":true,"mode":"search","query":"搜索词"}'
   ].join('\n');
 }
 

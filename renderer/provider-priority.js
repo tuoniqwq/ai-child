@@ -25,14 +25,14 @@ function createPriorityEditor({providers,active,choose,sync,canUse,updateVision}
     if(routes.vision) {
       priorVision??={id:vision.value,model:visionModel.value};
       const first=ordered('vision').find(p=>included('vision',p) && canUse(p));
-      const target=first?.id || routes.vision[0];
+      const target=first?.id || routes.vision[0] || '';
       if(vision.value!==target) {
         vision.value=target;
         visionModel.value=target===priorVision.id?priorVision.model:'';
       }
     } else if(priorVision) {
       vision.value=providers().some(p=>p.id===priorVision.id)?priorVision.id:'';
-      visionModel.value=priorVision.model;
+      visionModel.value=vision.value===priorVision.id?priorVision.model:'';
       priorVision=null;
     }
     updateVision();
@@ -75,6 +75,9 @@ function createPriorityEditor({providers,active,choose,sync,canUse,updateVision}
     reset.hidden=global;
     reset.disabled=!routes[key];
     reset.textContent=photo?'沿用图片设置':'跟随全局';
+    const paused=Array.from(task.options).filter(o=>routes[o.value]?.length===0).map(o=>o.textContent);
+    el('priority-paused').textContent=paused.length?'已暂停 '+paused.join('、')+'。请切换到对应功能，重新勾选服务商或恢复默认。':'';
+    el('priority-paused').hidden=!paused.length;
     el('priority-tip').textContent=global?'从上到下尝试已勾选且配置完整的服务商。取消勾选会全局停用。':
       photo?(routes.vision?'保存时只选第一家可用的看图服务。请核对「图片」中的看图模型名。图片不会因请求失败转发。':'正在沿用「图片」中指定的接收方。调整下方顺序后可单独选定，图片不会因请求失败转发。'):
       (routes[key]?'独立顺序。只尝试本项勾选的服务商。':'当前跟随全局。调整顺序或勾选后单独生效。');
@@ -151,7 +154,7 @@ function createPriorityEditor({providers,active,choose,sync,canUse,updateVision}
     remove(id) {
       for(const [key,ids] of Object.entries(routes)) {
         routes[key]=ids.filter(x=>x!==id);
-        if(!routes[key].length) delete routes[key];
+        if(key==='global' && !routes[key].length) delete routes[key];
       }
       render();
     },

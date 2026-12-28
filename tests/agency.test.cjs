@@ -48,6 +48,19 @@ function scenario(title,verify) {
 }
 const model=reply=>({hasUsable:()=>true,chat:async()=>({reply:JSON.stringify(reply)})});
 
+scenario('主动消息达到输出上限时不投递，不当作成功分享',async({s,loop})=>{
+  let deliveries=0;
+  const brain={hasUsable:()=>true,chat:async(_m,_s,opts)=>{
+    opts.reportRequest?.({outputLimit:true});
+    return {reply:'我今天翻了那本绘本，里面有一只'};
+  }};
+  const result=await loop(brain,()=>{deliveries++;},{}).tickNow();
+  assert.equal(deliveries,0);
+  assert.match(result,/未完成/);
+  assert.equal(s.emotion.recentProactive?.length || 0,0);
+  assert.ok(s.emotion.lastProactiveTry);
+});
+
 scenario('纪念册由孩子自己选择，手头的阅读和家具计划保持不变',async({s,home,root})=>{
   const notebook=require('../core/first-notebook');
   const {lines}=require('../core/comfort');

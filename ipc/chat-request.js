@@ -152,7 +152,9 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
     const request = turnMessages(turn, vision, webSections, drawn);
     if (turn.decision?.unavailable) request.suffix='智能判断暂不可用。没有执行额外操作，不要声称已经执行。';
     if (turn.decision?.tone && !turn.plan) request.suffix=turn.decision.tone;
-    if (turn.plan?.web && !webSections.length) request.suffix='这次没有取得可用的网页内容。不要声称已查证。';
+    if ((turn.plan?.web || /https?:\/\//i.test(turn.clean)) && !webSections.length) {
+      request.suffix=[request.suffix,'本轮没有可用的网页资料。不要声称已打开、读过或查证链接。'].filter(Boolean).join('\n');
+    }
     if (!drawn) {
       request.polish = !turn.capabilityQuestion && !turn.hasAttachment && !turn.withImage && !turn.artwork && !webSections.length && !looksLikeReminder(turn.clean);
       try { await enhanceChat(request,turn,webSections); }

@@ -270,7 +270,7 @@ function createSettings(store, recipients, petPosition) {
       if(visionOrder) {
         const id=visionOrder.find(id=>store.isUsableProvider(store.getProvider(id)));
         // 全部停用时仍绑定原列表，避免空值触发跨服务商的默认选择。
-        const target=id||visionOrder[0];
+        const target=id||visionOrder[0]||'';
         if(store.settings.image.visionProviderId!==target) store.settings.image.visionModel='';
         store.settings.image.visionProviderId=target;
       }

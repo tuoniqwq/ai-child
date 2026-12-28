@@ -352,6 +352,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
       repairClock(store, now);
       if (typeof store.expirePromises === 'function') store.expirePromises(now);
       if (!store.settings.proactive) return '设置里的主动联系已关闭';
+      if (store.settings.routes?.proactive?.length===0) return '主动聊天已暂停，请先重新选择服务商';
       const lastTalk = store.emotion.lastInteraction;
       const settings=store.settings;
       const unavailable = () => {
@@ -449,7 +450,8 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
         if(!canContinue()) return unavailable() || cueBlocked();
         if(silentReply(plan)) return '这次没有合适的新话题';
         if(plan) list.push({type:'plan',text:plan});
-        const options = {canContinue,task:'proactive'};
+        let truncated=false;
+        const options = {canContinue,task:'proactive',reportRequest:info=>{if(info.outputLimit) truncated=true;}};
         if (cue?.type === 'file') Object.assign(options,{providerId:store.settings.active,onlyPreferred:true});
         // 选题、查资料期间可能已经跨过整点或午夜，发请求时重新读取本机时间。
         if(!source) options.companyHint=store.skills?.hint('company');
@@ -457,6 +459,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
         const { reply } = await brain.chat([{ role:'user',content:prompt }],null,options);
         const blockedAfterReply = unavailable() || cueBlocked();
         if (blockedAfterReply) return blockedAfterReply;
+        if (truncated) return '主动消息未完成，这次没有发送';
         message = proactiveText(reply);
         if (!message || silentReply(message) || repeatedMessage(message, recent)) {
           log('[冒泡] 跳过空白或重复消息');

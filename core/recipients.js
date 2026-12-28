@@ -9,6 +9,7 @@ function createRecipients(store) {
 
   // 画图用哪家：优先配置里选的，没选就用第一家能用的；钥匙沿用服务商列表
   function imageProvider(cfg, forVision) {
+    if (forVision && store.settings.routes?.vision?.length===0) return null;
     const wantId = forVision ? (cfg.visionProviderId || cfg.providerId) : cfg.providerId;
     const list = store.settings.providers || [];
     const pick = wantId ? list.find(p => p.id === wantId) : (list.find(p => store.isUsableProvider(p)) || list[0]);

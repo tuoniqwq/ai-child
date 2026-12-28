@@ -12,6 +12,39 @@ const {
 } = require('../core/web');
 const { savedSearchKey } = require('../core/settings');
 
+// 英文逗号也可能属于查询参数。只在紧跟另一条网址或中文指令时分开。
+function linkRequest(text) {
+  const links=[];
+  const instruction=text.replace(/https?:\/\/(?:(?!,(?:https?:\/\/|然后|接着|再|请|帮我|给我|告诉我|总结|看看|读一|打开|概括|解释|分析))[^\s，。；！？、（）【】《》“”‘’"'<>])+/gi,raw=>{
+    let url=raw.replace(/[.,;!?]+$/,'');
+    // 保留词条名中成对的括号，只剥掉包在链接外的右括号。
+    for(const [open,close] of [['(',')'],['[',']']]) {
+      let extra=url.split(close).length-url.split(open).length;
+      while(extra>0 && url.endsWith(close)) { url=url.slice(0,-1);extra--; }
+    }
+    links.push(url);
+    return '\uFFFC';
+  }).trim();
+  if(!links.length) return null;
+  // 只把紧跟阅读动作的序号当作目标。“第二个段落”不能选中第二个网站。
+  const action=/(?:^|请|帮我|给我|麻烦你|你能不能|你可以|能否|[，,。；;])\s*只?去?(?:读一下|读读|读取|打开|访问|浏览|看看|看一下|总结|概括|读一读|读|看)\s*[:：]?\s*/.exec(instruction);
+  const object=action ? instruction.slice(action.index+action[0].length) : '';
+  const ordinal=/^第\s*(\d+|[一二三四五六七八九十])\s*(?:个|条|篇)(?:链接|网页|网址|文章|页面)?(?=[\s，,。；;：:！!?？\uFFFC]|$)/.exec(object);
+  const number=ordinal?.[1];
+  const index=!number ? 0 : (/^\d+$/.test(number)?Number(number):'零一二三四五六七八九十'.indexOf(number))-1;
+  const ambiguous=links.length>1 && (!ordinal || /第\s*(?:\d+|[一二三四五六七八九十])\s*(?:个|条|篇)/.test(object.slice(ordinal[0].length)));
+  const explicit=!!ordinal || /^(?:\uFFFC|(?:这|那|上面|下面|以下|前面|后面)(?:个|条|篇)?的?(?:链接|网页|网址|文章|页面)(?=[\s，,。；;：:！!?？\uFFFC]|$))/.test(object);
+  const textOnly=/语病|拼写|拼错|写错|格式对|格式正确|语法|错别字|只是出处|仅供参考|只看(?:网址|链接|地址|文字)/.test(instruction);
+  return {links,index,ambiguous,explicit:explicit && !textOnly};
+}
+
+// 错误文本也可能回显完整地址，日志只使用主机名和固定类别。
+function logPageFailure(host,reason) {
+  const status=/\bHTTP\s+\d{3}\b/i.exec(reason)?.[0];
+  const kind=status || (/超时|timeout/i.test(reason)?'超时':'未取得正文');
+  console.log('[联网] 读不了 '+host+'：'+kind);
+}
+
 function createWeb({ store, brain, askBox, notifyNote }) {
   function webRuntimeCfg() {
     const w = Object.assign({}, store.settings.web || {});
@@ -68,7 +101,7 @@ function createWeb({ store, brain, askBox, notifyNote }) {
     }
     if (!canContinue()) return null;
     const p = await readPage(url, { ...cfg, allowRedirectHost: next => canContinue() && (next === host || ensureDomain(next, interactive, canContinue)) });
-    if (!p.ok) { console.log('[联网] 读不了 ' + url + '：' + p.reason); return null; }
+    if (!p.ok) { logPageFailure(host,p.reason); return null; }
     return p;
   }
 
@@ -97,7 +130,7 @@ function createWeb({ store, brain, askBox, notifyNote }) {
       const canRead = host => canContinue() && (userRequestedSearch || isDomainAllowed(host, store.settings.web.allowedDomains));
       if (!allowed.has(p.host) || !canRead(p.host)) { console.log('[联网] 没同意读 ' + p.host + '，跳过'); continue; }
       const got = await readPage(p.url, { ...cfg, allowRedirectHost: canRead });
-      if (!got.ok) { console.log('[联网] 读不了 ' + p.url + '：' + got.reason); continue; }
+      if (!got.ok) { logPageFailure(p.host,got.reason); continue; }
       pages.push(got);
     }
     return pages;
@@ -106,30 +139,37 @@ function createWeb({ store, brain, askBox, notifyNote }) {
   // 只从用户原话取地址。贴网址不代表同意访问，已信任的站点也一样。
   async function webIntent(text, canContinue, signal) {
     if (deniesWeb(text)) return null;
-    const link=/https?:\/\/[^\s，。；！？、（）【】《》“”‘’"'<>]+/i.exec(text);
+    const link=linkRequest(text);
     if(link) {
-      let url=link[0].replace(/[.,;!?]+$/,'');
-      // 英文括号也可能属于链接本身，例如词条名，只去掉外侧多余的右括号。
-      for(const [open,close] of [['(',')'],['[',']']]) {
-        let extra=url.split(close).length-url.split(open).length;
-        while(extra>0 && url.endsWith(close)) { url=url.slice(0,-1);extra--; }
+      const {links,ambiguous,explicit}=link;
+      let index=link.index;
+      if(ambiguous) {
+        if(!canContinue()) return null;
+        if(links.length>4) { notifyNote('链接有点多，请单独发要读的那一个。');return null; }
+        const answer=await askBox({type:'question',title:'确认读取网页',message:'这次要打开哪一个链接？',
+          detail:links.map((url,i)=>(i+1)+' · '+url).join('\n')+'\n仅允许这一次，不会更改网站名单。',
+          buttons:[...links.map((_,i)=>'读取第 '+(i+1)+' 个'),'不读取'],defaultId:links.length,cancelId:links.length});
+        if(!canContinue() || !Number.isInteger(answer.response)) return null;
+        index=answer.response;
       }
-      const n=normalizeUrl(url);
+      if(!links[index]) { if(!ambiguous) notifyNote('没有找到指定的链接，请单独发要读的那一个。');return null; }
+      const n=normalizeUrl(links[index]);
       if(!n.ok) { notifyNote('这个地址无法读取：'+n.reason); return null; }
-      const instruction=text.replace(link[0],'').trim();
-      const explicit=/(?:^|请|帮我|给我|麻烦你|你能不能|你可以|能否|，|,)\s*(?:去)?(?:读一下|读读|读取|打开|访问|浏览|看看|看一下|总结|概括|读一读)/.test(instruction);
-      if(!explicit) {
+      if(!ambiguous && !explicit) {
         if(!canContinue()) return null;
         const answer=await askBox({type:'question',title:'确认读取网页',message:'这次要打开 '+n.host+' 阅读网页吗？',
           detail:n.url+'\n仅允许这一次，不会更改网站名单。',buttons:['这次读取','不读取'],defaultId:1,cancelId:1});
         if(answer.response!==0 || !canContinue()) return null;
       }
-      return {mode:'read',url:n.url,confirmedOnce:!explicit};
+      return {mode:'read',url:n.url,confirmedOnce:ambiguous || !explicit};
     }
     if(/https?:\/\//i.test(text)) return null;
     let intent = null;
     try {
-      const { reply } = await brain.chat([{ role: 'user', content: buildWebIntentPrompt(text) }], null, { task:'chat',canContinue, signal });
+      let truncated=false;
+      const { reply } = await brain.chat([{ role: 'user', content: buildWebIntentPrompt(text) }], null,
+        {task:'chat',canContinue,signal,reportRequest:info=>{if(info.outputLimit) truncated=true;}});
+      if(truncated) return null;
       intent = Brain.extractJSON(reply);
     } catch (e) {
       console.log('[联网] 判断要不要查失败：' + e.message);

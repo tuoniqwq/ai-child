@@ -13,7 +13,7 @@ const {
 } = require('../core/image');
 const intent = require('../core/intent');
 const { looksLikeReminder, parseReminder } = require('../core/reminders');
-const { reminderReply } = require('../core/reminder-time');
+const { reminderReply, declinesNewReminder } = require('../core/reminder-time');
 const { looksLikeWebAsk } = require('../core/web');
 const { createChatCommands } = require('../core/chat-commands');
 const { isCapabilityQuestion } = require('../core/capabilities');
@@ -37,7 +37,7 @@ function createChatInput({
   // 仅在统一意图判断未接管提醒时使用旧解析流程。
   // 先并行解析，等聊天回复保存成功再提交。失败或重试不会挤掉旧待办。
   function maybeParseReminder(clean) {
-    if (!looksLikeReminder(clean)) return null;
+    if (!looksLikeReminder(clean) || declinesNewReminder(clean)) return null;
     const parsed = parseReminder(brain,clean).catch(err => {
       console.log('[提醒] 解析失败：' + err.message);
       return null;

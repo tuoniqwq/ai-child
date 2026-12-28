@@ -494,7 +494,7 @@ function buildWebSection({ query, items, pages }) {
     if (!body) continue;
     lines.push('- 《' + title + '》正文节选：' + body);
   }
-  if (!lines.length) return null;
+  if (lines.length <= (query ? 1 : 0)) return null; // 搜索词本身不是搜索结果。
   return {
     key: '刚在网上查到的',
     trimOrder: 0, // 最新、最相关，最后才裁
@@ -531,6 +531,8 @@ const WEB_WORDS = /查一下|查查|查下|查一查|搜一下|搜搜|搜下|搜
 
 function deniesWeb(text) {
   const line = String(text || '').replace(/能不能/g,'能否');
+  if (/(?:https?:\/\/|网址|链接|网页)/i.test(line) &&
+      /等我(?:说|确认|同意|允许)|(?:别|不要|不用|先别)(?:急着|马上|现在|立刻)(?:访问|打开|浏览|读取|看|读|点)/.test(line)) return true;
   const denied = /(?:不想让你|不希望你|不允许|不许|不准|请勿|别|不要|不用|不需要|不能|不可|不必|禁止|无需)\s*(?:(?:再|去|帮我|给我|替我|自动|主动|直接|真的|实际|在网上|允许|尝试|继续|擅自|随便)\s*){0,10}(?:上网|联网|访问|浏览|打开|点(?:开|击|这个|该|链接|网址)|读取|搜索|搜(?!集)|查(?!收))/;
   return denied.test(line) || (/(?:https?:\/\/|网址|链接|网页)/i.test(line) &&
     /(?:别|不要|不用|不需要|不能|不许|请勿|禁止|无需|不必)\s*(?:再|去|帮我|直接|实际|先|着急|急着|点进去)*\s*(?:看|读|点|进)/.test(line));

@@ -2,6 +2,7 @@
 const { parseDueDate, localClockReading } = require('./util');
 const { Brain } = require('./brain');
 const { inQuietHours } = require('./proactive');
+const { declinesNewReminder } = require('./reminder-time');
 
 const REMINDER_WORDS = /提醒|记得|叫我|喊我|别忘|到时候|后天|明天|一会儿|小时后/;
 
@@ -21,15 +22,20 @@ function buildParsePrompt(text, now) {
     '【他说的话】' + text,
     '',
     '输出严格 JSON（不要多余文字）：',
-    '{"isReminder": true或false, "text": "要提醒的事，一句话，不超过40字", "dueAt": "提醒时间，ISO 格式，例如 2026-12-04T08:00:00+08:00（按上面的现在时间推算，相对时间要换算成具体时间）"}',
-    '如果只是随口提到"记得"而不是要我提醒，isReminder 给 false。'
+    '只在明确要求新增一条提醒，且事项和未来时间都能确定时返回 {"isReminder":true,"text":"事项","dueAt":"YYYY-MM-DDTHH:mm:ss±HH:mm"}。',
+    '事项不超过40字。按上面的本机时间和时区推算实际日期和时刻。',
+    '拒绝、取消、改期、引用、询问功能、随口提起或拿不准时，只返回 {"isReminder":false}。'
   ].join('\n');
 }
 
 // 解析一句话 → { text, dueAt } 或 null
 async function parseReminder(brain, text, now = new Date()) {
-  if (!looksLikeReminder(text)) return null;
-  const { reply } = await brain.chat([{ role: 'user', content: buildParsePrompt(text, now) }],null,{task:'chat'});
+  if (!looksLikeReminder(text) || declinesNewReminder(text)) return null;
+  let truncated=false;
+  const { reply } = await brain.chat([{ role: 'user', content: buildParsePrompt(text, now) }],null,{
+    task:'chat',reportRequest:info=>{if(info.outputLimit) truncated=true;}
+  });
+  if (truncated) return null;
   let r;
   try { r = Brain.extractJSON(reply); } catch (e) { return null; }
   if (!r || r.isReminder !== true) return null;

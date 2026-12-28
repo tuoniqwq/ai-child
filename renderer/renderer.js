@@ -582,7 +582,7 @@ function updateComfort() {
   const mode=presetsComfort[$('comfort-mode').value];
   $('comfort-mode-info').textContent='近期对话最多扩至 '+mode.history+' 字，精细画稿 '+mode.art+' token，独处想法间隔至少 '+mode.interval/60+' 小时。';
   const cfg={visionProviderId:$('set-image-vision-provider').value,providerId:$('set-image-provider').value};
-  $('comfort-target').textContent=$('set-image-vision').checked ?
+  $('comfort-target').textContent=priorityEditor.value().vision?.length===0 ? '图片识别已暂停，请重新选择看图服务商。' : $('set-image-vision').checked ?
     '画后检查和共创看图共用看图服务「'+visionRecipient(providers,cfg)+'」。' : '看图已关闭，画后检查和共创看图暂不发送图片。';
 }
 function fillComfortForm(s) {
@@ -693,7 +693,8 @@ $('vision-once').addEventListener('change', refreshImageNotice);
 function refreshImageOptions() {
   const draw = $('set-image-provider'), vision = $('set-image-vision-provider');
   fillProviderOptions(draw, draw.value, '（用第一家能用的）');
-  fillProviderOptions(vision, vision.value, '（默认：' + visionRecipient(providers, { providerId:draw.value }) + '）');
+  const paused=priorityEditor.value().vision?.length===0;
+  fillProviderOptions(vision, vision.value, paused?'（已暂停，请在优先级中重新选择）':'（默认：' + visionRecipient(providers, { providerId:draw.value }) + '）');
 }
 $('set-image-provider').addEventListener('change', refreshImageOptions);
 $('provider-list').addEventListener('change', e => {
@@ -1709,7 +1710,7 @@ $('btn-save-settings').addEventListener('click', async () => {
     // 只有"保存本身失败"才叫没保存上
     const nextVision=s.image.visionProviderId || s.image.providerId || providers.find(p=>
       !p.disabled && p.baseUrl && (p.hasKey || p.apiKey || isLocal(p.baseUrl)))?.id;
-    if(s.image.vision && settings.image?.vision && settings.image.resolvedVisionId &&
+    if(s.routes.vision?.length!==0 && s.image.vision && settings.image?.vision && settings.image.resolvedVisionId &&
         nextVision && nextVision!==settings.image.resolvedVisionId &&
         (s.routes.vision || providers.find(p=>p.id===settings.image.resolvedVisionId)?.disabled) &&
         !confirm('看图服务将改为「'+visionRecipient(providers,s.image)+'」。已开启的画后检查和共创看图也会使用它，确认保存？')) return;

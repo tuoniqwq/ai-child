@@ -4,6 +4,7 @@ const {activityChanges}=require('./keepsakes');
 const {localDateKey,localMinute,localClockReading,localClockAnswer,parseDueDate} = require('./util');
 const {localOnlyRequest} = require('./fileaccess');
 const {deniesWeb} = require('./web');
+const {declinesNewReminder}=require('./reminder-time');
 const {orderFor}=require('./provider-routing');
 const {describeRoom,roomViewFacts,furniturePrices,SLOTS} = require('./room');
 const kit=require('./house');
@@ -140,6 +141,7 @@ function propose(store,p,source,route,now=new Date()) {
       return {reply:lines.length ? '还有 '+items.length+' 件：\n'+lines.join('\n') : '没有查到还没完成的记录。'};
     }
     case 'remind':
+      if (declinesNewReminder(source)) return {reply:'这次没有新增提醒。'};
       if (!text) return missing;
       if (when && !due) return invalid;
       return {confirm:'加入待办「'+text+'」'+(due?'，提醒时间 '+stamp(due):'，暂不设时间'),

@@ -522,6 +522,9 @@ class Brain {
   async _withFallback(messages, suffix, stream, onDelta, opts = {}) {
     const settings=this.store.settings;
     const base = this._candidateOrder(opts.task);
+    if (settings?.routes?.[opts.task]?.length===0) {
+      throw new Error('这项功能已暂停，请在设置 → 服务商优先级重新勾选服务商');
+    }
     const preferred = opts.providerId;
     const candidates = opts.onlyPreferred ? [preferred] : preferred && this.isUsable(preferred)
       ? [preferred, ...base.filter(id => id !== preferred)] : base;
