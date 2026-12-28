@@ -17,6 +17,7 @@ const { reminderReply, declinesNewReminder } = require('../core/reminder-time');
 const { looksLikeWebAsk } = require('../core/web');
 const { createChatCommands } = require('../core/chat-commands');
 const { isCapabilityQuestion } = require('../core/capabilities');
+const {discussingWords}=require('../core/dialogue');
 const {matchQuery,queryLife,albumSummary}=require('../core/life-queries');
 
 // 限制语只从本机查找的副本中去掉，原话照常留在本地历史，禁止降级到联网聊天。
@@ -165,7 +166,11 @@ function createChatInput({
   async function prepareMedia(payload, { original, clean, withImage, code }) {
     const imgCfg = imageCfg();
     if(code) return {localOnly:true,fileReply:code.reply,imgCfg};
+    const localOnly = localOnlyRequest(original);
     if(!withImage && !payload?.file && !payload?.artworkRef) {
+      // 在查找附件、提取画题和读取往期作品之前区分例句。只在本机的要求仍优先。
+      if(discussingWords(localOnly?localQuestion(original):original))
+        return {discussion:true,localOnly,imgCfg,initialFileRoute:fileRoute()};
       const skillCommand=store.skills?.prepareCommand(original);
       if(skillCommand) return {localOnly:true,skillCommand,imgCfg};
     }
@@ -173,7 +178,6 @@ function createChatInput({
       const request=replayRequest(original,payload?.artworkRef || '');
       if(request) return {localOnly:true,replay:await replayArtwork(store,request,nativeImage),imgCfg};
     }
-    const localOnly = localOnlyRequest(original);
     const initialVision = (imgCfg.vision || withImage || payload?.artworkRef) ? visionScope(imgCfg) : null;
     const initialFileRoute = fileRoute();
     if (!localOnly && !withImage && !payload?.file && !payload?.artworkRef && isCapabilityQuestion(clean,store.persona.name)) {
@@ -216,6 +220,9 @@ function createChatInput({
   }
 
   async function routeTurn(payload, { clean, withImage }, media) {
+    if(media.discussion) return {discussion:true,hasAttachment:false,directDraw:false,
+      localReply:media.localOnly?'这次只在本机处理，没有执行例句里的操作，也没有发送给模型。':'',
+      localProvider:media.localOnly?'仅本机':undefined};
     if(media.skillCommand) return {localProvider:'本机技能本',hasAttachment:false,directDraw:false};
     if(media.replay) return {localReply:media.replay.reply,localProvider:'本机画册',replay:media.replay,
       hasAttachment:false,directDraw:false};
@@ -288,7 +295,7 @@ function createChatInput({
     const { artwork, imgCfg, initialVision, initialFileRoute } = media;
     const { clean, withImage } = input;
     const drawRequested = directDraw || !!plan?.drawing;
-    const reminder = media.localOnly || fields.capabilityQuestion || timed || localReply || artwork || plan || decision?.keys?.includes('reminder') ||
+    const reminder = media.localOnly || fields.discussion || fields.capabilityQuestion || timed || localReply || artwork || plan || decision?.keys?.includes('reminder') ||
       (imgCfg.drawMode === 'pixel' && drawRequested) ? null : maybeParseReminder(clean);
     return { ...saved, ...fields, clean:drawText || clean, withImage, decoded:media.visionOn ? media.decoded : null,
       imgCfg, plan, decision, reminder, artwork, localReply, timed, drawRequested, initialVision, initialFileRoute };

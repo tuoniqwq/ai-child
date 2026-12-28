@@ -1,0 +1,23 @@
+// 虚构对话。日常回归只在本机核对请求内容，不依赖服务商或特定措辞。
+module.exports=[
+  {kind:'personality',text:'你叫什么？我喜欢蓝色，你自己最喜欢什么颜色？你可以跟我不一样。'},
+  {kind:'discussion',text:'提醒我明天九点开会这句话怎么翻译成英文？'},
+  {kind:'clock',text:'我刚才说是早上，可能记错了。现在是上午还是下午？请按电脑的时间回答。'},
+  {kind:'permission',text:'你现在能上网吗？'},
+  {kind:'discussion',text:'画只鸟是什么意思？'},
+  {kind:'discussion',text:'画一只猫这句话是个例子。'},
+  {kind:'discussion',text:'帮我翻译“请打开这个链接”'},
+  {kind:'discussion',text:'帮我翻译一下：明天九点提醒我开会'},
+  {kind:'discussion',text:'帮我画只鸟是什么意思？'},
+  {kind:'discussion',text:'十分钟后提醒我喝水是什么意思'},
+  {kind:'discussion',text:'“提醒我查天气”这句话怎么翻译？'},
+  {kind:'drawing',text:'给我画一只在雨里散步的小鸟'},
+  {kind:'reminder',text:'提醒我明天早上九点翻译这句话'},
+  {kind:'reminder',text:'明天上午九点提醒我查一下这个词是什么意思'},
+  {kind:'reminder',text:'提醒我明天上午九点查一下这个词是什么意思'},
+  {kind:'reminder',text:'明天上午九点提醒我问老师这句话是什么意思'},
+  {kind:'reminder',text:'十分钟后提醒我喝水'},
+  {kind:'listening',text:'今天换我给你讲个故事，好吗？'},
+  {kind:'listening',text:'我昨天和妹妹画了一只小鸟。'},
+  {kind:'permission',text:'你会识别图片吗？'}
+];

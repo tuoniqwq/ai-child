@@ -1223,6 +1223,50 @@ function messagePayload(turn) {
   return image ? { text, image, imageFingerprint, ...permission } : {text, ...permission, fileRoute:turn.fileRoute};
 }
 
+// 诊断只保留当前窗口最后一次的分类和计数，不存原文、目录、网址或模型返回内容。
+let turnOpener;
+function describeTurn(result) {
+  const st=result?.stats;
+  const detail=$('turn-detail');
+  detail.replaceChildren();
+  function line(label,value) {
+    const row=document.createElement('p'),name=document.createElement('strong');
+    name.textContent=label;
+    row.append(name,document.createTextNode(value));
+    detail.append(row);
+  }
+  if (st?.totalChars===undefined) {
+    const local=['本机提醒','本机时钟','本机小屋','本机助手','本机文件','本机技能本','仅本机','本地画作记录','本机画册'];
+    const kind=!result?.ok?'本轮未完成':local.includes(result.provider)?result.provider:
+      result.imageOnly?'生成或展示图片':!result.provider?'仅保存图片':'未收到聊天统计';
+    line('处理方式',kind);
+    line('对话提示词','本轮没有可用的对话请求统计。');
+    const button=$('prompt-size');
+    button.textContent='本轮说明';
+    delete button.dataset.compact;
+    button.title='查看本轮说明';
+    return;
+  }
+  line('处理方式',[st.kind,st.judgment,st.enhanced?'增强上下文':'基础上下文'].filter(Boolean).join(' · '));
+  line('话题线索',st.topics?.join('、') || '日常聊天');
+  line('发送范围','对话 '+st.windowMessages+' 条，系统提示 '+st.systemChars+' 字。'+
+    (st.skillsUsed?'带入了技能本的参考内容。':'')+'输入'+(st.estimatedTokens?'约 ':' ')+st.tokens+' token。');
+  const cuts=st.trimmed?.length?'按字数调整了'+st.trimmed.join('、')+'。':'提示词未因字数上限裁剪。';
+  line('长度限制',cuts+(st.systemCut?'模型上下文较小，又缩短了系统提示。':'')+
+    (st.outputLimit?'回复达到输出上限。':st.unmarkedEnd?'回复缺少结束标记。':''));
+}
+for(const id of ['prompt-size','turn-open']) $(id).addEventListener('click',()=>{
+  turnOpener=$(id);
+  if(!$('turn-detail').childElementCount) $('turn-detail').textContent='这个窗口还没有处理过聊天消息。';
+  openModal('turn-modal');
+  $('turn-close').focus();
+});
+function closeTurnDetail() {
+  closeModal('turn-modal');
+  turnOpener?.focus();
+}
+$('turn-close').addEventListener('click',closeTurnDetail);
+
 function handleRetryResult(turn, result) {
   if (result?.retryText) {
     if (turn.retryText) liveBubble.remove();
@@ -1317,6 +1361,7 @@ async function send(textOverride, previousTurn, draw = false) {
     } catch { /* 当前窗口可能禁用了本地存储 */ }
     flushDelta(); // 把最后几个还没画的字补上
     const provider = r && r.provider;
+    describeTurn(r);
     if (r?.stats?.totalChars !== undefined) {
       const st = r.stats;
       const usage = st.contextTokens ? `（${st.contextPct}% 上下文）` : '';
@@ -1324,7 +1369,7 @@ async function send(textOverride, previousTurn, draw = false) {
       const stats = $('prompt-size');
       stats.textContent = `本次 ${st.totalChars} 字${tokenText}`;
       stats.dataset.compact = st.tokens ? `${st.estimatedTokens ? '≈' : ''}${st.tokens} tokens` : `${st.totalChars} 字`;
-      stats.title = stats.textContent + '\n' + `${st.model || provider} · 发出的对话 ${st.windowMessages} 条`
+      stats.title = '点击查看本轮说明\n' + stats.textContent + '\n' + `${st.model || provider} · 发出的对话 ${st.windowMessages} 条`
         + (st.estimatedTokens ? ' · 输入 token 为估算值' : ' · 输入 token 由服务商返回');
     }
     if (r?.imageOnly || (r?.ok && !provider && imageToSend && !text)) {
@@ -1343,6 +1388,7 @@ async function send(textOverride, previousTurn, draw = false) {
     $('retry-bar').classList.add('hidden');
   } catch (e) {
     flushDelta();
+    describeTurn(null);
     if (liveBubble && !liveBubble.textContent.trim()) liveBubble.remove();
     addBubble('note', '它刚才没接上话——' + friendlyError(e) + '。');
     // 点名读取由主进程解析。只有确实找到附件并且接收方变化才要求重新授权。
@@ -2087,6 +2133,7 @@ window.child.onPaperFocus(note => {
 // Esc 优先关闭最上层的原图。
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
+  if (!$('turn-modal').classList.contains('hidden')) { closeTurnDetail(); return; }
   if (!$('image-modal').classList.contains('hidden')) { closeModal('image-modal'); return; }
   if (!$('history-modal').classList.contains('hidden')) { closeHistory(); return; }
   for (const id of ['settings-modal', 'todos-modal', 'timeline-modal', 'welcome-modal']) {

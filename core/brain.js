@@ -504,6 +504,12 @@ class Brain {
 
       opts.onFitted?.(fitted);
       opts.reportRequest?.({
+        ...(opts.promptStats && {
+          ...opts.promptStats,
+          enhanced:!!opts.extra?.measureWindow,
+          systemCut:fitted[0]?.role!=='system' || fitted[0].content!==timed[0]?.content,
+          systemChars:fitted[0]?.role==='system'?fitted[0].content.length:0
+        }),
         totalChars:promptChars, windowMessages:body.messages.filter(message => message.role !== 'system').length,
         contextTokens:ctx, model:body.model,
         tokens: Number(usage?.prompt_tokens) > 0 ? Number(usage.prompt_tokens) :

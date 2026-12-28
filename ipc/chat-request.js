@@ -9,6 +9,7 @@ const { artworkQuestion, attachImage } = require('../core/image');
 const comfort = require('../core/comfort');
 const {relatedInterest}=require('../core/life');
 const { looksLikeReminder } = require('../core/reminders');
+const {turnKind,turnNotes}=require('../core/dialogue');
 
 function createChatRequest({ store, recipients, notifyNote, getWin }) {
   const { imageCfg, fileRoute, currentVisionRoute, visionScope, retryScope, visionTarget } = recipients;
@@ -61,7 +62,8 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
   function turnMessages(turn, vision, webSections, drawn) {
     const { previousInteraction, textForHistory, hasAttachment, decoded, imgCfg, withImage, clean } = turn;
     const { target, artworkData } = vision;
-    const stats = {};
+    const stats = {kind:turnKind(turn),judgment:turn.decision?.unavailable?'判断暂不可用':
+      turn.decision?.keys?'已进行智能判断':'未用统一智能判断'};
     turn.promptCache = {};
     const options = { task:'chat', canContinue:() => !store.locked, reportRequest:sent => fillPromptStats(stats, sent) };
     const now=new Date();
@@ -114,7 +116,7 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
       const now=new Date();
       const system=buildSystemPrompt(view,turn.textForHistory,{
         now, requestOptions:enhanced, turnCache:turn.promptCache, previousInteraction:turn.previousInteraction,
-        stats:request.stats, web:webSections, life:notes, question:turn.capabilityQuestion, clean:turn.clean
+        web:webSections, life:notes, question:turn.capabilityQuestion, clean:turn.clean
       });
       return view._chatWindow(system,now,null);
     };
@@ -127,8 +129,8 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
       }
     }
     if (store.locked || store.settings!==original || !comfort.canUse(store,key)) return;
-    request.options.basic={messages:request.messages,options:{refreshClock:request.options.refreshClock}};
-    request.options.refreshClock=enhanced.refreshClock;
+    request.options.basic={messages:request.messages,options:{refreshClock:request.options.refreshClock,promptStats:request.options.promptStats}};
+    Object.assign(request.options,enhanced);
     request.options.extra={key,measureWindow:true,usedKeys:[...usedKeys]};
     request.messages=window.messages;
   }
@@ -150,19 +152,15 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
 
   async function prepareRequest(turn,vision,webSections,drawn,scope,context) {
     const request = turnMessages(turn, vision, webSections, drawn);
-    if (turn.decision?.unavailable) request.suffix='智能判断暂不可用。没有执行额外操作，不要声称已经执行。';
-    if (turn.decision?.tone && !turn.plan) request.suffix=turn.decision.tone;
-    if ((turn.plan?.web || /https?:\/\//i.test(turn.clean)) && !webSections.length) {
-      request.suffix=[request.suffix,'本轮没有可用的网页资料。不要声称已打开、读过或查证链接。'].filter(Boolean).join('\n');
-    }
+    request.suffix=[request.suffix,...turnNotes(turn,webSections)].filter(Boolean).join('\n') || null;
     if (!drawn) {
-      request.polish = !turn.capabilityQuestion && !turn.hasAttachment && !turn.withImage && !turn.artwork && !webSections.length && !looksLikeReminder(turn.clean);
+      request.polish = !turn.discussion && !turn.capabilityQuestion && !turn.hasAttachment && !turn.withImage && !turn.artwork && !webSections.length && !looksLikeReminder(turn.clean);
       try { await enhanceChat(request,turn,webSections); }
       catch (err) { console.log('[陪伴] 沿用普通聊天：'+err.message); }
     }
     // 工具选择、授权、联网和增强都已结束。只给普通文字回复附上本轮的做法。
     if(store.skills && !drawn && !turn.artwork && !turn.withImage && !turn.hasAttachment &&
-        !turn.capabilityQuestion && !turn.userItem.localOnly && !turn.decision?.unavailable) {
+        !turn.discussion && !turn.capabilityQuestion && !turn.userItem.localOnly && !turn.decision?.unavailable) {
       store.skills.attach(request,turn.clean,!!webSections.length);
     }
     const canContinue = request.options.canContinue;

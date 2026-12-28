@@ -149,6 +149,7 @@ function createChat({
     textRetry = null;
     job.reminder?.();
     if (job.local) return {ok:true, provider,...(job.replay?{imageOnly:true}:{})};
+    if(request.stats) request.stats.skillsUsed=!!request.skillsUsed;
     if(job.partial && request.skillsUsed && !request.stats?.outputLimit && !request.stats?.unmarkedEnd)
       store.skills?.finish(request.skills,reply);
     if(!saveOnly && job.partial) void require('../core/reply-review').check(store,brain,job.userItem,job.partial,job.context,provider).catch(()=>{});
@@ -179,7 +180,7 @@ function createChat({
   }
 
   async function turnTools(turn, subject, delivery) {
-    if (turn.capabilityQuestion) return [[],null];
+    if (turn.capabilityQuestion || turn.discussion) return [[],null];
     const provider = turn.drawRequested && checkedDrawingProvider(subject);
     const web = new AbortController();
     try {

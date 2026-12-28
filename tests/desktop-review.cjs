@@ -1034,21 +1034,25 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await js("showChildName('小满');$('input').value='今天的风很舒服';$('btn-send').click();true");
     await wait(()=>js("!sendBtn.disabled && !!$('prompt-size').dataset.compact"));
     const labels=['改名','小屋','记录','待办','成长','设置','画图','图片','文件','声音','记忆','送出'];
-    assert.deepEqual(await js("Array.from(document.querySelectorAll('header button,footer button'),b=>b.textContent.trim())"),labels);
+    assert.deepEqual(await js("Array.from(document.querySelectorAll('header nav button,footer button'),b=>b.textContent.trim())"),labels);
+    assert.equal(await js("$('prompt-size').getAttribute('aria-label')"),'查看本轮说明');
     for (const width of [348,425,426,464,476,490,526,710,760]) {
       w.setContentSize(width,560);
       await wait(()=>js('Math.abs(innerWidth-'+width+')<2'));
       const layout=await js(`(()=>{
-        const tools=Array.from(document.querySelectorAll('header button,footer button'));
+        const tools=Array.from(document.querySelectorAll('header nav button,footer button'));
+        const stats=$('prompt-size'),box=stats.getBoundingClientRect();
+        const reachable=innerWidth<=475 ? !box.width :
+          box.width>0 && box.right<=innerWidth && document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)===stats;
         const clipped=tools.filter(b=>{
           const r=b.getBoundingClientRect(),icon=b.querySelector('svg[aria-hidden="true"]');
           return !icon || !icon.getBBox().width || !b.title || b.scrollWidth>b.clientWidth+1 ||
             r.left<0 || r.right>innerWidth+1 || !b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
         });
         return {clipped:clipped.map(b=>b.id),name:$('child-name').clientWidth >= $('child-name').scrollWidth,
-          input:$('input').clientWidth>innerWidth*.6};
+          input:$('input').clientWidth>innerWidth*.6,reachable};
       })()`);
-      assert.deepEqual(layout,{clipped:[],name:true,input:true},String(width)+' '+JSON.stringify(layout));
+      assert.deepEqual(layout,{clipped:[],name:true,input:true,reachable:true},String(width)+' '+JSON.stringify(layout));
     }
     report.toolLayout=true;
     w.setContentSize(350,530);
@@ -1075,6 +1079,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
       return lastRequest.messages.filter(m=>m.role==='system').map(m=>m.content).join('\n');
     };
     const ordinary=await chat('周末想去山里走走');
+    assert.doesNotMatch(ordinary,/分章读书|月册|轮到它/);
     const before=calls.length;
     const overview=await chat('孩子，你知道自己有哪些功能吗？');
     await chat('你会给我画画吗？');
@@ -1104,6 +1109,28 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await chat('明天上午九点提醒我开窗');
     assert.ok(read('reminders.json').items.some(item=>item.text==='开窗'));
     report.directActions=true;
+    const totalBefore=calls.length;
+    const getDetails=async text=>{
+      await js("inputEl.value="+JSON.stringify(text)+";send()");
+      await js("$('prompt-size').click();true");
+      const info=await js("$('turn-detail').innerText");
+      assert.ok(await js("!$('turn-modal').classList.contains('hidden') && $('turn-detail').clientHeight>0"));
+      await js("$('turn-close').click();true");
+      return info;
+    };
+    const example=await getDetails('提醒我明天九点开会这句话怎么翻译成英文？');
+    assert.match(example,/讨论措辞/);
+    assert.match(example,/系统提示/);
+    assert.doesNotMatch(example,/开会|翻译|http|undefined/);
+    assert.equal(read('reminders.json').items.length,1);
+    assert.match(await getDetails('画只鸟是什么意思？'),/讨论措辞/);
+    assert.equal(pixelPrompts.length,1);
+    assert.equal(calls.length,totalBefore+2);
+    assert.match(await getDetails('十分钟后提醒我喝水'),/本机提醒/);
+    assert.equal(calls.length,totalBefore+2);
+    await js("$('btn-settings').click();$('turn-open').click();document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));true");
+    assert.ok(await js("$('turn-modal').classList.contains('hidden') && !$('settings-modal').classList.contains('hidden')"));
+    await js("$('btn-close-settings').click();true");
     await js("$('btn-settings').click();for(const id of ['set-web','set-image-enabled','set-image-vision']) $(id).checked=false;$('btn-save-settings').click();true");
     await wait(()=>js("$('settings-modal').classList.contains('hidden') && !settings.image.vision"));
     const off=await chat('现在你能做什么？');

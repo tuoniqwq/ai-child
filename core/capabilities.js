@@ -4,6 +4,7 @@ const {cfgOf:webConfig}=require('./web');
 const {localDateKey,inQuietHours,proactiveInterval}=require('./util');
 const {soundHint}=require('./system-sound');
 const comfort=require('./comfort');
+const {topicsFor}=require('./dialogue');
 
 // 只识别整句都在询问能力的情况。有具体画题、搜索词、附件或时间时走原来的执行路径。
 const overview=[
@@ -46,7 +47,7 @@ function attempts(cfg,limit,record,now,contact) {
   return '今日剩'+Math.max(0,limit-used)+'次尝试';
 }
 
-function capabilityLines(store,now,{question=false,text='',vision=false,proactive=false}={}) {
+function capabilityParts(store,now,{question=false,text='',vision=false,proactive=false,topics=topicsFor(text)}={}) {
   const s=store.settings || {}, e=store.emotion || {};
   const image=imageConfig(s.image), web=webConfig(s.web);
   const quiet=inQuietHours(s.quiet,now);
@@ -59,32 +60,36 @@ function capabilityLines(store,now,{question=false,text='',vision=false,proactiv
   const internet=web.enabled ? '联网已开' : '联网已关';
   const dirs=s.fileAccess;
   const named=!!(dirs?.enabled && dirs.allowedDirs?.length && dirs.autonomousDirs?.length);
-  const lines=[
+  const general=topics.includes('概览') || (question && !topics.length);
+  const relevant=key=>general || topics.includes(key);
+  const status=[
     '【当前能力】'+[draw,sight,internet,'主动联系'+contact,'日记'+(!s.diary?.enabled?'已关':paused('diary')?'暂停中':'已开')].join('、')+'。',
-    '可查本机时间、记忆与承诺、待办和一次性提醒。可读手选附件'+(named?'、按文件名查双重授权范围。':'，未配置点名读取。'),
-    '小屋有想做的事、小花盆、一起画、续聊便签、房间和生活手记。「成长」可看本地相册。',
-    '小屋的「故事」可以查成长和纠错、设多周目标、启动或暂停画画计划、重画旧作、挂画、收藏、设暗号、封存信、分章读书和导出月册。可问“你的长期目标是什么”。操作需在故事页完成，不能声称已替对方执行。'
+    '开关只表示许可。以本轮结果为准，没执行就别说已完成，没看到就别猜，也别凭旧对话断言功能损坏。'
   ];
+  if (question) status.push('仅询问能力，本轮没执行操作。只聊问到的事，笼统问时举两三个生活例子，不照念设置。');
+  const lines=[];
+  if (relevant('提醒') || relevant('约定')) lines.push('可查本机时间、记忆与承诺、待办和一次性提醒。');
+  if (relevant('文件')) lines.push('可读手选附件'+(named?'、按文件名查双重授权范围。':'，未配置点名读取。'));
+  if (relevant('小屋')) lines.push('小屋有想做的事、小花盆、一起画、续聊便签、房间和生活手记。「成长」可看本地相册。');
+  if (relevant('故事页')) lines.push('小屋的「故事」可以查成长和纠错、设多周目标、启动或暂停画画计划、重画旧作、挂画、收藏、设暗号、封存信、分章读书和导出月册。操作需在故事页完成。');
   const room=comfort.enabled(store,'room');
   const state=k=>comfort.enabled(store,k)?(comfort.canUse(store,k)?'开':'预算已用完'):'关';
   lines.push('小屋作息'+(room?'开':'关')+'，自动浇水'+(!store.autoWater?'关':room?'开':'待开启作息')+
     '，每日选家具'+(store.workshopRoom?.autoBuy?'开':'关')+'，兴趣'+state('interest')+'，深度记忆'+state('recall')+'。');
-  lines.push('主动画图'+(pixelPaused?'暂停中':attempts(image,image.maxPerDay,e.drawAutonomous,now,contact))+'，主动联网'+attempts(web,web.maxAutonomousPerDay,e.webAutonomous,now,contact)+'。');
-  if (proactive) return lines;
-  if (question) lines.push('仅询问能力，本轮没执行操作。只聊问到的事，笼统问时举两三个生活例子，不照念设置。');
-  lines.push('开关只表示许可。以本轮结果为准，不凭旧聊天声称已操作、看过内容或功能损坏。');
-  const general=/功能|能力|本事|技能|工具|会什么|能做什么|能干嘛/.test(text);
-  if(store.skills && (general || /技能本|连载|教你/.test(text)))
+  if (proactive || relevant('主动联系') || topics.includes('画作') || topics.includes('联网'))
+    lines.push('主动画图'+(pixelPaused?'暂停中':attempts(image,image.maxPerDay,e.drawAutonomous,now,contact))+'，主动联网'+attempts(web,web.maxAutonomousPerDay,e.webAutonomous,now,contact)+'。');
+  if (proactive) return {status,lines};
+  if(store.skills && relevant('技能'))
     lines.push('小屋的「技能本」可教新做法、导入文字、评价和暂停。说“教你一个技能：名称，做法”只生成草稿，需本人确认启用。问“你会哪些技能”能查进度。');
-  if (general || /主动|自己(?:画|上网)|找我聊天/.test(text)) {
+  if (relevant('主动联系')) {
     lines.push('主动联系最短间隔'+proactiveInterval(s)+'分钟，勿扰时不发，不保证到点就发。');
   }
-  if (/提醒|待办/.test(text)) lines.push('说“提醒我喝水”可先记待办再补时间。需保持运行，勿扰时延后。');
-  if (/文件|文档|pdf|word|excel|ppt/i.test(text)) {
+  if (topics.includes('提醒')) lines.push('说“提醒我喝水”可先记待办再补时间。时间或事项不清楚时追问，保存结果以待办和系统通知为准。需保持运行，勿扰时延后。');
+  if (topics.includes('文件')) {
     lines.push('点「文件」或拖入可预览文本、PDF和常见办公文档，送出才读正文。点名查找需同时授权允许读取和主动阅读。');
   }
-  if (web.enabled && /上网|联网|搜索/.test(text)) lines.push('可请求搜索或读公开网页，'+(web.allowedDomains.length?'有域名限制，':'')+'有本轮网页结果才能说查到。');
-  if (/看图|识图|画画|自己画|一起画|共创|你的画|你画的|重发|画作/.test(text)) {
+  if (web.enabled && topics.includes('联网')) lines.push('可请求搜索或读公开网页，'+(web.allowedDomains.length?'有域名限制，':'')+'有本轮网页结果才能说查到。');
+  if (topics.includes('画作')) {
     lines.push('说“重发最近一幅画”可在聊天中查看旧画，只有实际出现图片才算发出。');
     lines.push('点开原画可选「就这张画提问」，看图可单次授权。一起画可选像素画和区域，点「轮到它」，另存修改版。');
     if (image.enabled && image.vision && !paused('vision') && !paused('pixel') && comfort.canUse(store,'canvas')) lines.push('共创看图已开，可将整张画布交给看图服务。');
@@ -92,16 +97,21 @@ function capabilityLines(store,now,{question=false,text='',vision=false,proactiv
   if (/浇水|花盆|种花/.test(text)) lines.push('小花盆每天浇一次，可手动浇。房间自主生活'+
     (comfort.enabled(store,'room')?'已开':'已关')+'，自动浇水'+(store.autoWater?'已开':'已关')+'，两者都开启且程序运行时，7点至21点可自动浇。');
   if (general || /相册|生活手记|画画进度|做了什么|心愿/.test(text)) lines.push('可问今天的小屋活动、完成事项、兴趣或某幅画的进度，也能说“打开成长相册”或“打开生活手记”。只在本机翻记录，不凭标题猜画面或日记内容。');
-  if (general || /声音|听到|听见|屏幕|桌面|朗读|说话|麦克风/.test(text)) {
+  if (relevant('声音')) {
     lines.push('桌面小人'+(s.pet?.enabled?'已开':'已关')+'，系统朗读'+(s.voice?.enabled?'已开':'已关')+'。不能窥屏或听麦克风。');
-    lines.push((soundHint(store,now)?'现在只感知播放音量':'现在没有实时音量')+'。「声音」里录制8秒、试听确认后才可识别内容。');
+    lines.push((soundHint(store,now)?'现在只感知播放音量':'当前没有实时音量读数')+'。「声音」里录制8秒、试听确认后才可识别内容。');
   }
-  if ((question || general || /约定|承诺|记住|家具|主动联系/.test(text)) && comfort.canUse(store,'intent')) {
+  if ((question || relevant('约定') || topics.includes('小屋') || topics.includes('主动联系')) && comfort.canUse(store,'intent')) {
     const actions={reminder:'提醒改期或取消',memory:'记事',outreach:'暂停联系和留便签',promise:'记约定',room:'走动、浇水和买搬家具'};
     const enabled=Object.keys(actions).filter(key=>s.intent?.[key]);
     if (enabled.length) lines.push('聊天里可提议'+enabled.map(key=>actions[key]).join('、')+'，需等对方确认。');
   }
-  return lines;
+  return {status,lines};
 }
 
-module.exports={isCapabilityQuestion,capabilityLines};
+function capabilityLines(store,now,opts) {
+  const {status,lines}=capabilityParts(store,now,opts);
+  return [...status,...lines];
+}
+
+module.exports={isCapabilityQuestion,capabilityLines,capabilityParts};

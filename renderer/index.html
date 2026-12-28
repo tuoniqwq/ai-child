@@ -16,7 +16,7 @@
         <span id="status-dot" class="dot idle"></span>
         <span id="child-name">未取名</span>
       </div>
-      <span id="prompt-size" class="prompt-size"></span>
+      <button id="prompt-size" type="button" class="prompt-size" aria-label="查看本轮说明" aria-haspopup="dialog"></button>
     </div>
     <nav class="chat-nav" aria-label="聊天与管理">
       <button id="btn-rename" class="tool" title="给它取个名字">
@@ -371,6 +371,15 @@
     </div>
   </div>
 
+  <!-- 本轮说明 -->
+  <div id="turn-modal" class="modal hidden" role="dialog" aria-labelledby="turn-title" aria-modal="true">
+    <section class="modal-box">
+      <h2 id="turn-title">本轮说明</h2>
+      <div id="turn-detail"></div>
+      <p class="hint">只显示程序处理这条消息时的记录。关闭聊天窗口后不保留，不会再调用模型。</p>
+      <div class="actions"><button id="turn-close" type="button">关闭</button></div>
+    </section>
+  </div>
   <!-- 设置弹窗 -->
   <div id="settings-modal" class="modal hidden">
     <div class="modal-box">
@@ -444,6 +453,10 @@
       <div class="field-row">
         <label for="set-speech-preference">说话偏好</label>
         <input type="text" id="set-speech-preference" maxlength="120" placeholder="比如：像发微信，少问我问题" autocomplete="off">
+      </div>
+      <div class="field-row">
+        <label for="turn-open">提示词诊断</label>
+        <button type="button" class="mini" id="turn-open">查看本轮说明</button>
       </div>
       <div class="field-row">
         <label>每次发送的字数上限</label>

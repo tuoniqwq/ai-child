@@ -34,6 +34,7 @@
 !/renderer/*.css
 /tests/*
 !/tests/*.test.cjs
+!/tests/dialogue-cases.cjs
 !/tests/desktop-review.cjs
 !/tests/desktop-volume.cjs
 /assets/*

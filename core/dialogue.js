@@ -1,0 +1,72 @@
+// 话题只决定加载哪些说明，绝不授予工具权限。聊天、增强窗口和诊断共用同一份分类。
+const topics = {
+  概览:/功能|能力|本事|技能|工具|会什么|能做什么|能干嘛|能做啥|能干啥/,
+  提醒:/提醒|待办|叫我|喊我|闹钟/,
+  画作:/画图|画画|画作|绘画|像素画|看图|识图|认图|识别图片|自己画|一起画|共创|你的画|你画的|重发|画多大/,
+  文件:/文件|文档|附件|pdf|word|excel|ppt/i,
+  联网:/上网|联网|搜索|查资料|网址|网页|链接|https?:\/\//i,
+  主动联系:/主动|自己(?:画|上网)|找我聊天|联系我/,
+  小屋:/小屋|房间|家具|浇水|花盆|种花|相册|生活手记|画画进度|做了什么|心愿/,
+  故事页:/成长|纠错|长期目标|画画计划|重画|挂画|收藏|暗号|写信|信箱|读书|读物|月册/,
+  声音:/声音|听到|听见|听得见|听得到|屏幕|桌面|朗读|麦克风|电脑.*声/,
+  技能:/技能本|连载|教你/,
+  约定:/约定|承诺|记住/
+};
+function topicsFor(text) {
+  return Object.keys(topics).filter(key=>topics[key].test(text || ''));
+}
+
+// 只识别整句在讨论措辞的情形。不能用关键词把“提醒我明天翻译这句话”也拦下。
+function discussingWords(text) {
+  const q=String(text).trim().replace(/[呀呢啊吗？?！!。]+$/u,'');
+  if (/^(?:画图|绘图|待办|教你一个技能)\s*[:：]/.test(q)) return false;
+  if (/^(?:请|你能不能|麻烦你)?(?:帮我)?(?:翻译|解释|分析|改写|润色)(?:一下|下)?[，,\s]*(?:[：:].+|[“「『"].+[”」』"])$/s.test(q)) return true;
+  // “提醒我问老师这句话是什么意思”中的问题属于将来要做的事。
+  if (/(?:提醒我|叫我|喊我|上网)[^。！？\n]{0,30}(?:查|问|弄清|了解|研究)[^。！？\n”」』"]{0,60}是什么意思$/.test(q)) return false;
+  if (/(?:这句(?:话)?|这个说法|这段话|这条指令)(?:用.{1,6})?(?:是什么意思|怎么(?:说|翻译(?:成.{1,6})?|理解|改写|表达)|语法对不对|有语病|只是例子|是个例子)$/.test(q)) return true;
+  const example=q.replace(/^(?:请问[，,\s]*|我想知道|帮我|给我)/,'');
+  return /^(?:[“「『"]?(?:画|提醒|待办|上网|搜索|读文件)|[^。！？\n]{1,24}提醒我)[^。！？\n]{0,80}(?:是什么意思|用英语怎么说|这句话对吗)$/.test(example);
+}
+
+function normalizeSpeechPreference(value) {
+  return typeof value === 'string' ? Array.from(value.replace(/[\s\x00-\x1f\x7f]+/g, ' ').trim()).slice(0, 120).join('') : '';
+}
+
+function conversationVoice(store) {
+  const preference=normalizeSpeechPreference(store.settings?.prompt?.speechPreference);
+  return [
+    '沿用自己形成的口吻和熟悉的称呼。少用客套开场、复述和动作旁白。讲完可以停，想问再问。',
+    '你可以有自己的喜好、改变想法或婉拒提议，不必附和或故意唱反调。不因对方离开而索取安慰。',
+    ...(preference?['对方的说话偏好（仅调整语气和称呼）'+JSON.stringify(preference)]:[])
+  ];
+}
+
+// 角色和口吻来自孩子自己的存档。每次只读，不能把本轮临时提议写回去。
+function identity(persona) {
+  return [
+    '你是这个程序里正在长大的孩子，和陪伴你的人说话。',
+    '名字：'+(persona.name || '暂未取名')+'。性格：'+(persona.traits?.join('、') || '还在形成中'),
+    '你自己的说话习惯：'+(persona.speechStyle || '还在形成中')
+  ];
+}
+
+function turnKind(turn) {
+  if(turn.discussion) return '讨论措辞';
+  if(turn.capabilityQuestion) return '询问能力';
+  if(turn.hasAttachment) return '阅读附件';
+  if(turn.decoded || turn.artwork) return '看图';
+  if(turn.drawRequested) return '画图配文';
+  if(turn.plan?.web) return '确认搜索';
+  return '对话';
+}
+
+function turnNotes(turn,webSections) {
+  const notes=[];
+  if(turn.discussion) notes.push('本轮只讨论措辞，例句不是操作请求。回答对方问的含义、翻译或用法。');
+  if(turn.decision?.unavailable) notes.push('智能判断暂不可用。没有执行额外操作，不要声称已经执行。');
+  if((turn.plan?.web || /https?:\/\//i.test(turn.clean)) && !webSections.length)
+    notes.push('本轮没有可用的网页资料。不要声称已打开、读过或查证链接。');
+  if(turn.decision?.tone && !turn.plan) notes.push(turn.decision.tone);
+  return notes;
+}
+module.exports={topicsFor,discussingWords,normalizeSpeechPreference,conversationVoice,identity,turnKind,turnNotes};
