@@ -59,10 +59,10 @@ function createWeb({ store, brain, askBox, notifyNote }) {
   }
 
   // 读一篇正文；打不开就记日志跳过（门户站的 403 反爬很常见，不硬试、不重试）
-  async function tryRead(url, cfg, interactive, canContinue) {
+  async function tryRead(url, cfg, interactive, canContinue, confirmedOnce=false) {
     const host = hostOf(url);
     if (!host) return null;
-    if (!(await ensureDomain(host, interactive, canContinue))) {
+    if (!confirmedOnce && !(await ensureDomain(host, interactive, canContinue))) {
       console.log('[联网] 你不同意读 ' + host + '，跳过');
       return null;
     }
@@ -103,21 +103,39 @@ function createWeb({ store, brain, askBox, notifyNote }) {
     return pages;
   }
 
-  // 这句话要不要联网、要查什么：模型判断为主，写明了网址就按读页处理
+  // 只从用户原话取地址。贴网址不代表同意访问，已信任的站点也一样。
   async function webIntent(text, canContinue, signal) {
     if (deniesWeb(text)) return null;
+    const link=/https?:\/\/[^\s，。；！？、（）【】《》“”‘’"'<>]+/i.exec(text);
+    if(link) {
+      let url=link[0].replace(/[.,;!?]+$/,'');
+      // 英文括号也可能属于链接本身，例如词条名，只去掉外侧多余的右括号。
+      for(const [open,close] of [['(',')'],['[',']']]) {
+        let extra=url.split(close).length-url.split(open).length;
+        while(extra>0 && url.endsWith(close)) { url=url.slice(0,-1);extra--; }
+      }
+      const n=normalizeUrl(url);
+      if(!n.ok) { notifyNote('这个地址无法读取：'+n.reason); return null; }
+      const instruction=text.replace(link[0],'').trim();
+      const explicit=/(?:^|请|帮我|给我|麻烦你|你能不能|你可以|能否|，|,)\s*(?:去)?(?:读一下|读读|读取|打开|访问|浏览|看看|看一下|总结|概括|读一读)/.test(instruction);
+      if(!explicit) {
+        if(!canContinue()) return null;
+        const answer=await askBox({type:'question',title:'确认读取网页',message:'这次要打开 '+n.host+' 阅读网页吗？',
+          detail:n.url+'\n仅允许这一次，不会更改网站名单。',buttons:['这次读取','不读取'],defaultId:1,cancelId:1});
+        if(answer.response!==0 || !canContinue()) return null;
+      }
+      return {mode:'read',url:n.url,confirmedOnce:!explicit};
+    }
+    if(/https?:\/\//i.test(text)) return null;
     let intent = null;
     try {
-      const { reply } = await brain.chat([{ role: 'user', content: buildWebIntentPrompt(text) }], null, { canContinue, signal });
+      const { reply } = await brain.chat([{ role: 'user', content: buildWebIntentPrompt(text) }], null, { task:'chat',canContinue, signal });
       intent = Brain.extractJSON(reply);
     } catch (e) {
       console.log('[联网] 判断要不要查失败：' + e.message);
     }
-    if (!intent || typeof intent !== 'object') intent = {};
-    if (intent.need === true) return intent;
-    // 模型说不用查，但话里写着网址：还是把那个网页读了（这是明确的指令）
-    const m = String(text).match(/https?:\/\/[^\s）)】"']+/);
-    return m ? { mode: 'read', url: m[0] } : null;
+    if(intent?.need!==true || typeof intent.query!=='string' || !intent.query.trim() || intent.mode==='read') return null;
+    return {mode:'search',query:intent.query};
   }
 
   // 按意图去搜/去读，返回 { query, items, pages }
@@ -127,7 +145,7 @@ function createWeb({ store, brain, askBox, notifyNote }) {
       const n = normalizeUrl(String(intent.url));
       if (!n.ok) { notifyNote('它想读那个地址，但读不了：' + n.reason); return null; }
       notifyNote('它去读网页了：' + n.host);
-      const p = await tryRead(n.url, cfg, true, canContinue);
+      const p = await tryRead(n.url, cfg, true, canContinue,intent.confirmedOnce);
       if (!canContinue()) return null;
       if (!p) { notifyNote('那个网页没读成（对方不让抓，或打不开）'); return null; }
       return { query: '', items: [], pages: [p] };
@@ -212,10 +230,14 @@ function createWeb({ store, brain, askBox, notifyNote }) {
     if (gapH < 0.25) { console.log('[联网] 自己上网跳过：刚聊过（' + gapH.toFixed(1) + ' 小时内）'); return null; } // 刚聊过就不折腾
 
     const request = autonomousWebRequest = new AbortController();
-    const timeout = setTimeout(()=>request.abort(),20000);
-    const canContinue = () => (!planned || !!planned.active()) && !request.signal.aborted && !store.locked && store.settings.proactive &&
+    let timedOut=false;
+    const timeout = setTimeout(()=>{
+      if(!request.signal.aborted) { timedOut=true;request.abort(); }
+    },20000);
+    const allowed = () => (!planned || !!planned.active()) && !store.locked && store.settings.proactive &&
       store.settings.web.enabled && store.settings.web.autonomous && !inQuietHours(store.settings.quiet) &&
       store.emotion.lastInteraction === last;
+    const canContinue = () => !request.signal.aborted && allowed();
     const options = { ...cfg, signal: request.signal };
     let attempted=false;
     try {
@@ -243,7 +265,8 @@ function createWeb({ store, brain, askBox, notifyNote }) {
     } finally {
       clearTimeout(timeout);
       if (autonomousWebRequest === request) autonomousWebRequest = null;
-      if(attempted && planned?.active()) planned.finish(null);
+      // 聊天打断、进入勿扰或撤回授权时保留计划，已用次数和冷却仍有效。
+      if(attempted && planned && allowed() && (timedOut || !request.signal.aborted)) planned.finish(null);
     }
   }
 

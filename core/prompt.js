@@ -639,11 +639,11 @@ function buildWebIntentPrompt(text) {
     '',
     '【他说的话】' + String(text || '').slice(0, 500),
     '',
-    '如果是：把要查的东西提炼成一句搜索词（不超过 20 字，不要带"查一下"这类词）；如果他直接给了网址，就把网址原样给出。',
+    '如果要搜索，提炼一句公开搜索词，不超过 20 字，不带网址、隐私或“查一下”这类词。',
     '如果只是随口提到某个词、并不需要你现在去查，need 给 false。',
     '',
     '严格 JSON（不要多余文字）：',
-    '{"need": true或false, "mode": "search"或"read", "query": "搜索词", "url": "网址（没有就给空字符串）"}'
+    '{"need": true或false, "mode": "search", "query": "搜索词"}'
   ].join('\n');
 }
 

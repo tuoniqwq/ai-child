@@ -1857,16 +1857,39 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await sleep(150);
     assert.equal(calls.length,2);
     report.sharedArt=true;
-    const voice=await js(`(()=>{
+    const voice=await js(`(async()=>{
       const utterances=[];
       const before=settings.voice;
       settings.voice={enabled:true};
       const synth=window.speechSynthesis;
-      synth.getVoices=()=>[{}]; synth.cancel=()=>{}; synth.speak=u=>utterances.push(u.text);
-      speak('甲'.repeat(250)); settings.voice=before;
-      return utterances.map(text=>text.length);
+      const original=window.SpeechSynthesisUtterance;
+      const remote={lang:'zh-CN',localService:false},local={lang:'zh-CN',localService:true};
+      window.SpeechSynthesisUtterance=class {constructor(text){this.text=text;}};
+      synth.cancel=()=>{}; synth.speak=u=>utterances.push(u);
+      try {
+        synth.getVoices=()=>[remote,{lang:'en-US',localService:true}];
+        await speak('这句不能用网络语音');
+        const blocked=utterances.length===0;
+        synth.getVoices=()=>[];
+        const stale=speak('已被后一句替代');
+        const first=speak('第一句');
+        synth.dispatchEvent(new Event('voiceschanged'));
+        synth.getVoices=()=>[remote,local];
+        synth.dispatchEvent(new Event('voiceschanged'));
+        await Promise.all([stale,first]);
+        const loaded=utterances.splice(0).map(u=>u.text).join('')==='第一句';
+        speak('甲'.repeat(250));
+        const sizes=utterances.splice(0).map(u=>u.text.length);
+        const line='一。二。三。四。五。六。七！明早八点出门。';
+        speak(line);
+        return {sizes,blocked,loaded,complete:utterances.map(u=>u.text).join('')===line,
+          offline:utterances.every(u=>u.voice===local)};
+      } finally {
+        window.SpeechSynthesisUtterance=original;settings.voice=before;
+        delete synth.getVoices;delete synth.cancel;delete synth.speak;
+      }
     })()`);
-    assert.deepEqual(voice,[120,120,10]);
+    assert.deepEqual(voice,{sizes:[120,120,10],blocked:true,loaded:true,complete:true,offline:true});
     report.longVoice=true;
     const markdown=path.join(base,'export-chat.md');
     dialog.showSaveDialog=async()=>({canceled:false,filePath:markdown});
@@ -2183,6 +2206,18 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await wait(()=>petJs("!document.getElementById('pet-note').hidden"));
     assert.equal(await petJs("document.getElementById('pet-note-text').textContent"),'本机配文');
     assert.equal(read('workshop.json').topics[0].offered,true);
+    const memory=mod('memory').MemoryStore.prototype;
+    const saveEmotion=memory.saveEmotion;
+    try {
+      memory.saveEmotion=()=>{throw Error('模拟纸条无法保存');};
+      for(const action of ['open','later']) {
+        await petJs("document.getElementById('pet-note-error').hidden=true;document.getElementById('pet-note-"+action+"').click();true");
+        await wait(()=>petJs("!document.getElementById('pet-note-error').hidden"));
+        await petJs("loadAssets()");
+        assert.equal(await petJs("document.getElementById('pet-note').hidden"),false);
+        assert.equal(read('emotion.json').petNote.until,0);
+      }
+    } finally {memory.saveEmotion=saveEmotion;}
     await petJs("document.getElementById('pet-note-later').click();true");
     await wait(()=>petJs("document.getElementById('pet-note').hidden"));
     assert.equal(read('emotion.json').petNote.until,fixtureNow+30*60000);

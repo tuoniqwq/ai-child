@@ -26,6 +26,7 @@
 | 0.16.0 | 六个空间、家具摆放、兴趣角落、送礼、小游戏和布置相册 | [家具和寻路](core/house.js)、[存档](core/house-state.js)、[小屋测试](tests/house.test.cjs) |
 | 0.16.1 | 满房保护、逐项恢复、快捷换位、动作与画作、相册按需读取、游戏续玩 | [进度](core/room-games.js)、[小屋测试](tests/house.test.cjs)、[桌面测试](tests/desktop-review.cjs) |
 | 0.16.2 | 附件限制、信件与大归档导出、承诺容量、多时刻提醒、画稿独立重试、备份重试和连续改名 | [回归案例](tests/review-162.test.cjs)、[桌面测试](tests/desktop-review.cjs) |
+| 0.16.3 | 聊天服务商范围、访问网页确认、研究中断、连载前情、截断保护、离线朗读和桌宠纸条 | [回归案例](tests/review-163.test.cjs)、[读书与信件](tests/story.test.cjs)、[桌面测试](tests/desktop-review.cjs) |
 
 ## 第一次验证
 

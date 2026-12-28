@@ -56,6 +56,17 @@ function chapterExcerpt(reply) {
   return text.length<=480?text:text.slice(0,150)+'…'+text.slice(-320);
 }
 
+function requestsEpisode(text) {
+  // 开讲请求后面还可能跟着选题或结局要求。单纯评价故事不覆盖前情。
+  const query=text.trim().replace(/[。！？!?，,～~]+$/u,'');
+  if(/^睡前故事(?:吧|呀|啊)?$/.test(query)) return true;
+  return query.split(/[。！？!?，,；;]/u).some(part=>{
+    const line=part.trim();
+    if(/^(?:昨天|上次|之前|刚才)|(?:评价|建议|讨论|夸奖|提到|说过|说的|说要)/.test(line)) return false;
+    return /(?:讲(?:个|一个)?(?:小|睡前)?故事|(?:来|想听|要听|听)(?:个|一个)?睡前故事|续写睡前故事|接着讲)(?:吧|呀|啊|哦|吗|嘛|好不好|好吗|可以吗|行吗|给我听|下去|下一集|故事)*$/.test(line);
+  });
+}
+
 class SkillBook {
   constructor(store) {
     this.store=store;
@@ -188,7 +199,7 @@ class SkillBook {
       if(declined && (row.serial || row.id==='writing' && !otherWriting)) continue;
       const matches=row.keys.filter(k=>query.includes(k.toLowerCase()));
       const continuing=row.serial && followUp && row.chapter && chapterExcerpt(previous.content)===row.chapter;
-      if(row.serial && !accepted && !continuing && (!matches.length || skipEpisode.test(query) ||
+      if(row.serial && !accepted && !continuing && (!matches.length || !requestsEpisode(query) || skipEpisode.test(query) ||
          (matches.every(k=>k==='接着讲') && !/^(?:那|请|好呀|孩子|好|你|我们|再|继续|[，, ])*接着讲(?:吧|呀|哦|啊|下去|故事|下一集|[。！!～~？? ])*$/.test(query)))) continue;
       const score=row.serial?100:web && row.id==='web'?90:matches.length?
         Math.max(...matches.map(k=>k.length))+(row.fixed?0:25):0;

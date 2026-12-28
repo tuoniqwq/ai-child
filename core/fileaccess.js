@@ -162,7 +162,8 @@ async function readAttachment(filePath, cfg, { picked = false, limit = 8000 } = 
 }
 
 function localOnlyRequest(text) {
-  const line = String(text || '').normalize('NFKC').replace(/[\s\u200b-\u200d\ufeff]+/gu, '');
+  const line = String(text || '').normalize('NFKC').replace(/[\s\u200b-\u200d\ufeff]+/gu, '')
+    .replace(/能不能(?=(?:帮我|给我|替我|去|再|直接)*(?:上网|联网|查|搜|访问|打开|浏览))/gu,'能否');
   if (/(?:^|[，,。；;！!：:]|请|麻烦你?|帮我|务必)(?:你)?在(?:我的?|这台)?(?:本地|本机|电脑上)(?:处理|分析|查看|阅读|读取|打开|识别|总结)(?!过|了)/u.test(line)) return true;
   if (/(?:仅限|仅|只在|仅在|只用|只走)(?:本地|本机|离线)|(?:别|不|禁止|不要|请勿)(?:再)?(?:调用|请求|使用|用)(?:任何|外部|在线|云端)?(?:模型|AI|API)|(?:不要|别|禁止|不许|请勿)(?:联网|上网)/iu.test(line)) return true;
   // 将“限定范围”和“禁止动作”分开判断，修饰语不能吞掉明确的本地限制。

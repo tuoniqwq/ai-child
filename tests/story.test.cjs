@@ -90,6 +90,22 @@ test('回复复核需主动开启，只发本轮纯文字，只接受有效标�
   store.history.messages.push({role:'user',content:'继续'},{role:'assistant',content:'好'});
   assert.doesNotMatch(story.audit(store,now).join(''),/答偏/);
 });
+test('读书、写信及回信收到截断标记时不覆盖、不开新信、不增加阅读天数',async t=>{
+  const {store,home,change}=fixture(t);
+  change('goal',{op:'start',kind:'reading',target:7});
+  story.save(home,{...store.story,book:{name:'测试',pages:['本页'],notes:{0:'完整旧笔记'},page:0},
+    letters:[{id:'demo',author:'user',date:'2020-01-01',time:'2020-01-01T00:00:00Z',text:'你好',answer:'完整旧回信'}]});
+  const before=structuredClone(store.story);
+  let ipc;
+  const brain={isUsable:()=>true,chat:async (_,suffix,opts)=>{
+    opts.reportRequest?.({outputLimit:true});return {reply:'话只说到这'};
+  }};
+  register({store,workshop:home,brain,handleIPC:(_,fn)=>{ipc=fn;},askBox:()=>({response:1})});
+  for(const [action,value] of [['read',{page:0}],['answer',{id:'demo'}],['write',{date:'2099-01-01'}]]) {
+    await assert.rejects(ipc(null,action,value),/未完成|没说完|截断/);
+    assert.deepEqual(store.story,before);
+  }
+});
 test('读书只按确认携带前文笔记，等待模型不影响暂停，翻页后丢弃旧回复',async t=>{
   const {store,home,change}=fixture(t);
   change('plan',{subject:'燕子'});

@@ -1723,6 +1723,10 @@ $('btn-save-settings').addEventListener('click', async () => {
     const state = await window.child.getState('settings');
     const previousVision = visionGrantKey();
     settings = state.settings;
+    if(!settings.voice?.enabled) {
+      speechVersion++;
+      window.speechSynthesis?.cancel();
+    }
     // 这一次的授权只给勾选时显示的看图服务。改名等无关设置不影响它。
     if (previousVision !== visionGrantKey()) $('vision-once').checked = false;
     if (settings.lowMemory) { thumbCache.clear(); thumbBytes = 0; }
@@ -1745,7 +1749,31 @@ $('btn-save-settings').addEventListener('click', async () => {
 
 // ============ 朗读（系统自带语音，离线） ============
 
-function speak(text) {
+let speechVersion=0;
+function localVoice(synth) {
+  const voices=synth.getVoices().filter(v=>v.localService===true && /^(zh|cmn)(?:[-_]|$)/i.test(v.lang));
+  return voices.find(v=>/^zh[-_]CN$/i.test(v.lang)) || voices[0];
+}
+
+// Electron 首次枚举可能先返回空列表，甚至在真正加载前先发一次空通知。
+function waitForVoice(synth) {
+  return new Promise(resolve=>{
+    const finish=voice=>{
+      clearTimeout(timer);
+      synth.removeEventListener('voiceschanged',changed);
+      resolve(voice);
+    };
+    const changed=()=>{
+      const voice=localVoice(synth);
+      if(voice) finish(voice);
+    };
+    const timer=setTimeout(()=>finish(localVoice(synth)),1800);
+    synth.addEventListener('voiceschanged',changed);
+    changed();
+  });
+}
+
+async function speak(text) {
   const cfg = settings && settings.voice;
   if (!cfg || !cfg.enabled) return;
   if (!('speechSynthesis' in window)) return;
@@ -1753,31 +1781,38 @@ function speak(text) {
     .replace(/https?:\/\/\S+/g, '')      // 网址不念
     .replace(/[*_`#>【】\[\]]/g, '')
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 600);
+    .trim();
   if (!clean) return;
   try {
     const synth = window.speechSynthesis;
-    // 系统里一个语音引擎都没有时（实测这台机器 voices 长度 = 0），speak() 不会报错也不会出声，
-    // 用户只会觉得"朗读开关没用"。这里明说一次，不重复刷屏。
-    if (!synth.getVoices().length) {
+    // 不让系统默认语音代选在线服务。优先普通话，其次其他本地中文语音。
+    const version=++speechVersion;
+    const voice=localVoice(synth) || await waitForVoice(synth);
+    if(version!==speechVersion || !settings?.voice?.enabled) return;
+    if (!voice) {
       if (!speak.warned) {
         speak.warned = true;
-        addBubble('note', '朗读打开了，但这台电脑里没有可用的语音引擎（系统设置 → 时间和语言 → 语音，装一个中文语音包），现在出不了声。');
+        addBubble('note', '没有可用的本地中文语音，已跳过朗读。可在 Windows 设置 → 时间和语言 → 语音中安装中文语音包。');
       }
       return;
     }
-    // 每段最多 120 个字符，长句接着读，最多排队 6 段。
+    speak.warned=false;
     synth.cancel();
-    let queue = 0;
-    for (const piece of clean.split(/(?<=[。！？!?…])/).map(x => x.trim()).filter(Boolean)) {
-      for (const part of piece.match(/.{1,120}/gu) || []) {
-        const u = new SpeechSynthesisUtterance(part);
-        u.lang = 'zh-CN';
-        u.rate = Math.min(2, Math.max(0.5, Number(cfg.rate) || 1.05));
-        synth.speak(u);
-        if (++queue >= 6) return;
+    // 按字符而非句数限制长度，优先在标点处停顿，不截断短句密集的回复。
+    const chars=Array.from(clean.slice(0,1200)).slice(0,600);
+    for(let start=0;start<chars.length;) {
+      let end=Math.min(chars.length,start+120);
+      if(end<chars.length) {
+        for(let i=end-1;i>=start+99;i--) {
+          if(/[。！？!?…，,；;]/.test(chars[i])) { end=i+1;break; }
+        }
       }
+      const u=new SpeechSynthesisUtterance(chars.slice(start,end).join(''));
+      u.voice=voice;
+      u.lang=voice.lang;
+      u.rate=Math.min(2,Math.max(0.5,Number(cfg.rate)||1.05));
+      synth.speak(u);
+      start=end;
     }
   } catch (e) { /* 系统没装中文语音就静默 */ }
 }

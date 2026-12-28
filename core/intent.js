@@ -4,6 +4,7 @@ const {activityChanges}=require('./keepsakes');
 const {localDateKey,localMinute,localClockReading,localClockAnswer,parseDueDate} = require('./util');
 const {localOnlyRequest} = require('./fileaccess');
 const {deniesWeb} = require('./web');
+const {orderFor}=require('./provider-routing');
 const {describeRoom,roomViewFacts,furniturePrices,SLOTS} = require('./room');
 const kit=require('./house');
 const fileContext = require('./file-context');
@@ -64,15 +65,17 @@ function decode(reply,keys) {
 
 async function assess(store,brain,text) {
   if (!text || text.length>1500 || localOnlyRequest(text) || !comfort.enabled(store,'intent') || store.locked) return null;
-  const settings=store.settings, providerId=settings.active;
-  if (!brain.isUsable(providerId)) return null;
+  const settings=store.settings, active=settings.active;
+  // 判断会带上对话原文。只选聊天名单里的第一家可用服务，不另行转发。
+  const providerId=orderFor(settings,'chat').find(id=>brain.isUsable(id));
+  if (!providerId) return null;
   const keys=Object.keys(groups).filter(k=>settings.intent?.[k]===true &&
     (k!=='web' || (settings.web?.enabled && !deniesWeb(text))) &&
     (k!=='drawing' || settings.image?.enabled));
   if (!keys.length) return null;
   // 已经尝试统一判断的功能不再发旧版解析请求，避免超时或预算不足时再扣一次。
   const fallback={action:'chat',unavailable:true,keys};
-  const current=()=>!store.locked && settings===store.settings && settings.active===providerId &&
+  const current=()=>!store.locked && settings===store.settings && settings.active===active &&
     keys.every(k=>settings.intent[k]===true) && comfort.enabled(store,'intent');
   try {
     const now=new Date();

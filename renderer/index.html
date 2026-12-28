@@ -470,7 +470,7 @@
         <div class="comfort-actions"><button type="button" id="comfort-all" class="mini">全部开启</button><button type="button" id="comfort-none" class="mini">全部关闭</button><span id="comfort-status"></span></div>
         <details id="intent-group">
           <summary>智能意图判断 <span id="intent-status"></span></summary>
-          <p class="hint">本机没识别的普通文字，会把本句和最近 4 条简短对话交给当前对话服务判断，计入上面的预算。判断不附带图片、附件正文和文件回复。执行建议前会列出具体操作，请确认后再继续。</p>
+          <p class="hint">本机没识别的普通文字，会把本句和最近 4 条简短对话交给日常聊天名单中首个可用服务判断，计入上面的预算。判断不附带图片、附件正文和文件回复。执行建议前会列出具体操作，请确认后再继续。</p>
           <div class="comfort-actions"><button type="button" id="intent-all" class="mini">开启全部判断</button><button type="button" id="intent-none" class="mini">关闭全部判断</button></div>
           <label class="comfort-row"><span>提醒与待办<small>听懂委婉的提醒、改时间、取消和查看待办。</small></span><input type="checkbox" data-intent="reminder"></label>
           <label class="comfort-row"><span>画图<small>从前文补全画题。修改已有画作时打开「一起画」，由你选原图和区域。</small></span><input type="checkbox" data-intent="drawing"></label>
@@ -645,6 +645,7 @@
 
       <details class="group">
         <summary>上网</summary>
+        <p class="hint">单独贴网址时会先询问，即使这个网站之前获准访问。选择「这次读取」只对本次生效。明确说「不要打开」时会跳过网页读取。</p>
       <div class="field-row">
         <label>允许它上网（搜索 / 读网页）</label>
         <input type="checkbox" id="set-web">

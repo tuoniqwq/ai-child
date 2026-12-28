@@ -149,7 +149,8 @@ function createChat({
     textRetry = null;
     job.reminder?.();
     if (job.local) return {ok:true, provider,...(job.replay?{imageOnly:true}:{})};
-    if(job.partial && request.skillsUsed) store.skills?.finish(request.skills,reply);
+    if(job.partial && request.skillsUsed && !request.stats?.outputLimit && !request.stats?.unmarkedEnd)
+      store.skills?.finish(request.skills,reply);
     if(!saveOnly && job.partial) void require('../core/reply-review').check(store,brain,job.userItem,job.partial,job.context,provider).catch(()=>{});
     broadcastExpression(reply, job.context);
     maybeReflect();

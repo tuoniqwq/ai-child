@@ -482,9 +482,11 @@ class Brain {
         const {keep,nextTry} = this._shorterWindow(cfg,timed,systemSuffix,fitted,emptyRetry,opts.attachmentStart,id);
         console.log('[空回复] ' + this._label(id) + ' 没出声，改用最近 ' + keep + ' 条上下文再试');
         clearTimeout(timer);
+        const waitStarted=Date.now();
         await new Promise(resolve => setTimeout(resolve, 400));
         const retryOpts = opts.extra?.measureWindow && opts.basic
           ? {...opts,basic:{...opts.basic,messages:Brain._tailFor(opts.basic.messages,keep)}} : opts;
+        opts.onInternalRetry?.('流式响应为空',Date.now()-waitStarted);
         return this._request(id, Brain._tailFor(messages,keep), systemSuffix, stream, onDelta, retryOpts, retried, nextTry + 1);
       }
 
@@ -492,6 +494,7 @@ class Brain {
       if (truncated && !retried && reply.length < 15 && !flushing) {
         clearTimeout(timer);
         console.log('[流] ' + this._label(id) + ' 的回复被截断（只收到 ' + reply.length + ' 字且无结束标记），自动重试一次');
+        opts.onInternalRetry?.('短回复中断');
         return this._request(id, messages, systemSuffix, stream, onDelta, opts, true, emptyRetry);
       }
       if (truncated) throw new Error('这条回复没有收到结束标记，可能只收到了一部分');
@@ -536,9 +539,15 @@ class Brain {
         emitted = true;
         if (onDelta) onDelta(chunk);
       };
-      const row=this.health.entry(id),started=Date.now();
+      const row=this.health.entry(id);
+      let started=Date.now();
+      // 同一家内部的重试不经过服务商切换。结清上一轮，外层只统计最后一次。
+      const onInternalRetry=(reason,backoff=0)=>{
+        this.health.record(row,started+backoff,Error(reason));
+        started=Date.now();
+      };
       try {
-        const reply = await this._request(id, messages, suffix, stream, stream ? push : null, opts);
+        const reply = await this._request(id, messages, suffix, stream, stream ? push : null, {...opts,onInternalRetry});
         this.health.record(row,started);
         return { reply, provider: id };
       } catch (e) {

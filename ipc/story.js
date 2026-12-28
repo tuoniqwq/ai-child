@@ -72,7 +72,11 @@ function register({handleIPC,workshop:home,store,brain,showOpen,showSave,askBox,
       (!answer || (story.get(home).letters.includes(letter) && letter.date<=localDateKey(new Date())));
     if(!ok) return false;
     if(!allowed()) throw Error('设置或书页有变化，请重试');
-    const {reply}=await brain.chat([{role:'user',content:prompt}],null,{providerId,onlyPreferred:true,canContinue:allowed,extra:{key:'growth'},deadline:Date.now()+45000,outputLimit:460});
+    let truncated=false;
+    const {reply}=await brain.chat([{role:'user',content:prompt}],null,{providerId,onlyPreferred:true,canContinue:allowed,
+      extra:{key:'growth'},deadline:Date.now()+45000,outputLimit:460,
+      reportRequest:info=>{if(info.outputLimit) truncated=true;}});
+    if(truncated) throw Error('这次内容未完成，原有记录已保留，请重试。');
     if(!allowed() || !reply?.trim()) throw Error('没有收到有效内容，请重试');
     const latest=story.get(home);
     if(answer) story.save(home,{...latest,letters:latest.letters.map(t=>t===letter?{...t,answer:reply.trim().slice(0,1000)}:t)});

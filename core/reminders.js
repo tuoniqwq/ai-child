@@ -29,7 +29,7 @@ function buildParsePrompt(text, now) {
 // 解析一句话 → { text, dueAt } 或 null
 async function parseReminder(brain, text, now = new Date()) {
   if (!looksLikeReminder(text)) return null;
-  const { reply } = await brain.chat([{ role: 'user', content: buildParsePrompt(text, now) }]);
+  const { reply } = await brain.chat([{ role: 'user', content: buildParsePrompt(text, now) }],null,{task:'chat'});
   let r;
   try { r = Brain.extractJSON(reply); } catch (e) { return null; }
   if (!r || r.isReminder !== true) return null;

@@ -9,6 +9,7 @@ function showPaper(note) {
   const text = note?.id ? note.text : '';
   if (paperId === (note?.id || '') && paperText.textContent === text && paper.hidden === !note?.id) return;
   paperRevision++;
+  document.getElementById('pet-note-error').hidden=true;
   paperId = note?.id || '';
   paperText.textContent = text;
   paper.hidden = !paperId;
@@ -21,7 +22,9 @@ for (const action of ['open','later']) {
     try {
       const note = await window.child.petNoteAction(action, paperId);
       if (revision === paperRevision) showPaper(note);
-    } catch { /* 下一次有消息或轮询时会重读纸条。 */ }
+    } catch {
+      if(revision===paperRevision) document.getElementById('pet-note-error').hidden=false;
+    }
   });
 }
 window.child.onPetNote(showPaper);

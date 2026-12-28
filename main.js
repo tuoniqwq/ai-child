@@ -344,8 +344,8 @@ function emitExpression(key) {
 }
 
 // API 模式：一次很短的非流式请求（不占用聊天流，避免干扰回复）
-async function apiExpression(text) {
-  const { reply } = await brain.chat([{ role: 'user', content: EXPR_PROMPT + String(text).slice(0, 300) }]);
+async function apiExpression(text,task='chat') {
+  const { reply } = await brain.chat([{ role: 'user', content: EXPR_PROMPT + String(text).slice(0, 300) }],null,{task});
   return expressionFromToken(reply);
 }
 
@@ -356,9 +356,9 @@ function broadcastExpression(text, context) {
   const quick = expressionForText(text);
   if (quick) emitExpression(quick);
   const seq = ++exprSeq;
-  // 表情服务有自己的备用模型。含文件或图片的对话只在本地判断表情。
+  // 表情沿用原任务的服务商名单。含文件或图片的对话只在本地判断表情。
   if (context?.hasAttachment || context?.decoded || context?.artwork || mode !== 'api') return;
-  apiExpression(text).then((key) => {
+  apiExpression(text,context?.expressionTask).then((key) => {
     if (seq !== exprSeq) return; // 期间又来了更新的回复，旧结果作废
     if (key && key !== quick) emitExpression(key);
   }).catch((e) => console.log('[表情] 模型判断失败，沿用关键词结果：' + e.message));
@@ -937,20 +937,25 @@ function registerPetIPC() {
   handleIPC('pet-note-action', (_e, action, id) => {
     const note = visiblePetNote();
     if (!note || note.id !== id) return note;
-    if (action === 'later') {
-      store.emotion.petNote.until = Date.now() + PET_SNOOZE_MS;
-    } else if (action === 'open') {
+    if(action!=='later' && action!=='open') return note;
+    store._withRollback(['emotion'],()=>{
+      const e=store.emotion;
+      if(action==='later') e.petNote={...e.petNote,until:Date.now()+PET_SNOOZE_MS};
+      else {
+        if(e.petNoteNext) e.petNote=e.petNoteNext;
+        else delete e.petNote;
+        delete e.petNoteNext;
+      }
+      store.saveEmotion();
+    });
+    if (action === 'open') {
       pendingPaperFocus = note;
       showWindow();
       if (win && !win.isDestroyed() && !win.webContents.isLoadingMainFrame()) {
         win.webContents.send('child-paper-focus', note);
         pendingPaperFocus = null;
       }
-      if (store.emotion.petNoteNext) store.emotion.petNote = store.emotion.petNoteNext;
-      else delete store.emotion.petNote;
-      delete store.emotion.petNoteNext;
-    } else return note;
-    store.saveEmotion();
+    }
     syncPetNote();
     return visiblePetNote();
   });
@@ -1277,7 +1282,7 @@ app.whenReady().then(() => {
       catch (err) { console.log('[画图] 聊天已保存，待发队列稍后同步：' + err.message); }
     }
     if (drawn?.pixel) emitExpression(expressionForText(msg));
-    else broadcastExpression(msg, {hasAttachment:cue?.type === 'file'});
+    else broadcastExpression(msg, {hasAttachment:cue?.type === 'file',expressionTask:'proactive'});
     pushTextOrQueue(item, store.persona.name || '你的孩子');
     rememberPetNote(item);
     if(drawn && store.story?.pet!==false && petWin && !petWin.isDestroyed()) {
