@@ -82,7 +82,8 @@ function interpret(store,options,result,changes,now,finished=now) {
   const {fields,choices}=options;
   const next=enabled(store,'outreach') && choices.includes(result?.next) ? result.next : undefined;
   // 梦境、空结果和资料中的单独指令不能充当新经历。
-  const grounded=['thought','interest','growth','mood'].some(k=>changes[k]?.text);
+  const grounded=['thought','interest','growth','mood'].some(k=>changes[k]?.text) ||
+    (canUse(store,'growth') && Object.hasOwn(changes,'pursuit'));
   if(!grounded) return next==='quiet' || next==='sketch'?'quiet':undefined;
   if(fields.focus && enabled(store,'room') && result.focus==='release') changes.focus=null;
   // 翻一页不会改变已有家具偏好，也不把这本纪念册当作用户导入的书。
@@ -96,8 +97,10 @@ function interpret(store,options,result,changes,now,finished=now) {
     if(fields.place && store.story?.arrange && SLOTS.includes(result.place))
       changes.focus.place=result.place;
   }
-  if(fields.feeling && changes.mood && typeof result.feeling==='string' && /^[\p{Script=Han}]{2,6}$/u.test(result.feeling))
-    changes.mood.feeling=result.feeling;
+  if(fields.feeling && changes.mood) {
+    const feeling=require('./inner-life').label(result.feeling);
+    if(feeling) changes.mood.feeling=feeling;
+  }
   return next;
 }
 

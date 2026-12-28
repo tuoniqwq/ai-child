@@ -237,3 +237,185 @@ test('独处等待中来了新反思，旧感受让位，其他记录照常保�
   assert.equal(s.emotion.life.mood,undefined);
   assert.equal(s.emotion.life.thought.text,'想试试水彩');
 });
+
+test('用户更正时旧反思整体作废，不推进计数、不保存旧档案',async t=>{
+  const s=enabled(t);
+  const count=s.emotion.reflectedCount;
+  await reflect(s,{chat:async()=>{
+    s.emotion.totalMessages++;
+    s.history.messages.push({role:'user',content:'刚刚打错了',time:fixed.toISOString()});
+    return {reply:JSON.stringify({newMemories:[{content:'旧说法'}],profileNotes:['旧档案'],traitsAdded:['固执'],mood:'开心'})};
+  }},()=>{});
+  assert.equal(s.memory.facts.length,0);
+  assert.deepEqual(s.profile.notes,[]);
+  assert.equal(s.emotion.reflectedCount,count);
+  assert.equal(s.emotion.life?.traitNotes,undefined);
+});
+test('反思不能重建取消的画，后来明确重新答应且有新原话才行',async t=>{
+  const s=enabled(t),{stopDrawingWish}=require('../core/proactive');
+  const p={text:'画一只小鸟',by:'child',dueAt:after(5).toISOString(),quote:'我答应画一只小鸟'};
+  s.history.messages=[{role:'assistant',content:p.quote,time:after(-3).toISOString()},
+    {role:'user',content:'不用画小鸟了',time:after(-2).toISOString()}];
+  s.addPromises([p],after(-3));
+  assert.ok(stopDrawingWish(s,'不用画小鸟了',null,after(-2)));
+  await review(s,{pendingPromises:[p,{...p,quote:''}]});
+  assert.equal(s.promises.items.length,1);
+  s.history.messages.push({role:'assistant',content:'这次我重新答应画一只小鸟',time:after(-1).toISOString()});
+  s.emotion.totalMessages++;
+  await review(s,{pendingPromises:[{...p,quote:'这次我重新答应画一只小鸟'}]});
+  assert.equal(s.promises.items.length,2);
+  assert.equal(s.promises.items.at(-1).saidAt,after(-1).toISOString());
+});
+test('主动消息生成期间完成待办，不再发出旧提醒',async t=>{
+  const s=enabled(t),sent=[];
+  s.emotion.lastInteraction=after(-12).toISOString();
+  const item=s.addReminder({text:'浇花',dueAt:after(-1).toISOString()});
+  let asked=0;
+  const loop=require('../core/proactive').startProactive(s,{hasUsable:()=>true,chat:async()=>{
+    asked++;s.markReminderDone(item.id);return {reply:'记得浇花呀'};
+  }},message=>sent.push(message),()=>{});
+  try {await loop.tickNow();} finally {loop.stop();}
+  assert.equal(asked,1);assert.deepEqual(sent,[]);
+});
+test('主动选题不能把个人资料、路径、密钥或截断的回复交给搜索引擎',async t=>{
+  const s=enabled(t),requests=[];
+  s.settings.web={enabled:true,autonomous:true,maxAutonomousPerDay:5};
+  s.memory.facts=[{content:'地址 test@example.invalid'}];
+  const web=require('../core/web');
+  t.mock.method(web,'searchWeb',async query=>{requests.push(query);return {ok:false,reason:'模拟'};});
+  const modulePath=require.resolve('../ipc/web');
+  const cached=require.cache[modulePath];
+  delete require.cache[modulePath];
+  t.after(()=>{delete require.cache[modulePath];if(cached)require.cache[modulePath]=cached;});
+  const {createWeb}=require('../ipc/web');
+  for(const query of ['test@example.invalid','13912345678','C:\\Users\\test','sk-abcdefghijklmnopqrst','候鸟迁徙','燕子怎样筑巢']) {
+    delete s.emotion.lastWebTry;delete s.emotion.webAutonomous;
+    const api=createWeb({store:s,notifyNote:()=>{},brain:{chat:async(rows,_,opts)=>{
+      assert.doesNotMatch(rows[0].content,/test@example/);
+      if(query==='候鸟迁徙')opts.reportRequest?.({outputLimit:true});
+      return {reply:JSON.stringify({need:true,query})};
+    }}});
+    await api.tryAutonomousWeb(fixed);
+  }
+  assert.deepEqual(requests,['燕子怎样筑巢']);
+});
+test('仅本机或旧原话不能确认口吻，普通反思只保存一次情绪',async t=>{
+  const s=enabled(t);
+  await review(s,{speechStyle:'句尾带呀'});
+  t.mock.timers.setTime(+after(25));
+  s.history.messages.push({role:'user',content:'只在本机查询',time:after(24).toISOString(),localOnly:true});
+  s.emotion.totalMessages++;
+  const save=t.mock.method(s,'saveEmotion');
+  await review(s,{speechStyle:'句尾带呀'});
+  assert.equal(s.persona.speechStyle,'说话简短');
+  assert.equal(save.mock.callCount(),1);
+  s.history.messages.push({role:'user',content:'我们再聊聊',time:after(25).toISOString()});
+  s.emotion.totalMessages++;
+  await review(s,{speechStyle:'句尾带呀'});
+  assert.equal(s.persona.speechStyle,'句尾带呀');
+});
+
+test('分别提醒按顺序一一配对，同一件事能提醒两次，完全重复的分句只留一次',t=>{
+  const s=enabled(t);
+  const {localReminder}=require('../core/reminder-time');
+  const {pairedTasks}=require('../core/chat-commands').createChatCommands(s);
+  for(const q of ['提醒我明天八点和九点分别喝水和吃饭','明天早上八点和九点分别提醒我喝水和吃饭'])
+    assert.deepEqual(localReminder(q,fixed).items.map(i=>[i.text,new Date(i.dueAt).getHours()]),[['喝水',8],['吃饭',9]]);
+  assert.deepEqual(localReminder('明早八点和九点分别提醒我喝水',fixed).items.map(i=>i.text),['喝水','喝水']);
+  assert.match(localReminder('明早八点和九点分别提醒我喝水、吃饭、吃药',fixed).error,/没有保存/);
+  for(const activity of ['去和平公园','跟进工作','和家人通话'])
+    assert.deepEqual(localReminder('明早八点和九点分别提醒我'+activity,fixed).items.map(i=>i.text),[activity,activity]);
+  const item=pairedTasks('明早八点提醒我浇花，明早八点提醒我浇花').timed;
+  assert.equal(item.text,'浇花');assert.equal(item.items,undefined);
+});
+test('情绪淡去后不复活，拒绝或找不到依据不让感受升级，表情识别否定',async t=>{
+  const s=enabled(t),avatar=require('../core/avatar');
+  await review(s,{mood:'惊讶',impact:'短暂'});
+  assert.equal(avatar.expressionForMood(inner.current(s,after(2))),'idle');
+  for(const h of [8,9,20,48]) assert.equal(inner.current(s,after(h)),'平静');
+  s.settings.comfort.flags.mood=false;
+  assert.equal(inner.current(s,after(9)),'平静');
+  s.settings.comfort.flags.mood=true;
+  const row=s.history.messages[0];
+  for(const moodQuote of ['今天不想画画','找不到的原话'])
+    assert.equal(inner.detail({impact:'较深',moodQuote},[row],fixed).level,'普通');
+  const detail=inner.detail({impact:'较深',moodQuote:'终于做成了'},[{...row,content:'我们终于做成了'}],fixed);
+  inner.observe(s,'高兴',fixed,detail);
+  assert.match(inner.current(s,after(60)),/渐渐平复/);
+  assert.equal(inner.current(s,after(72)),'平静');
+  assert.equal(avatar.expressionForText('我现在不困了'),null);
+  assert.equal(avatar.expressionForMood('不开心'),'sad');
+  assert.equal(avatar.expressionForText('我不高兴'),'sad');
+});
+test('小窗口仍有原话与感受字段，增强不足退回基础反思，不采纳额外感受',async t=>{
+  const s=enabled(t),{buildReflectPrompt}=require('../core/prompt');
+  const compact=buildReflectPrompt(s,fixed,850);
+  assert.equal(compact.match(/"quote"/g).length,2);
+  for(const field of ['alsoFeeling','moodQuote','impact']) assert.ok(compact.includes(field));
+  await reflect(s,{chat:async(rows,_,opts)=>{
+    assert.ok(opts.extra.tokens>0);
+    assert.doesNotMatch(opts.basic.messages[0].content,/alsoFeeling|moodQuote|impact/);
+    opts.basic.options.onFitted();
+    return {reply:JSON.stringify({mood:'高兴',alsoFeeling:'紧张'})};
+  }},()=>{});
+  assert.equal(inner.current(s),'高兴');
+  Object.assign(s.settings.comfort,{limited:true,budget:1});
+  assert.doesNotMatch(buildReflectPrompt(s,fixed,850),/alsoFeeling|moodQuote|impact/);
+});
+test('基础聊天不含额外感受与打算，增强裁剪后等长也检查预算',t=>{
+  const s=enabled(t),comfort=require('../core/comfort'),{chatExtras}=require('../core/prompt');
+  inner.observe(s,'高兴',fixed,{alsoFeeling:'期待'});
+  s.emotion.life.pursuit={text:'想慢慢学画星星',why:'想看星星',time:fixed.toISOString()};
+  const text='你的心情和打算呢',keys=new Set();
+  assert.doesNotMatch(buildSystemPrompt(s,text,{basic:true}),/期待|慢慢学画/);
+  assert.match(chatExtras(s,text,fixed,keys).join(''),/慢慢学画/);
+  assert.deepEqual([...keys].sort(),['growth','mood']);
+  Object.assign(s.settings.comfort,{limited:true,budget:1});
+  const opts={extra:{key:'growth',usedKeys:[...keys],minimum:25,measureWindow:true}},body={messages:[]};
+  assert.throws(()=>comfort.prepare(s,opts,body,body),{extraUnavailable:true});
+  s.settings.comfort.budget=100;
+  comfort.prepare(s,opts,body,body);
+  assert.equal(comfort.spent(s),25);
+});
+test('回顾只使用确实出现的活动编号，不传书名正文，不复用旧活动，允许暂时放下',t=>{
+  const s=enabled(t),fields={},notes=[],changes={};
+  s.emotion.life={pursuit:{text:'读故事',why:'想看看结尾',time:after(-4).toISOString()}};
+  s.story={book:{name:'私人书名',notes:{0:'私人笔记'},lastNoteAt:after(-1).toISOString()}};
+  inner.agenda(s,['growth'],fixed,fields,notes);
+  assert.match(notes.join(''),/共读笔记/);
+  assert.doesNotMatch(JSON.stringify([notes,fields]),/私人|reviewEvents/);
+  for(const event of ['2',['1'],null]) inner.decide(s,fields,{event,review:'无效'},changes,fixed);
+  assert.deepEqual(changes,{});
+  const result={event:'1',review:'想试着改写结尾',direction:'继续',step:'写个开头',motive:'好奇'};
+  delete s.story.book.lastNoteAt;
+  inner.decide(s,fields,{event:'1',review:'失效'},changes,fixed);
+  assert.deepEqual(changes,{});
+  s.story.book.lastNoteAt=after(-1).toISOString();
+  inner.decide(s,fields,result,changes,fixed);
+  Object.assign(s.emotion.life,changes);
+  assert.match(inner.view(s).ideas.join(''),/想试着改写结尾/);
+  const again={};
+  inner.agenda(s,['growth'],after(2),again,[]);
+  assert.equal(again.event,undefined);
+  const local=require('../core/chat-commands').createChatCommands(s);
+  assert.match(local.localAnswer('你的长期目标是什么').localReply,/想试着改写结尾/);
+  s.story.goal={kind:'reading',target:7,days:[]};
+  assert.match(local.localAnswer('长期目标').localReply,/读故事[\s\S]*一起读书/);
+  inner.decide(s,again,{direction:'放下',motive:'想停一下'},changes,after(2));
+  assert.equal(changes.pursuit,null);
+  assert.equal(changes.pastPursuits[0].reviews.length,1);
+  const agency=require('../core/agency'),options=agency.questions(s,['growth'],after(2));
+  assert.equal(agency.interpret(s,options,{focus:'walk',next:'web'},changes,after(2)),undefined);
+  assert.equal(changes.focus.id,'walk');
+});
+test('留给孩子几个可选择的方向，剔除最近已分享的画，不把原文传给画图服务',t=>{
+  const s=enabled(t),time=after(-2).toISOString();
+  s.emotion.life={interest:{time,text:'植物 私人资料'},question:{time,text:'候鸟 私人问题',follow:true},
+    pursuit:{time,text:'星空 私人方向',why:'私人原因'}};
+  const choices=inspiration(s,fixed,true);
+  assert.match(choices,/小鸟.*嫩叶.*星星/);
+  assert.doesNotMatch(choices,/私人/);
+  s.history.messages.push({time,role:'assistant',image:'图片/画-模拟.png',drawingSubject:'小鸟'});
+  assert.doesNotMatch(inspiration(s,fixed,true),/小鸟/);
+  assert.match(inspiration(s,fixed,true),/嫩叶/);
+});

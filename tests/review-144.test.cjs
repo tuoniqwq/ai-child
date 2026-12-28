@@ -85,3 +85,19 @@ test('刚过起床时间，五分钟前的小屋打盹只能当作回顾',t=>{
   assert.match(ask('你现在在房间里干嘛？').localReply,/05:57.*打盹/);
   assert.match(lines(store,wake).join(''),/05:57.*打盹/);
 });
+
+test('投递第一条时第二条刚好到点，不会漏排到下一分钟',t=>{
+  const start=Date.parse('2026-12-26T06:30:00Z');
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:start});
+  const store={settings:{quiet:{enabled:false}},reminders:{items:[0,5].map(id=>({id,dueAt:new Date(start+id).toISOString()}))},saveReminders(){}};
+  const calls=[];
+  const stop=startReminderLoop(store,item=>{
+    calls.push(item.id);
+    if(item.id===0) t.mock.timers.setTime(start+10);
+  },()=>{});
+  try {
+    stop.checkNow();
+    t.mock.timers.tick(2);
+    assert.deepEqual(calls,[0,5]);
+  } finally { stop(); }
+});

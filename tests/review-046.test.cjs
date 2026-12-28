@@ -130,12 +130,15 @@ test('小窗口的反思和主动联网保留输出规则',t=>{
   const s=fixture(t);
   s.settings.providers=[{id:'a',contextTokens:1000}];s.settings.active='a';
   s.history.messages=Array.from({length:30},()=>({role:'user',time:new Date().toISOString(),content:'附件《样本.txt》\n'+'长'.repeat(1500)}));
-  s.memory.facts=Array.from({length:8},()=>({content:'长'.repeat(140)}));
+  s.history.messages.push({role:'user',time:new Date().toISOString(),content:'窗台上有只麻雀'});
+  s.memory.facts=Array.from({length:8},()=>({content:'私密档案'+'长'.repeat(140)}));
   for(const [fn,field] of [[buildReflectPrompt,'pendingPromises'],[buildWebTopicPrompt,'query']]) {
     const prompt=fn(s);
     assert.ok(estimateTokens(prompt)<850);
     const result=new Brain(s)._trimToContext({contextTokens:1000},[{role:'user',content:prompt}]);
-    assert.ok(result[0].content.includes(field));assert.ok(result[0].content.includes('长'));
+    assert.ok(result[0].content.includes(field));
+    if(fn===buildWebTopicPrompt) assert.doesNotMatch(result[0].content,/私密档案|窗台上有只麻雀|长{3}/);
+    else assert.match(result[0].content,/窗台上有只麻雀/);
   }
   const facts=Array.from({length:20},(_,i)=>({content:'桂花'+i}));
   assert.deepEqual(recallFacts(facts,'桂花',5),facts.slice(0,5));

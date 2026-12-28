@@ -607,7 +607,7 @@ class Brain {
   // 便捷方法：带完整系统提示词的一轮
   async talk(systemSuffix) {
     const now=new Date(), requestOptions={task:'chat'};
-    const {messages} = this.store._chatWindow(buildSystemPrompt(this.store,'',{now,requestOptions}),now,null);
+    const {messages} = this.store._chatWindow(buildSystemPrompt(this.store,'',{now,requestOptions,basic:true}),now,null);
     return this.chat(messages, systemSuffix, requestOptions);
   }
 

@@ -2,7 +2,7 @@
 
 const {backgroundRows} = require('./file-context');
 const { Brain } = require('./brain');
-const { buildReflectPrompt, buildSummaryPrompt, backgroundPromptBudget, fitBackgroundHistory } = require('./prompt');
+const { reflectionExtras, buildReflectPrompt, buildSummaryPrompt, backgroundPromptBudget, fitBackgroundHistory } = require('./prompt');
 const { estimateTokens } = require('./util');
 
 // 四个数字放一起，省得再出现"判断用 1200、落盘用 600 却没人说得清"：
@@ -24,27 +24,76 @@ async function completeSummary(brain, content, canContinue) {
   return reply;
 }
 
+// 关闭过的约定不能凭旧摘要复活。再次约定时要能定位到关闭之后的新原话。
+function reflectedPromises(store,items,rows,now) {
+  const {subjectKey}=require('./image');
+  const {drawingSubject}=require('./proactive');
+  const stops=Array.isArray(store.emotion.drawingStops)?store.emotion.drawingStops:[];
+  return items.flatMap(item=>{
+    if(typeof item?.text!=='string') return [];
+    const text=item.text.trim().slice(0,100);
+    if(!text) return [];
+    const role=item.by==='user'?'user':'assistant';
+    const key=role==='assistant'?subjectKey(drawingSubject(text,true)):'';
+    const closed=store.promises.items.filter(p=>(p.done || p.cancelledAt || p.expiredAt) &&
+      (p.by==='user')===(role==='user') && (p.text===text || (key && subjectKey(drawingSubject(p.text,true))===key)));
+    const stop=key && stops.findLast(s=>s?.key===key && !s.until);
+    const quote=typeof item.quote==='string'?item.quote.trim():'';
+    const matches=quote.length>=4 && quote.length<=100 ? rows.filter(m=>m.role===role && !m.localOnly &&
+      typeof m.content==='string' && !m.fileOrigin && !m.image && !Number.isInteger(m.textLength) && !m.content.includes('附件《') &&
+      m.content.includes(quote) && Date.parse(m.time)<=+now) : [];
+    const source=matches.length===1?matches[0]:null;
+    if(stop || closed.length) {
+      const cutoff=Math.max(Number(stop?.before)||0,...closed.map(p=>Date.parse(p.cancelledAt || p.expiredAt || p.finishedAt || p.saidAt)||0));
+      if(!source || Date.parse(source.time)<=cutoff || !store.emotion.totalMessages ||
+        !/答应|约好|说好|我会|我一定|保证|承诺/.test(quote) || /没答应|不答应|取消|不再|不会|不保证|没有答应|[？?]/.test(quote) ||
+        !(key?subjectKey(quote).includes(key):quote.includes(text))) return [];
+    }
+    return [{text,by:item.by,dueAt:item.dueAt,sourceTime:source?.time}];
+  });
+}
+
 async function reflect(store, brain, log = console.log) {
   const canContinue = () => !store.locked;
   if (!canContinue()) return null;
   // 1) 让孩子自己写反思 JSON
   const nowForPrompt = new Date();
-  const fitBackground = budget => buildReflectPrompt(store, nowForPrompt, budget);
+  const extras=reflectionExtras(store);
+  const fitBackground = budget => buildReflectPrompt(store, nowForPrompt, budget,extras);
+  const basicFit = budget => buildReflectPrompt(store, nowForPrompt, budget,[]);
   const continuity=require("./continuity");
   const evidence=continuity.evidenceRows(store);
+  const rows=backgroundRows(store.history.messages,30);
+  const lastInteraction=store.emotion.lastInteraction;
+  const lastUser=store.history.messages.findLast(m=>m.role==='user');
+  const reviewed=store.emotion.reflectedCount;
+  const facts=store.memory.facts;
+  const persona=store.persona;
+  const name=persona.name;
   const previousMoodAt=store.emotion.moodAt;
   const {speechStyle,selfNote}=store.persona;
-  const withFeelings=require('./comfort').canUse(store,'mood');
+  let withFeelings=extras.includes('mood');
   const prompt = fitBackground();
   const messageCount = store.emotion.totalMessages;
   const messages = [{ role: 'user', content: prompt }];
   let truncated = false;
+  // 只预留增强字段的估算增量，预算不足时仍可整理基础记忆。
+  const optional=extras.length ? {
+    extra:{key:extras[0],usedKeys:extras,tokens:160*extras.length},
+    basic:{messages:[{role:'user',content:basicFit()}],options:{fitBackground:basicFit,onFitted:()=>{withFeelings=false;}}}
+  } : {};
   const { reply } = await brain.chat(messages, null, {
-    task:'memory',
+    task:'memory',...optional,
     canContinue, fitBackground, reportRequest: info => { if (info.outputLimit) truncated = true; }
   });
   if (truncated) { log('[反思] 输出被截断，本轮跳过'); return null; }
   if (!canContinue()) return null;
+  if(messageCount!==store.emotion.totalMessages || lastInteraction!==store.emotion.lastInteraction ||
+     lastUser!==store.history.messages.findLast(m=>m.role==='user') || reviewed!==store.emotion.reflectedCount ||
+     facts!==store.memory.facts || persona!==store.persona || name!==store.persona.name) {
+    log('[反思] 对话或档案已更新，旧结果作废，保留反思进度');
+    return null;
+  }
   // 模型偶尔会完全不给 JSON（实测"今天没什么特别的。"会让 extractJSON 直接抛错）。
   // 这里兜住：本轮跳过，不累计失败次数——否则两次跑偏就把整个反思关掉。
   let r = null;
@@ -61,9 +110,12 @@ async function reflect(store, brain, log = console.log) {
 
   store._withRollback(['persona','memory','profile','promises','emotion'], () => {
     // 2) 新观察先留待验证，不按先后顺序淘汰旧特质。
-    require('./growth').reviseTraits(store,r,nowForPrompt,messageCount);
-    if(messageCount>store.emotion.reflectedCount && speechStyle===store.persona.speechStyle && selfNote===store.persona.selfNote)
-      require('./inner-life').reviewVoice(store,r,nowForPrompt,messageCount);
+    const inner=require('./inner-life');
+    if(messageCount>store.emotion.reflectedCount && inner.hasFreshDialogue(store,nowForPrompt)) {
+      require('./growth').reviseTraits(store,r,nowForPrompt,messageCount);
+      if(speechStyle===store.persona.speechStyle && selfNote===store.persona.selfNote)
+        inner.reviewVoice(store,r,nowForPrompt,messageCount);
+    }
 
     // 3) 抽取记忆。一次反思可能有 10 条：每条都全量重写 memory.json 是白写 9 次，
     // 所以批量期间只改内存，循环结束后统一保存一次。
@@ -83,16 +135,16 @@ async function reflect(store, brain, log = console.log) {
     if (Array.isArray(r.profileNotes)) store.addProfileNotes(r.profileNotes);
     if (Array.isArray(r.eventsAdded)) store.addTimelineEvents(r.eventsAdded);
     // fixPast：模型算错日期（到期日早于说出口）时纠正到 24 小时后，别让它一进来就"到期"
-    if (Array.isArray(r.pendingPromises)) store.addPromises(r.pendingPromises, new Date(), { fixPast: true });
+    if (Array.isArray(r.pendingPromises))
+      store.addPromises(reflectedPromises(store,r.pendingPromises,rows,nowForPrompt), new Date(), { fixPast: true });
 
     // 4) 旧模型返回的关系分不再采用。迟到或重复的反思不能刷新当前心情。
     if(messageCount===store.emotion.totalMessages && messageCount>store.emotion.reflectedCount && previousMoodAt===store.emotion.moodAt)
-      require('./inner-life').observe(store,r.mood,nowForPrompt,withFeelings && {
-        alsoFeeling:r.alsoFeeling,proof:continuity.evidence(evidence,r.moodQuote)
-      });
+      inner.observe(store,r.mood,nowForPrompt,withFeelings && inner.detail(r,evidence,nowForPrompt));
     store.savePersona();
+    store.emotion.lastReviewAt=nowForPrompt.toISOString();
+    store.emotion.reflectedCount=messageCount;
     store.addEvent('reflect', String(r.reason || '一次自我反思').slice(0, 100));
-    store.markReflected(messageCount);
   });
 
   // 5) 原始历史过长时，把更早的压缩成摘要沉淀

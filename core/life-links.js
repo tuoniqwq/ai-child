@@ -28,14 +28,18 @@ function inspiration(store,now,forDraw=false) {
   const fallback=forDraw?(studied || current):current;
   // 不了解的新兴趣也可以自由发挥，不拿旧收藏顶替。画图服务只收到内置词，不传原始问题。
   const pursuit=canUse(store,'growth') && require('./inner-life').currentPlan(store,now);
-  const chosen=question?.follow && from(question);
-  const theme=chosen || (active?from(life.interest):question?from(question):
-    pursuit?from(pursuit):rested.includes(fallback)?null:fallback);
-  if(!theme) return '';
-  if(!forDraw) return studied===theme?'上次已查过'+theme.label+'，没有新问题就跳过。':'可以从'+theme.label+'想到一个公开问题，比如“'+theme.question+'”。不必勉强。';
+  const candidates=[question?.follow && from(question),active && from(life.interest),question && from(question),pursuit && from(pursuit)];
+  if(!active && !question && !pursuit && !rested.includes(fallback)) candidates.push(fallback);
+  const options=[...new Set(candidates.filter(Boolean))];
+  if(!options.length) return '';
+  if(!forDraw) {
+    const prompts=options.map(t=>studied===t?'上次已查过'+t.label+'，没有新问题就跳过':'“'+t.question+'”');
+    return '可以任选一个方向或都跳过：'+prompts.join('、')+'。';
+  }
   const recent=backgroundRows(store.history?.messages || [],40);
-  if(recent.some(m=>m.role==='assistant' && m.image && theme.pattern.test(clean(m.drawingSubject || m.content)))) return '';
-  return '自由画灵感：'+theme.scene+'。可另选主题或放弃，不要声称查过资料。';
+  const scenes=options.filter(t=>!recent.some(m=>m.role==='assistant' && m.image &&
+    t.pattern.test(clean(m.drawingSubject || m.content)))).map(t=>t.scene);
+  return scenes.length?'自由画灵感：'+scenes.join('；或')+'。任选、另选或放弃，不要声称查过资料。':'';
 }
 
 // 只在原本可发送的闲聊轮次替换选题。只引用日期、作品类别和固定的主题词。

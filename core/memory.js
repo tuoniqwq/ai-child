@@ -590,7 +590,8 @@ class MemoryStore {
         }
         items.splice(closed,1);
       }
-      items.push({ text, by, dueAt: due.toISOString(), saidAt: now.toISOString(), done: false });
+      const saidAt=opts.fixPast && Date.parse(raw.sourceTime)<=+now?raw.sourceTime:now.toISOString();
+      items.push({ text, by, dueAt: due.toISOString(), saidAt, done: false });
       changed = true;
     }
     if (changed) {

@@ -31,6 +31,7 @@
 | 0.17.0 | 倾听整段不执行工具。续聊、成长和时光允许留白。只按可核对的时间和摘要显示原话。记忆包导入后撤销临时话题的主动许可和自主回顾开关。双图评价和手动回顾在确认前后核对接收方。 | [经历与选择](tests/continuity.test.cjs)、[对话](tests/dialogue.test.cjs)、[桌面交互](tests/desktop-review.cjs) |
 | 0.16.5 | 话题只控制提示内容，不授予工具权限。先区分例句和真实请求，按存档保留个性。诊断要跟随实际发送的窗口，尤其注意增强回退。新增误判时同时补正例和反例，常规测试不调用真实服务。 | [虚构对话](tests/dialogue-cases.cjs)、[提示词回归](tests/dialogue.test.cjs)、[桌面测试](tests/desktop-review.cjs) |
 | 0.18.0 | 反思不改关系分。口吻与自我认知需跨日复现。显示心情时统一读 inner-life.current，勿用最后互动刷新心情。个人打算可以改变或放下，不授予执行权限。自主画的偏好只存分类，画稿经验仅存错误类型。 | [心情与打算](core/inner-life.js)、[回归案例](tests/inner-life.test.cjs)、[桌面验证](tests/desktop-review.cjs) |
+| 0.19.0 | 反思等待时收到新对话要丢弃旧结果并保留进度。恢复已取消的画需要关闭后的明确原话。回顾编号只对本轮给出的活动有效，保存前再查一次。短暂和较深感受的时长见 inner-life.span。聊天与反思要保留不含额外资料的基础请求。自主选题禁止附带历史窗口和长期档案。 | [反思](core/reflect.js)、[搜索词](core/public-topic.js)、[成长与预算验证](tests/inner-life.test.cjs)、[提醒计时](tests/review-144.test.cjs) |
 
 ## 第一次验证
 

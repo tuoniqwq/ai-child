@@ -54,21 +54,23 @@ function dueReminders(store, now = new Date()) {
 // 按下一条到期时间唤醒。最长一分钟重新核对一次，应对改钟、勿扰和等待显示回执。
 function startReminderLoop(store, deliver, log = console.log) {
   let timer, stopped = false;
-  function schedule(maxDelay=60000) {
+  function schedule(maxDelay=60000,checkedAt) {
     clearTimeout(timer);
     if (stopped) return;
     const now=Date.now();
     let delay=maxDelay;
     for (const item of store.reminders.items || []) {
       if (!item?.dueAt || item.done || item.deliveredAt) continue;
-      const left=Date.parse(item.dueAt)-now;
-      if (left>0) delay=Math.min(delay,left);
+      const due=Date.parse(item.dueAt);
+      // 投递与写盘期间刚到点的要马上补查，已检查过、等待回执的仍按原间隔重试。
+      if (due>(checkedAt ?? now)) delay=Math.min(delay,due-now);
     }
     timer=setTimeout(tick,Math.max(1,delay));
   }
   let quietLogged = false; // 勿扰时段只记一次日志，别每分钟刷
   const tick = () => {
     if (stopped) return;
+    let checkedAt;
     try {
       if (store.locked) return;
       const now = new Date();
@@ -80,6 +82,7 @@ function startReminderLoop(store, deliver, log = console.log) {
       }
       quietLogged = false;
       const list = dueReminders(store, now);
+      checkedAt=+now;
       if (list.length) log('[提醒] 有 ' + list.length + ' 条到点，开始提醒');
       for (const r of list) {
         try {
@@ -95,7 +98,7 @@ function startReminderLoop(store, deliver, log = console.log) {
       }
     } catch (e) {
       log('[提醒] 检查失败：' + e.message);
-    } finally { schedule(); }
+    } finally { schedule(60000,checkedAt); }
   };
   schedule(5000);
   log('[提醒] 循环已启动：按到期时间检查');

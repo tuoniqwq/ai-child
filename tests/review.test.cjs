@@ -46,12 +46,14 @@ test('流式回复保留无换行的尾行，服务商中途报错保留错误�
   assert.deepEqual(chunks,['一','二']);
   await assert.rejects(brain._readStream(new Response(first+'data: {"error":{"message":"模拟中断"}}\n')),/模拟中断/);
 });
-test('反思使用发起时的计数；写日记重复点击只收一次且保留正确时间',async t=>{
+test('对话更新后保留反思进度，下一次重新处理；写日记重复点击只收一次且保留正确时间',async t=>{
   const store=fixture(t);
   const now=new Date(2026,11,9,8,15);
   store.emotion.totalMessages=10;
   await reflect(store,{chat:async()=>{store.emotion.totalMessages++; return {reply:'{}'};}},()=>{});
-  assert.equal(store.emotion.reflectedCount,10);
+  assert.equal(store.emotion.reflectedCount,0);
+  await reflect(store,{chat:async()=>({reply:'{}'})},()=>{});
+  assert.equal(store.emotion.reflectedCount,11);
   const date='2026-12-09';store.history.dailyUsers={date,count:2};
   let calls=0, release;
   const brain={chat:async messages=>{

@@ -738,6 +738,7 @@ function registerChatIPC(sendMessageFlow, publicSettings) {
     if (consumePending === 'health') return {health:brain.health.snapshot()};
     if (consumePending === 'comfort') return {spent:comfort.spent(store),notes:comfort.lines(store)};
     if (consumePending === 'pet') return {settings:{pet:{...store.settings.pet}}};
+    const mood=innerLife.current(store);
     const pending = consumePending === false ? [] : pendingProactive;
     const paperFocus = consumePending === false ? null : pendingPaperFocus;
     if (consumePending !== false) { pendingProactive = []; pendingPaperFocus = null; }
@@ -747,8 +748,8 @@ function registerChatIPC(sendMessageFlow, publicSettings) {
       history: store.history.messages.slice(-100),
       ready: hasUsable(),
       presets: PRESETS, // 常用服务商预设，供设置页的"添加服务商"下拉使用
-      emotion: { intimacy: store.emotion.intimacy, mood: innerLife.current(store) },
-      avatarExpression: expressionForMood(innerLife.current(store)),
+      emotion: { intimacy: store.emotion.intimacy, mood },
+      avatarExpression: expressionForMood(mood),
       pending, paperFocus
     };
   });
@@ -879,17 +880,20 @@ function registerAvatarIPC() {
 
   // 形象状态（不消费 pending，供形象轮询）
   // assetsSig：素材签名。界面每 30 秒本来就会问一次，签名没变就不必再拉那 8MB 的 dataUrl
-  handleIPC('avatar-state', () => ({
-    gestures:store.story?.pet!==false,
-    expression: expressionForMood(innerLife.current(store)),
-    mood: innerLife.current(store),
-    intimacy: store.emotion.intimacy,
-    enabled: !!(store.settings.avatar && store.settings.avatar.enabled),
-    side: (store.settings.avatar && store.settings.avatar.side) || 'right',
-    size: (store.settings.avatar && store.settings.avatar.size) || 160,
-    assetsSig: avatarSig(avatarPicks()),
-    petNote: visiblePetNote()
-  }));
+  handleIPC('avatar-state', () => {
+    const mood=innerLife.current(store);
+    return {
+      gestures:store.story?.pet!==false,
+      expression: expressionForMood(mood),
+      mood,
+      intimacy: store.emotion.intimacy,
+      enabled: !!(store.settings.avatar && store.settings.avatar.enabled),
+      side: (store.settings.avatar && store.settings.avatar.side) || 'right',
+      size: (store.settings.avatar && store.settings.avatar.size) || 160,
+      assetsSig: avatarSig(avatarPicks()),
+      petNote: visiblePetNote()
+    };
+  });
 
   // 摸头：每天最多 +5 点亲密度，反应句在本地随机（不花请求）
   handleIPC('pat', () => {

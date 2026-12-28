@@ -70,7 +70,7 @@ function prepare(store,opts,body,baseline) {
   const detail = extra.key==='detail' && baseline;
   const incremental = baseline && (detail || extra.measureWindow);
   const input = messages => sumTokens(messages) + 4*messages.length;
-  const added = incremental ? Math.max(0,input(body.messages)-input(baseline.messages)) : 0;
+  const added = incremental ? Math.max(extra.minimum || 0,input(body.messages)-input(baseline.messages)) : 0;
   const amount = incremental ? added + (detail ? Math.max(0,body.max_tokens-baseline.max_tokens) : 0)
     : extra.tokens ?? (sumTokens(body.messages) + 16*body.messages.length + (body.max_tokens || 512));
   if (incremental && amount===0 && canUse(store,extra.key,0)) return null;
@@ -115,11 +115,12 @@ function lines(s,now=new Date(),usedKeys,readNotebook=false) {
   for(const [k,label,hours] of [['thought','最近想到',24],['interest','最近感兴趣',720],['mood','心情余波',48],
     ['dream','梦境，不能当成真实经历',24],['growth','近来的变化',2160],['room','在小屋里',8]]) {
     const item = life[k], age = (+now-Date.parse(item?.time))/3600000;
-    if (!enabled(s,k) || !fresh(item,now,hours)) continue;
-    if(k==='mood' && (age>=48 || Date.parse(s.emotion.moodAt)>Date.parse(item.time))) continue;
+    const span=k==='mood'?require('./inner-life').span(item?.level):null;
+    if (!enabled(s,k) || !fresh(item,now,span?.end ?? hours)) continue;
+    if(span && Date.parse(s.emotion.moodAt)>Date.parse(item.time)) continue;
     usedKeys?.add(k);
     const faded = k==='room' && !currentRoomActivity(item,now) ? '（之前的活动，'+localMinute(new Date(item.time))+'）' :
-      k==='mood' && age>12 ? '（已经淡了，以当前心情为准）' :
+      span && age>=span.fade ? '（已经淡了，以当前心情为准）' :
       k==='interest' && age>=168 ? '（一周前的兴趣，可以改变）' : '';
     parts.push(label+faded+'：'+clean(item.text,160));
   }

@@ -77,9 +77,10 @@ async function reflectLife(s,brain,now=new Date(),stillIdle=()=>true) {
   const evidence=fields.feeling?continuity.evidenceRows(s,16):[];
   if(fields.feeling) {
     fields.alsoFeeling=inner.second;
+    fields.impact=inner.impact;
     fields.moodQuote=inner.source;
   }
-  if(fields.focus || fields.next) notes.push('可以根据此刻心情、好奇和没做完的事安排这一次，选能让自己舒服的活动，也可以什么都不选。');
+  if(fields.focus || fields.next) notes.push('把当前心情、最近的新兴趣、没想明白的问题和自己的长期打算放在一起考虑。可以延续、换个方向或休息，不必每次都推进目标。');
   const wish=fields.growth && looseWish(s,now);
   if(wish) fields.wish='以前随口想画的题目是'+JSON.stringify(wish.subject)+'。只在明确不想再画时填“放下”，否则留空';
   const extraFields=Object.keys(fields).length-due.length-Object.keys(options.fields).length;
@@ -139,14 +140,9 @@ async function reflectLife(s,brain,now=new Date(),stillIdle=()=>true) {
       changes.releases=[...records.slice(-99),{...wish,time:now.toISOString()}];
     }
   }
-  const next=agency.interpret(s,options,result,changes,now,new Date());
   if(previousMoodAt!==s.emotion.moodAt) delete changes.mood;
-  if(changes.mood?.feeling) {
-    const proof=continuity.evidence(evidence,result.moodQuote);
-    if(proof) changes.mood.proof={at:proof.at};
-    if(typeof result.alsoFeeling==='string' && /^[\p{Script=Han}]{2,6}$/u.test(result.alsoFeeling))
-      changes.mood.alsoFeeling=result.alsoFeeling;
-  }
+  const next=agency.interpret(s,options,result,changes,now,new Date());
+  if(changes.mood?.feeling) Object.assign(changes.mood,inner.detail(result,evidence,now));
   if(Object.keys(changes).length) patch(s,changes,now);
   return next;
 }

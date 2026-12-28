@@ -80,7 +80,7 @@ function register({handleIPC,workshop:home,store,brain,showOpen,showSave,askBox,
     if(!allowed() || !reply?.trim()) throw Error('没有收到有效内容，请重试');
     const latest=story.get(home);
     if(answer) story.save(home,{...latest,letters:latest.letters.map(t=>t===letter?{...t,answer:reply.trim().slice(0,1000)}:t)});
-    else if(reading) story.save(home,{...goals.advance(latest,'reading',new Date()),book:{...book,notes:{...book.notes,[book.page]:reply.trim().slice(0,1000)}}});
+    else if(reading) story.save(home,{...goals.advance(latest,'reading',new Date()),book:{...book,lastNoteAt:new Date().toISOString(),notes:{...book.notes,[book.page]:reply.trim().slice(0,1000)}}});
     else story.change(home,'letter',{date:value.date,author:'child',text:reply.trim().slice(0,2000)});
     if(reading) store.skills?.result('reading');
     return true;

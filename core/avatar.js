@@ -46,8 +46,14 @@ const MOOD_RULES = [
   { key: 'happy', re: /开心|高兴|愉快|兴奋|满足|雀跃|甜|暖|欢喜/ }
 ];
 
+function normalizeFeeling(value) {
+  return String(value || '').replace(/(?:不再|没有|没那么|并不|不太|不)(?:难过|伤心|失落|不安|困|累|疲倦|惊讶|害羞)/g,'')
+    .replace(/(?:并不|不太|不)(?:开心|高兴|愉快|满足)/g,'失落');
+}
+
 function expressionForMood(mood) {
-  const m = String(mood || '');
+  const m=normalizeFeeling(mood);
+  if(m.startsWith('渐渐平复')) return 'idle';
   for (const r of MOOD_RULES) if (r.re.test(m)) return r.key;
   return 'idle';
 }
@@ -91,7 +97,7 @@ function expressionFromToken(text) {
 }
 
 function expressionForText(text) {
-  const t = String(text || '');
+  const t = normalizeFeeling(text);
   if (!t) return null;
   for (const r of TEXT_RULES) if (r.re.test(t)) return r.key;
   return null;

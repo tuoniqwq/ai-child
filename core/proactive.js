@@ -271,6 +271,16 @@ function repairClock(store, now) {
   if (changed) store.saveEmotion();
 }
 
+function scheduledDrawing(store,hooks,sources,generate,now) {
+  if(!sources.includes(hooks.tryDrawCue)) return null;
+  const pending=pendingDrawing(store,now);
+  if(!pending?.promise || generate) return pending;
+  const paused=Array.isArray(store.emotion.pausedDrawings)?store.emotion.pausedDrawings:[];
+  const queued=[store.emotion.undeliveredDrawing,...paused];
+  return queued.some(d=>d && subjectKey(d.subject)===subjectKey(pending.subject) &&
+    !drawingStopped(store,d.subject,d.started,now)) ? pending : null;
+}
+
 function chooseSource(store, sources, hooks, now, next, pending) {
   // 只允许在已经通过设置检查的来源中选择。没有新意向时保留轮换，避免某项长期独占。
   sources.push(null);
@@ -291,6 +301,12 @@ function markSharedFile(store, key) {
 }
 
 function blockedCueReason(store,hooks,cue) {
+  if(cue?.record) {
+    const r=cue.record;
+    const current=cue.type==='todo'?store.reminders.items:store.duePromises(new Date(),r.by || 'child');
+    if(!current.includes(r) || r.done || r.deliveredAt || r.cancelledAt || r.dueAt!==cue.dueAt)
+      return '待办或约定已变动';
+  }
   const planId=cue?.planId || cue?.drawn?.wishId;
   if(planId && (store.story?.plans.some(p=>p.id===planId && require('./plan-state').blocked(p)) ||
     store.workshopWishes?.some(w=>w.id===planId && w.cancelledAt))) return '这项计划已暂停或取消';
@@ -310,6 +326,7 @@ function rememberDelivery(store, cue, wish, recent, keyOf, message, reason, save
   if (cue?.type === 'file') save('saveEmotion', () => markSharedFile(store, cue.key));
   if (cue?.type === 'draw' && wish?.promise && subjectKey(cue.drawn?.subject) === subjectKey(wish.subject)) {
     wish.promise.done = true;
+    wish.promise.finishedAt=new Date().toISOString();
     save('savePromises');
   }
   save('saveEmotion', () => store.addEvent('proactive', reason || '主动说了一句'));
@@ -380,13 +397,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
       }
       const { recent, keyOf, priorTries, cues, sources, generate } = proactiveChoices(store, hooks, now);
       const drawing=sources.includes(hooks.tryDrawCue);
-      let pending=drawing ? pendingDrawing(store,now) : null;
-      if(pending?.promise && !generate) {
-        const paused=Array.isArray(store.emotion.pausedDrawings)?store.emotion.pausedDrawings:[];
-        const queued=[store.emotion.undeliveredDrawing,...paused];
-        if(!queued.some(d=>d && subjectKey(d.subject)===subjectKey(pending.subject) &&
-          !drawingStopped(store,d.subject,d.started,now))) pending=null;
-      }
+      const pending=scheduledDrawing(store,hooks,sources,generate,now);
       const wantsQuiet=sulkPlan(store,now,next);
       // 暂停或被占用的旧图由绘画轮次重试，不能一直抢走下一次说话机会。
       if(pending?.promise) next='draw';

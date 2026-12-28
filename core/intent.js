@@ -226,6 +226,7 @@ function apply(store,workshop,p,plan,now=new Date()) {
       } else {
         next.done=true;
         if (action==='cancel') next.cancelledAt=now.toISOString();
+        if (action==='fulfilled') next.finishedAt=now.toISOString();
       }
       store._withRollback([key],()=>{
         store[key].items=store[key].items.map(r=>r===record ? next : r);

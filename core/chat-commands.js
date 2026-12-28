@@ -24,7 +24,7 @@ function createChatCommands(store, attachmentCharCap, workshop) {
       if (second) {
         // 两条提醒要沿用原句的“再、然后”，否则第二个间隔会从现在开始算。
         const combined=localReminder(text,now);
-        if(combined?.items || combined?.error) return {timed:combined};
+        if(combined) return {timed:combined};
         if (timed.error || second.error) return {timed:timed.error ? timed : second};
         return {timed:{items:[...(timed.items || [timed]),...(second.items || [second])]}};
       }
@@ -37,8 +37,12 @@ function createChatCommands(store, attachmentCharCap, workshop) {
   function localAnswer(clean, fileReply, hasMedia, capabilityQuestion = false, lifeQuery) {
     if (fileReply) return { localReply:fileReply, localProvider:'本机文件' };
     if (hasMedia) return {};
-    if(/^(?:你|你的|咱们的|我们的)?长期目标(?:是什么|有哪些|怎么样了|进度)?[呀呢？?。]*$/u.test(clean))
-      return {localReply:require('./goals').describe(store.story?.goal),localProvider:'本机小屋'};
+    const ownPlan=()=>require('./inner-life').planAnswer(store,new Date());
+    if(/^(?:你|你的|咱们的|我们的)?长期目标(?:是什么|有哪些|怎么样了|进度)?[呀呢？?。]*$/u.test(clean)) {
+      const personal=ownPlan();
+      const shared=store.story?.goal || !personal ? require('./goals').describe(store.story?.goal) : '';
+      return {localReply:[personal,shared].filter(Boolean).join('\n'),localProvider:'本机小屋'};
+    }
     const clock = localClockAnswer(clean, new Date(), store.emotion.lastInteraction, store.persona.name);
     if (clock) return { localReply:clock, localProvider:'本机时钟' };
     if (/^(?:你(?:的)?|现在)?(?:还能提醒我吗|能(?:不能)?(?:设置)?提醒(?:我)?吗|提醒功能(?:是不是|是|还)?(?:坏了|失效了|能用|正常)(?:吗|么)?)[？?。！!]*$/.test(clean)) {
@@ -63,7 +67,9 @@ function createChatCommands(store, attachmentCharCap, workshop) {
     }
     if(store.story && /^(?:你|你的|你有|有什么|最近的)?(?:长期计划|画画计划|行动计划)(?:是什么|有哪些|怎么样了|进度)?[呀呢？?。]*$/u.test(clean)) {
       const states=require('./plan-state').describe(store).slice(0,5).map(p=>'「'+p.subject+'」'+p.label);
-      room=states.length?states.join('，')+'。':'还没安排。可以在「小屋 → 故事 → 计划」里一起选画题。';
+      const personal=clean.includes('长期计划')?ownPlan():'';
+      room=[personal,states.length?states.join('，')+'。':''].filter(Boolean).join('\n') ||
+        '还没安排。可以在「小屋 → 故事 → 计划」里一起选画题。';
     }
     return room ? { localReply:room, localProvider:'本机小屋' } : {};
   }

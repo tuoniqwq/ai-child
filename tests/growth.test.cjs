@@ -132,6 +132,7 @@ example('性格需要跨日的新对话支持，允许淡化，不能挤掉既�
   await reflect(s,change,quiet);
   assert.deepEqual(s.persona.traits,old);
   s.emotion.totalMessages++;
+  s.history.messages.push({role:'user',content:'今天又观察到了一个细节',time:new Date().toISOString()});
   await reflect(s,change,quiet);
   assert.deepEqual(new MemoryStore(tmp).persona.traits,[...old.filter(t=>t!=='旧特点3'),'细心']);
   assert.equal(s.emotion.life.traitHistory.length,2);

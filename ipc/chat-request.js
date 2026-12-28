@@ -2,7 +2,8 @@
 const { nativeImage, MessageChannelMain } = require('electron');
 const path = require('path');
 const fileContext = require('../core/file-context');
-const { buildSystemPrompt } = require('../core/prompt');
+const { buildSystemPrompt, chatExtras } = require('../core/prompt');
+const { estimateTokens } = require('../core/util');
 const { storedImagePath, readImageAsDataUrl } = require('../core/imagefs');
 const { recallArchive } = require('../core/historyview');
 const { artworkQuestion, attachImage } = require('../core/image');
@@ -67,7 +68,7 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
     turn.promptCache = {};
     const options = { task:'chat', canContinue:() => !store.locked, reportRequest:sent => fillPromptStats(stats, sent) };
     const now=new Date();
-    const system = buildSystemPrompt(store, textForHistory, { now, requestOptions:options, turnCache:turn.promptCache,
+    const system = buildSystemPrompt(store, textForHistory, { now, basic:true, requestOptions:options, turnCache:turn.promptCache,
       previousInteraction, stats, web:webSections, draw:drawn?.caption || '', question:turn.capabilityQuestion,
       vision:!!(decoded || artworkData), clean:turn.clean });
     let {messages} = store._chatWindow(system,now,hasAttachment ? turn.userItem : null);
@@ -101,7 +102,9 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
     const original=store.settings;
     const recall=comfort.canUse(store,'recall');
     const usedKeys=new Set();
-    const notes=comfort.lines(store,new Date(),usedKeys,/最初的搭档|旧笔记本|纪念册/.test(turn.clean));
+    const now=new Date();
+    const notes=chatExtras(store,turn.clean,now,usedKeys);
+    notes.push(...comfort.lines(store,now,usedKeys,/最初的搭档|旧笔记本|纪念册/.test(turn.clean)));
     const interest=relatedInterest(store,turn.clean);
     if(interest) { notes.push(interest); usedKeys.add('interest'); }
     const key=recall?'recall':[...usedKeys].find(k=>comfort.canUse(store,k));
@@ -115,7 +118,7 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
     const build = () => {
       const now=new Date();
       const system=buildSystemPrompt(view,turn.textForHistory,{
-        now, requestOptions:enhanced, turnCache:turn.promptCache, previousInteraction:turn.previousInteraction,
+        now, basic:true, requestOptions:enhanced, turnCache:turn.promptCache, previousInteraction:turn.previousInteraction,
         web:webSections, life:notes, question:turn.capabilityQuestion, clean:turn.clean
       });
       return view._chatWindow(system,now,null);
@@ -131,7 +134,8 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
     if (store.locked || store.settings!==original || !comfort.canUse(store,key)) return;
     request.options.basic={messages:request.messages,options:{refreshClock:request.options.refreshClock,promptStats:request.options.promptStats}};
     Object.assign(request.options,enhanced);
-    request.options.extra={key,measureWindow:true,usedKeys:[...usedKeys]};
+    // 旧对话被裁掉时，两个窗口可能等长，仍须为实际加入的生活资料留出预算。
+    request.options.extra={key,measureWindow:true,minimum:estimateTokens(notes.join('\n')),usedKeys:[...usedKeys]};
     request.messages=window.messages;
   }
 

@@ -53,6 +53,7 @@ function parseTimedRequest(text,now,pending) {
   if (!parsed) return null;
   const {times,rest}=parsed;
   let what=rest.replace(/^[，,、\s]+/,'');
+  const pair=times.length>1 && (/^分别/.test(what) || /^(?:提醒我|叫我|喊我)分别/.test(what));
   if (times.length>1) what=what.replace(/^(?:都|分别|各)\s*/,'');
   if (!prefix) {
     const ask=order.exec(what);
@@ -62,9 +63,22 @@ function parseTimedRequest(text,now,pending) {
   what=what.replace(/^(?:一下)?[，,、\s]*/,'');
   if (times.length>1) what=what.replace(/^(?:都|分别)\s*/,'');
   if (!what) what='时间到了';
+  const tasks=pair && what.split(/以及|(?<=.)和(?!平)|、|(?<=.)跟(?!进)|[，,；;]/u).map(t=>t.trim());
+  if(tasks && tasks.length>1) {
+    const unclear={error:'没有保存，请按时间逐条说清事项，例如“明早八点喝水，九点吃饭”。'};
+    if(tasks.length!==times.length || tasks.some(t=>!t || readTimes(t))) return unclear;
+    const items=times.map((time,i)=>timedItem({times:[time]},tasks[i],now,null));
+    if(items.some(item=>!item || item.error)) return unclear;
+    return distinct(items);
+  }
   // “提醒我明晚六点吃饭，七点散步”有两件事。只拆有明确时间的分句，整批校验后再写入。
   if(!/[，,；;。！!\r\n]/.test(what)) return timedItem(parsed,what,now,pending);
   return scheduleClauses(parsed,what,!!prefix,now,pending);
+}
+
+function distinct(items) {
+  const unique=[...new Map(items.map(item=>[JSON.stringify([item.dueAt,item.text]),item])).values()];
+  return unique.length===1 ? unique[0] : {items:unique};
 }
 
 function scheduleClauses(parsed,what,prefix,now,pending) {
@@ -109,7 +123,7 @@ function scheduleClauses(parsed,what,prefix,now,pending) {
     if(item.updateId) updateId=item.updateId;
     entries.push(...(item.items || [item]));
   }
-  return {items:entries,...(updateId?{updateId}:{})};
+  return {...distinct(entries),...(updateId?{updateId}:{})};
 }
 
 function timedItem(parsed,what,now,pending,targetDate) {
@@ -153,8 +167,7 @@ function scheduleTimes({rel,times},what,now,targetDate) {
   const items=times.map(time=>scheduleAt(null,time,what,now,targetDate));
   const invalid=items.find(item=>item.error);
   if (invalid) return invalid;
-  const unique=[...new Map(items.map(item=>[item.dueAt,item])).values()];
-  return unique.length===1 ? unique[0] : {items:unique};
+  return distinct(items);
 }
 
 function scheduleAt(rel,abs,what,now,targetDate) {

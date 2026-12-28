@@ -209,8 +209,17 @@ server.listen(0,'127.0.0.1',async()=>{try {
   settings.proactive=true;settings.image.autonomous=true;settings.quiet={enabled:false};
   const timedText=process.env.CHILD_TEST_TIMED_TEXT==='1';
   const reminderTest=process.env.CHILD_TEST_REMINDER==='1'||process.env.CHILD_TEST_REMINDER==='defer';
-  let reminderBalloon=false;
+  let reminderBalloon=false,runReminderClock;
   if(reminderTest) {
+    // 等窗口真正隐藏再让测试时钟走动，慢启动时也能测到后台到点、前台确认两个阶段。
+    const origin=ActualDate.now();
+    let started;
+    runReminderClock=()=>{started=ActualDate.now();};
+    const reading=()=>started===undefined?origin:origin+ActualDate.now()-started;
+    global.Date=class extends ActualDate {
+      constructor(...args) { super(...(args.length?args:[reading()])); }
+      static now() { return reading(); }
+    };
     settings.resident=true; settings.proactive=false;
     settings.diary={enabled:false,hour:0};
     save('reminders.json',{items:[{id:'fixture-reminder',text:'桌面后台提醒验证',dueAt:new Date(Date.now()+3500).toISOString(),done:false}]});
@@ -1686,6 +1695,12 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.deepEqual(reminders().slice(5).map(i=>i.text),['出门','关窗']);
     assert.match((await ask('十分钟后提醒我喝水，现在几点了？')).content,/09:00.*\n.*09:10:00/);
     assert.equal(reminders().length,8);
+    await ask('明早八点和九点分别提醒我喝水和吃饭');
+    assert.deepEqual(reminders().slice(8).map(i=>[i.text,new Date(i.dueAt).getHours()]),[['喝水',8],['吃饭',9]]);
+    await ask('明天十点提醒我散步，明天十点提醒我散步');
+    assert.deepEqual(reminders().slice(10).map(i=>i.text),['散步']);
+    assert.match((await ask('明天八点和九点分别提醒我喝水、吃饭、吃药')).content,/没有保存/);
+    assert.equal(reminders().length,11);
     report.independentReminders=true;
     server.close();return finish();
   }
@@ -2452,6 +2467,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
   }
   if(reminderTest) {
     w.hide();
+    runReminderClock();
     await wait(()=>reminderBalloon);
     assert.equal(read('reminders.json').items[0].deliveredAt,undefined);
     if(process.env.CHILD_TEST_REMINDER==='defer'){

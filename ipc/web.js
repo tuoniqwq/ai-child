@@ -6,6 +6,7 @@ const { decrypt } = require('../core/secure');
 const { localDateKey } = require('../core/diary');
 const intent = require('../core/intent');
 const life = require('../core/life');
+const {publicTopic}=require('../core/public-topic');
 const {
   cfgOf: webCfgOf, WEB_CAPS, normalizeUrl, isDomainAllowed, hostOf, searchWeb, readPage, buildWebSection,
   capWebItems, looksLikeWebAsk, deniesWeb
@@ -244,19 +245,18 @@ function createWeb({ store, brain, askBox, notifyNote }) {
     store.emotion.lastWebTry = now.toISOString();
     store.emotion.webAutonomous = { date: today, count: used + 1 };
     store.saveEmotion();
-    if(planned) return planned.query;
+    if(planned) return publicTopic(planned.query);
 
-    let idea = null;
+    let idea = null, truncated=false;
     try {
       const fitBackground = budget => buildWebTopicPrompt(store, now, budget);
-      const { reply } = await brain.chat([{ role:'user', content:fitBackground() }], null, { task:'proactive',canContinue, fitBackground, deadline:Date.now()+10000 });
+      const { reply } = await brain.chat([{ role:'user', content:fitBackground() }], null, { task:'proactive',canContinue, fitBackground, deadline:Date.now()+10000,reportRequest:info=>{if(info.outputLimit)truncated=true;} });
       idea = Brain.extractJSON(reply);
     } catch (e) {
       console.log('[联网] 选题失败：' + e.message);
       return null;
     }
-    if (!idea || idea.need !== true || !String(idea.query || '').trim()) return null;
-    return String(idea.query).trim().slice(0, 40);
+    return !truncated && idea?.need===true ? publicTopic(idea.query) : null;
   }
 
   let autonomousWebRequest = null;
