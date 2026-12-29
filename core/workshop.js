@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
 const { digest } = require('./archive-text');
-const { drawingSubject,drawingReceipt,released } = require('./proactive');
+const { drawingSubject,drawingReceipt,sharedDrawings,released } = require('./proactive');
 const { localDateKey, validCalendarDay } = require('./util');
 const { subjectKey, drawingStopped, mayScheduleDrawing, generatedImagePath, saveImage, toDataUrl, IMAGE_DIR_NAME, EDITABLE_PIXEL_SIZES, storedImageRoot } = require('./image');
 const { storedImagePath } = require('./imagefs');
@@ -122,7 +122,7 @@ class Workshop {
     };
     store.onSharedDrawing=m=>{
       store.onGoalActivity('drawing',m.time);
-      try { this.settlePromises([m]); }
+      try { this.clearDelivered([m]); this.settlePromises([m]); }
       catch(err) {
         this.needsReconcile=true;
         console.log('[小屋] 画作约定稍后补记：'+err.message);
@@ -174,12 +174,29 @@ class Workshop {
     }
   }
 
+  // 手动画的新图也能交付同一画题。只移除早于交付的队列记录，原图仍留在本地。
+  clearDelivered(rows) {
+    const {emotion}=this.store;
+    const queue=[emotion.undeliveredDrawing,...(Array.isArray(emotion.pausedDrawings)?emotion.pausedDrawings:[])].filter(Boolean);
+    if(!queue.length) return;
+    const {delivered}=sharedDrawings(rows || backgroundRows(this.store.history.messages));
+    const keep=queue.filter(d=>!delivered(this.store,d));
+    if(keep.length===queue.length) return;
+    this.store._withRollback(['emotion'],()=>{
+      emotion.undeliveredDrawing=keep[0];
+      emotion.pausedDrawings=keep.slice(1);
+      this.store.saveEmotion();
+    });
+  }
+
   reconcileWishes() {
-    this.settlePromises(backgroundRows(this.store.history?.messages || []));
+    const rows=backgroundRows(this.store.history?.messages || []);
+    this.clearDelivered(rows);
+    this.settlePromises(rows);
     if(!this.state.wishes.some(w=>w.status!=='finished' && !w.cancelledAt)) return;
     const completed=new Set(this.state.wishes.map(w=>w.image).filter(Boolean));
     const latest=new Map();
-    for(const m of backgroundRows(this.store.history.messages)) {
+    for(const m of rows) {
       if(m?.role!=='assistant' || m.fileOrigin || !validDrawing(m.image) || !m.drawingSubject || completed.has(m.image)) continue;
       latest.set(subjectKey(m.drawingSubject),m);
     }
@@ -246,6 +263,12 @@ class Workshop {
       const changed=JSON.stringify(this.state.room?.items || [])!==JSON.stringify(result.room.items) ||
         (this.state.room?.house?.extra.length||0)!==(result.room.house?.extra.length||0);
       this.commit({ ...this.state, room:result.room });
+      const old=this.store.emotion.life?.room;
+      if(old?.id && !require('./house').layout(result.room).some(p=>p.id===old.id && p.space!=='store' &&
+          p.slot===old.slot && (!old.space || p.space===old.space))) {
+        try { require('./life').roomActivity(this.store,result.room,now); }
+        catch(err) { console.log('[小屋] 家具已保存，活动稍后刷新：'+err.message); }
+      }
       if(changed) this.store.skills?.result('room');
     }
     return result;

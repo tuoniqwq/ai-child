@@ -30,7 +30,8 @@ function uncertain(content,quote) {
   if(start!==content.lastIndexOf(quote)) return true;
   const before=content.slice(0,start).split(/[。！？!?；;\n]/u).at(-1);
   const after=content.slice(start+quote.length).match(/^[^。！？!?；;\n]*[？?]?/u)[0];
-  return /没(?:有)?|并非|不是|不(?:再|想|会|能|答应|保证|承诺|一定|算)|取消|算了|假如|假设|如果|要是|比如|例如|例子|转述|[“”「」『』"？?]|(?:他说|她说|你说|说过)/u.test(before+quote+after);
+  const sentence=(before+quote+after).replace(/(?:没问题|不会忘(?:记|了)?)(?=[，,。！!？?\s]|$)/gu,'');
+  return /没(?:有)?|并非|不是|不(?:再|想|会|能|答应|保证|承诺|一定|算)|取消|算了|假如|假设|如果|要是|比如|例如|例子|转述|[吗么](?:$|[，。！!])|[“”「」『』"？?]|(?:他说|她说|你说|说过)/u.test(sentence);
 }
 
 // 关闭过的约定不能凭旧摘要复活。再次约定时要能定位到关闭之后的新原话。
@@ -39,7 +40,7 @@ function reflectedPromises(store,items,rows,now) {
   const {drawingSubject}=require('./proactive');
   const stops=Array.isArray(store.emotion.drawingStops)?store.emotion.drawingStops:[];
   return items.flatMap(item=>{
-    if(typeof item?.text!=='string') return [];
+    if(typeof item?.text!=='string' || !['child','user'].includes(item.by)) return [];
     const text=item.text.trim().slice(0,100);
     if(!text) return [];
     const role=item.by==='user'?'user':'assistant';
@@ -52,19 +53,22 @@ function reflectedPromises(store,items,rows,now) {
       typeof m.content==='string' && !m.fileOrigin && !m.image && !Number.isInteger(m.textLength) && !m.content.includes('附件《') &&
       m.content.includes(quote) && Date.parse(m.time)<=+now) : [];
     const source=matches.length===1?matches[0]:null;
-    if(matches.some(m=>uncertain(m.content,quote))) return [];
+    if(!source || uncertain(source.content,quote) ||
+       (key && !/画/.test(quote)) ||
+       !/答应|约好|说好|我会|我一定|保证|承诺/.test(quote) ||
+       !(key?subjectKey(quote).includes(key):quote.includes(text))) return [];
     if(stop || closed.length) {
       const cutoff=Math.max(Number(stop?.before)||0,...closed.map(p=>Date.parse(p.cancelledAt || p.expiredAt || p.finishedAt || p.saidAt)||0));
-      if(!source || Date.parse(source.time)<=cutoff || !store.emotion.totalMessages ||
-        !/答应|约好|说好|我会|我一定|保证|承诺/.test(quote) || /没答应|不答应|取消|不再|不会|不保证|没有答应|[？?]/.test(quote) ||
-        !(key?subjectKey(quote).includes(key):quote.includes(text))) return [];
+      if(Date.parse(source.time)<=cutoff || !store.emotion.totalMessages) return [];
     }
-    return [{text,by:item.by,dueAt:item.dueAt,sourceTime:source?.time}];
+    return [{text,by:item.by,dueAt:item.dueAt,sourceTime:source.time}];
   });
 }
 
+const paused=store=>store.locked || store.settings.routes?.memory?.length===0;
+
 async function reflect(store, brain, log = console.log) {
-  const canContinue = () => !store.locked;
+  const canContinue = () => !paused(store);
   if (!canContinue()) return null;
   // 1) 让孩子自己写反思 JSON
   const nowForPrompt = new Date();
@@ -210,15 +214,16 @@ async function reflect(store, brain, log = console.log) {
 function createReflectLoop(store,brain,log=console.log) {
   let busy=false, retryAt=0, failures=0;
   return async function maybeReflect() {
-    if(busy || store.locked || store.settings.routes?.memory?.length===0 ||
+    if(busy || paused(store) ||
        Date.now()<retryAt || !store.needsReflect()) return;
     busy=true;
     try {
       const result=await reflect(store,brain,log);
+      if(paused(store)) return;
       failures=0;
       retryAt=result?0:Date.now()+5*60000;
     } catch(e) {
-      if(store.locked) return;
+      if(paused(store)) return;
       retryAt=Date.now()+Math.min(60,5*2**Math.min(failures++,4))*60000;
       log('[反思] 本轮进度保留，稍后重试：'+e.message);
     } finally {

@@ -457,7 +457,7 @@ function buildReflectPrompt(store, now = new Date(), budget = backgroundPromptBu
     '}',
     '一句偶然的问候、动作旁白或安慰套话无需记成长期口吻。用户明确交代的称呼和表达偏好优先。',
     '注意：newMemories 只记对方明确说过的长期事实和真实共同经历。按对方最新更正记录，不重复已否认的说法，不记猜测、假设和故事情节。没有就给空数组。',
-    'pendingPromises 必须分清是谁答应的：你自己答应他的写 by="child"（这是你的义务）；他答应你的（他要给你讲、要带你去、要给你看）写 by="user"，那不是你的义务。只是你自己想做的事、愿望，不要当承诺记。'
+    'pendingPromises 必须分清是谁答应的：你自己答应他的写 by="child"（这是你的义务）；他答应你的（他要给你讲、要带你去、要给你看）写 by="user"，那不是你的义务。只记能找到同一人明确答应的原话，text 保留原话中的事项。想法、愿望、引述和假设不算承诺。'
   ].join('\n');
   const room = budget - estimateTokens(opening) - 30;
   if (estimateTokens(rules) > room * 0.7) {

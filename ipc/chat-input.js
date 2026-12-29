@@ -8,7 +8,7 @@ const { imageDimensions, checkPixels } = require('../core/image-size');
 const { archivedArtworks } = require('../core/historyview');
 const {replayRequest,replayArtwork}=require('../core/artwork-replay');
 const {
-  looksLikeDrawAsk, drawingInquiry, simpleDrawCancellation, recentArtwork, artworkMemoryReply, generatedImagePath,
+  looksLikeDrawAsk, drawingInquiry, simpleDrawCancellation, recentArtwork, originalArtwork, artworkMemoryReply, generatedImagePath,
   artworkQuestion, decodeDataUrl, extForMime, saveImage
 } = require('../core/image');
 const intent = require('../core/intent');
@@ -33,7 +33,7 @@ function createChatInput({
   attachmentCharCap, fileReadSettings, notifyNote, askBox, remindersChanged
 }) {
   const { fileRoute, imageCfg, visionScope, currentVisionRoute } = recipients;
-  const { pairedTasks, localAnswer, parseTurnInput, attachmentExcerpt } = createChatCommands(store, attachmentCharCap, workshop);
+  const { pairedTasks, localAnswer, parseTurnInput, attachmentExcerpt, findCode } = createChatCommands(store, attachmentCharCap, workshop);
 
   // 仅在统一意图判断未接管提醒时使用旧解析流程。
   // 先并行解析，等聊天回复保存成功再提交。失败或重试不会挤掉旧待办。
@@ -68,13 +68,15 @@ function createChatInput({
   async function resolveArtwork(payload, clean, attachment, withImage, decoded) {
     const ref = !withImage && !attachment && generatedImagePath(payload?.artworkRef) &&
       imageAbs(path.join(store.dir, '图片'), payload.artworkRef) ? payload.artworkRef : '';
-    let artwork = ref ? store.history.messages.findLast(m => m.role === 'assistant' && m.image === ref) || { image: ref } :
+    let artwork = ref ? originalArtwork(store.history.messages,ref) :
       !attachment && !withImage ? recentArtwork(clean, store.history.messages) :
       decoded && (artworkQuestion(clean) || (!looksLikeDrawAsk(clean) && /(?:一起画|共创|认得这|还记得这)/.test(clean)))
         ? await artworks.match(decoded.buf, payload.imageFingerprint) : null;
-    if (ref && !artwork?.content && !artwork?.drawingSubject) {
+    // 上传图片的匹配结果可能只有共创标记，不能用同名的聊天文件替换。
+    if (!withImage && !attachment && artwork?.image && !artwork.content && !artwork.drawingSubject) {
       const old = await archivedArtworks(store).catch(() => []);
-      artwork = old.findLast(m => m.image === ref) || artwork;
+      const original=originalArtwork(old,artwork.image);
+      if(original.content || original.drawingSubject) artwork=original;
     }
     if (artwork && !ref && !withImage && !attachment &&
         (!artwork.image || /昨天|前天|今天|之前|上次|以前|画(?:过的|的).{1,25}(?:什么颜色|是|有几|颜色)/.test(clean))) {
@@ -170,7 +172,7 @@ function createChatInput({
     if(!withImage && !payload?.file && !payload?.artworkRef) {
       // 在查找附件、提取画题和读取往期作品之前区分例句。只在本机的要求仍优先。
       if(payload?.listening===true) {
-        if(localOnly || original.split(/\r?\n/).some(line=>localOnlyRequest(line) || store.story?.codes.some(c=>c.key===line.trim())))
+        if(localOnly || original.split(/\r?\n/).some(line=>localOnlyRequest(line) || findCode(line)))
           throw Error('这段含有仅限本机的内容或暗号，请分开处理。');
         return {discussion:true,listening:true,imgCfg,initialFileRoute:fileRoute()};
       }

@@ -27,9 +27,10 @@ New-Item -ItemType Directory -Path $base | Out-Null
 function Remove-ChildCheckDirectory([string]$Path) {
     $resolved = (Resolve-Path -LiteralPath $Path).Path
     # 主进程退出后，渲染进程和 GPU 进程可能还在收尾。只等待本次副本，不终止其他进程。
-    for ($i = 0; $i -le 50; $i++) {
+    $exitChecks = 150
+    for ($i = 0; $i -le $exitChecks; $i++) {
         $busy = Get-Process -Name ChildCheck -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Path + '\') }
-        if (-not $busy -or $i -eq 50) { break }
+        if (-not $busy -or $i -eq $exitChecks) { break }
         Start-Sleep -Milliseconds 100
     }
     if ($base -cne (Join-Path $temp $prefix) -or $resolved -cne $Path -or

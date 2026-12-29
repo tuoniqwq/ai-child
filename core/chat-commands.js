@@ -10,6 +10,11 @@ const { localRoomAnswer } = require('./room');
 const { localReminder, chatReminder } = require('./reminder-time');
 
 function createChatCommands(store, attachmentCharCap, workshop) {
+  function findCode(text) {
+    const key=comfort.clean(text,9000);
+    return store.story?.codes?.find(c=>c.key===key);
+  }
+
   // 仅拆开有明确分句、两项要求都能独立识别的指令。“明天提醒我画猫”只建提醒。
   function pairedTasks(text) {
     if (!/提醒我|叫我|喊我/.test(text) || /[「」“”"']|不要|不用|取消|如果|或者|还是|(?<!分)别提醒/.test(text)) return;
@@ -90,7 +95,7 @@ function createChatCommands(store, attachmentCharCap, workshop) {
     if (original.length > 9000) throw new Error('消息超过 9000 个字符，请分段发送。本次没有发送文字或附件。');
     let clean = original;
     if(!withImage && !payload?.file && !payload?.artworkRef) {
-      const code=store.story?.codes.find(c=>c.key===comfort.clean(original,9000));
+      const code=findCode(original);
       if(code) return {original,clean,withImage,code};
     }
     if (!payload?.listening && !payload?.file && /^(?:(?:好[的呀啊]?|行|那|那你|你|现在|就)[，,\s]*)*(?:画吧|画一下吧|开始画吧|画给我看)[啦呀啊！!。\s]*$/.test(original)) {
@@ -102,7 +107,7 @@ function createChatCommands(store, attachmentCharCap, workshop) {
     return {original, clean, withImage};
   }
 
-  return { pairedTasks, localAnswer, parseTurnInput, attachmentExcerpt };
+  return { pairedTasks, localAnswer, parseTurnInput, attachmentExcerpt, findCode };
 }
 
 module.exports = { createChatCommands };

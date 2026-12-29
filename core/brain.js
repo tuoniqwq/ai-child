@@ -161,9 +161,8 @@ class Brain {
   }
 
   // 报一次用量（界面上的"今天几次、多少字"靠它；缺少 usage 时只累计请求与字数，增强预留另计）
-  _emitUsage(id, cfg, usage, promptChars, replyChars) {
+  _emitUsage(id, cfg, usage, promptChars, replyChars, row=this.health.entry(id)) {
     const u = comfort.usageParts(usage);
-    const row=this.health.entry(id);
     row.tokens+=u.total;
     if(!u.total) row.unknown++;
     if (typeof this.onUsage !== 'function') return;
@@ -433,6 +432,8 @@ class Brain {
     let timer = setTimeout(() => ctrl.abort(), opts.deadline ? Math.min(timeout,Math.max(1,opts.deadline-Date.now())) : timeout);
     const deadline = stream ? setTimeout(() => ctrl.abort(), MAX_STREAM_MS) : null;
     try {
+      const usageRow=this.health.entry(id);
+      opts.beforeSend?.();
       const resp = await fetchModel(url, {
         method: 'POST',
         headers: Brain._headers(key),
@@ -448,7 +449,7 @@ class Brain {
         ? m.content.reduce((sum, part) => sum + (part.text?.length || 0), 0) : String(m.content || '').length), 0);
       const recordUsage = (usage, replyLength) => {
         settle?.(usage);
-        this._emitUsage(id, { model:body.model }, usage, promptChars, replyLength);
+        this._emitUsage(id, { model:body.model }, usage, promptChars, replyLength, usageRow);
       };
 
       if (!stream) {

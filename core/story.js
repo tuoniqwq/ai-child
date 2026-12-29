@@ -90,7 +90,7 @@ function conflicts(store,s) {
   for(const f of store.memory.facts.slice(-300)) {
     if(f.source==='self-name') continue;
     const t=f.content.replace(/[。！! ]+$/u,'');
-    const m=/^(用户|他|她|妈妈|爸爸|对方)(?:的)?(生日是|住在|名字是|叫做|最喜欢的颜色是|养了|不喜欢|喜欢)([^，。；！？]{1,30})$/u.exec(t);
+    const m=/^(用户|他|她|妈妈|爸爸|对方)(?:的)?(生日是|住在|名字是|叫做|最喜欢的颜色是|不喜欢|喜欢)([^，。；！？]{1,30})$/u.exec(t);
     if(!m) continue;
     const pref=m[2].endsWith('喜欢');
     const key=m[1]+':'+(pref?'偏好'+m[3]:m[2]);

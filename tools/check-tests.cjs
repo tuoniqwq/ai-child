@@ -6,7 +6,7 @@ const args=process.argv.slice(2);
 if(args.length>1 || args.length && args[0]!=='--quick') throw Error('用法：node tools/check-tests.cjs [--quick]');
 const root=fs.realpathSync(os.tmpdir());
 const dir=fs.mkdtempSync(path.join(root,'ai-child-tests-'));
-const files=args.length?['tests/reliability.test.cjs','tests/inner-life.test.cjs','tests/agency.test.cjs','tests/story.test.cjs']:['tests/*.test.cjs'];
+const files=args.length?['tests/reliability.test.cjs','tests/cross-feature.test.cjs','tests/inner-life.test.cjs','tests/agency.test.cjs','tests/story.test.cjs']:['tests/*.test.cjs'];
 try {
   const result=spawnSync(process.execPath,['--test','--test-concurrency=1','--test-reporter=spec',...files],{
     cwd:path.resolve(__dirname,'..'),stdio:'inherit',env:{...process.env,TEMP:dir,TMP:dir,TMPDIR:dir}

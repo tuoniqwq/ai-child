@@ -112,7 +112,7 @@ function artworkIndex(store, editions = () => []) {
       for (let i = messages.length - 1; i >= 0; i--) {
         const item = messages[i], rel = item?.image;
         if (seen.has(rel) || (cachedOnly && !candidates.has(rel))) continue;
-        if (isEdition ? !editionPath(rel) : item?.role !== 'assistant' || !generatedImagePath(rel)) continue;
+        if (isEdition ? !editionPath(rel) : item?.role !== 'assistant' || item.localOnly || !generatedImagePath(rel)) continue;
         seen.add(rel);
         if (recentMismatch(rel,hashes)) continue;
         const hash = await index(rel,null,targets);

@@ -242,25 +242,36 @@ function createWeb({ store, brain, askBox, notifyNote }) {
     const lastTry = store.emotion.lastWebTry ? new Date(store.emotion.lastWebTry).getTime() : 0;
     if (lastTry && now.getTime() - lastTry < 3600000) return null;
 
-    store.emotion.lastWebTry = now.toISOString();
-    store.emotion.webAutonomous = { date: today, count: used + 1 };
-    store.saveEmotion();
-    if(planned) return publicTopic(planned.query);
+    // 选题请求实际发出才扣一次。切换服务商和内部重试仍属于同一轮。
+    let counted=false;
+    function recordAttempt() {
+      if(counted) return;
+      if(!canContinue()) throw Error('本轮模型请求已取消');
+      const e=store.emotion, previous={lastWebTry:e.lastWebTry,webAutonomous:e.webAutonomous};
+      if(e.lastWebTry && +now-Date.parse(e.lastWebTry)<3600000) throw Error('本轮模型请求已取消');
+      e.lastWebTry=now.toISOString();
+      e.webAutonomous={date:today,count:used+1};
+      try { store.saveEmotion(); }
+      catch(err) { Object.assign(e,previous);throw err; }
+      counted=true;
+    }
+    if(planned) return {query:publicTopic(planned.query),recordAttempt};
 
     let idea = null, truncated=false;
     try {
       const fitBackground = budget => buildWebTopicPrompt(store, now, budget);
-      const { reply } = await brain.chat([{ role:'user', content:fitBackground() }], null, { task:'proactive',canContinue, fitBackground, deadline:Date.now()+10000,reportRequest:info=>{if(info.outputLimit)truncated=true;} });
+      const { reply } = await brain.chat([{ role:'user', content:fitBackground() }], null, { task:'proactive',canContinue, beforeSend:recordAttempt, fitBackground, deadline:Date.now()+10000,reportRequest:info=>{if(info.outputLimit)truncated=true;} });
       idea = Brain.extractJSON(reply);
     } catch (e) {
       console.log('[联网] 选题失败：' + e.message);
       return null;
     }
-    return !truncated && idea?.need===true ? publicTopic(idea.query) : null;
+    return !truncated && idea?.need===true ? {query:publicTopic(idea.query),recordAttempt} : null;
   }
 
   let autonomousWebRequest = null;
   async function tryAutonomousWeb(now, planned) {
+    if(autonomousWebRequest) return null;
     const cfg = webRuntimeCfg();
     const revision = webPermissionRevision;
     if (!cfg.enabled || !cfg.autonomous) { console.log('[联网] 自己上网跳过：没开或没允许自主联网'); return null; }
@@ -288,9 +299,11 @@ function createWeb({ store, brain, askBox, notifyNote }) {
         }
         return null;
       }
-      const query = await askWebTopic(now, canContinue,planned);
+      const topic = await askWebTopic(now, canContinue,planned);
+      const query=topic?.query;
       if (!canContinue()) return null;
       if (!query) { console.log('[联网] 自己上网跳过：今天次数用完，或模型这次没有想到要查什么'); return null; }
+      topic.recordAttempt();
       attempted=true;
       const s = await searchWeb(query, options, console.log);
       if (!canContinue()) return null;

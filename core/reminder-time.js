@@ -41,8 +41,19 @@ function localReminder(text,now=new Date()) {
   return parseTimedRequest(text,now);
 }
 
+// 先看整句，再拆多个时间。改口和撤回都不能作为最后一项的正文保存。
+function changedMind(q) {
+  if(q.length>160 || !/(?:提醒(?:一下)?我|叫我|喊我)/.test(q)) return false;
+  const line=q.replace(/\s+/g,'');
+  const edit=/[，,。；;！!](?:算了|不对|说错了|改(?:成|为|到)|换(?:成|到)|还是改|不用了|取消吧|别(?:再)?(?:设|提醒)|不(?:用|要)(?:再)?(?:设|提醒))|算了(?:别设了|不设了)?$|(?:改成|改到|改为)(?=(?:明天|后天|早上|晚上|上午|下午)?[\d零一二两三四五六七八九十]+[点时:：])/u.exec(line);
+  if(!edit) return false;
+  const head=line.slice(0,edit.index);
+  return /提醒(?:一下)?我|叫我|喊我/.test(head) && /[点时]|[:：]\d{2}|分钟|秒后|天后/.test(head);
+}
+
 function parseTimedRequest(text,now,pending) {
   let q=String(text).trim().replace(/[。！!，,]+$/,'');
+  if (changedMind(q)) return {error:'这句里有改口或撤回，提醒没有保存。需要的话，请把最终时间和事项再说一遍。'};
   if (declinesNewReminder(q)) return null;
   if (!q || q.length>160 || /[?？]|不要|不用|取消|(?<!分)别提醒|每天|每周|每隔|能不能|如果|还是|或者/.test(q)) return null;
   q=q.replace(/^(?:麻烦你|请你|请|你|帮我|记得)[，,、\s]*/,'')
@@ -71,7 +82,7 @@ function parseTimedRequest(text,now,pending) {
     if(times.some(t=>t.ambiguousDay)) return clarifyDay();
     const personAction=/^(?:给|帮|替|联系|通知|叫|找|问|接|邀请|向|让|跟|和)/;
     if(tasks.some((part,i)=>i>0 && personAction.test(tasks[i-1]) &&
-       !personAction.test(part) && !/^(?:去|吃|喝|做|开|写|看|买|整理)/.test(part))) return unclear;
+       !personAction.test(part) && !/^(?:去|吃|喝|做|开|写|看|买|整理|送|遛|洗|取|背|复习|读|跑|打|还|交|收|上|下|睡|起床|散步|浇|喂|换|带|学|办|准备|检查|预约|出门|回家)/.test(part))) return unclear;
     if(tasks.length!==times.length || tasks.some(t=>!t || readTimes(t))) return unclear;
     const items=times.map((time,i)=>timedItem({times:[time]},tasks[i],now,null));
     if(items.some(item=>!item || item.error)) return unclear;
@@ -231,10 +242,10 @@ function timeOnly(q,what,now,targetDate) {
 
 function chatReminder(text,pending,now=new Date()) {
   const q=String(text).trim().replace(/[。！!，,]+$/,'').trim();
-  if (declinesNewReminder(q)) return null;
   const waiting=pending?.untimed && !pending.done && !pending.dueAt;
   const timed=parseTimedRequest(q,now,waiting ? pending : null);
   if (timed) return timed;
+  if (declinesNewReminder(q)) return null;
   if (waiting) {
     const result=timeOnly(q.replace(/吧$/,''),pending.text,now,pending.targetDate);
     if (result) return {...result,updateId:pending.id};

@@ -71,7 +71,8 @@ async function assess(store,brain,text) {
   if (!text || text.length>1500 || localOnlyRequest(text) || !comfort.enabled(store,'intent') || store.locked) return null;
   const settings=store.settings, active=settings.active;
   // 判断会带上对话原文。只选聊天名单里的第一家可用服务，不另行转发。
-  const providerId=orderFor(settings,'chat').find(id=>brain.isUsable(id));
+  const order=orderFor(settings,'chat'), usable=id=>brain.isUsable(id);
+  const providerId=(brain.health?.available(order,usable) ?? order).find(usable);
   if (!providerId) return null;
   const keys=Object.keys(groups).filter(k=>settings.intent?.[k]===true &&
     (k!=='web' || (settings.web?.enabled && !deniesWeb(text))) &&

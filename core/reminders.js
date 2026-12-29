@@ -108,7 +108,7 @@ function startReminderLoop(store, deliver, log = console.log) {
 }
 
 // 待办列表（给界面用）：没做的在前、按时间排；已做的沉底。纯函数，可测。
-function listItems(store, limit = 200) {
+function listItems(store, limit = Infinity) {
   const now = Date.now();
   const items = ((store.reminders && store.reminders.items) || []).map(r => ({
     id: r.id,
@@ -129,6 +129,7 @@ function listItems(store, limit = 200) {
     return left-right;
   });
   // 取前 limit 条：排序是"未完成在前、到期升序"，取尾部会丢掉最紧迫的那批
+  if(limit===Infinity) return items;
   return items.slice(0, Math.max(1, Number(limit) || 200));
 }
 

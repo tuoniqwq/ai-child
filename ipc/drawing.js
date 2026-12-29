@@ -7,7 +7,7 @@ const {
   renderBitmap
 } = require('../core/pixelart');
 const { Brain } = require('../core/brain');
-const { inQuietHours } = require('../core/proactive');
+const { inQuietHours,sharedDrawings } = require('../core/proactive');
 const { buildDrawTopicPrompt } = require('../core/prompt');
 const {inspiration}=require('../core/life-links');
 const growth=require('../core/growth');
@@ -308,6 +308,11 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
   function keepDrawingForDelivery(drawn, subject, started, wishId) {
     if(wishId && !store.workshopWishes?.some(w=>w.id===wishId && !w.cancelledAt && w.status!=='finished')) return null;
     if (drawingStopped(store, subject, started.toISOString(), new Date(), false)) return null;
+    // 生成途中也可能已经手动交付同题画作。
+    if(subject) {
+      const rows=require('../core/file-context').backgroundRows(store.history.messages);
+      if(sharedDrawings(rows).delivered(store,{subject,wishId,started:started.toISOString()})) return null;
+    }
     const text = drawn.caption || '我刚画了一张。';
     drawn.subject = subject;
     if (wishId) drawn.wishId = wishId;
@@ -324,12 +329,13 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
 
   // 暂停只影响对应的画题。另一张成稿需要暂存时，原画仍在待发列表里。
   function pendingArtwork(now,requiredSubject) {
+    workshop.clearDelivered?.();
     const emotion = store.emotion;
     const paused = Array.isArray(emotion.pausedDrawings) ? emotion.pausedDrawings : [];
     const queue = [emotion.undeliveredDrawing,...paused].filter(Boolean);
     const deferred = new Set();
     const kept = queue.filter(item=>{
-      if(item.wishId && store.workshopWishes?.some(w=>w.id===item.wishId && w.cancelledAt)) return false;
+      if(item.wishId && store.workshopWishes?.some(w=>w.id===item.wishId && (w.cancelledAt || w.status==='finished'))) return false;
       if (drawingStopped(store,item.subject,item.started,now,false)) return false;
       try {
         const file = storedImagePath(path.join(store.dir,'图片'),item.rel);

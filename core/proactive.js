@@ -94,13 +94,24 @@ function recentMessages(store) {
 // 旧版本只把「我想画一只鸟」存作普通消息。只追认孩子自己的明确想法，
 // 避开引述、向用户提问和已经画好的配文，不再用模型猜一遍主题。
 function drawingSubject(text, promise = false) {
-  const clauses = String(text || '').slice(0, 2400).split(/[。！；，,;!\n]/u);
+  const full=String(text || '').slice(0,2400);
+  const clauses=full.split(/[。！；，,;!\n]/u);
+  let offset=0;
   for (const clause of clauses) {
+    const start=offset;
+    offset+=clause.length+1;
     const line = clause.trim();
     if (!line || /[？?「」『』“”"]/.test(line)) continue;
     const wish = line.match(/^(?:(?:下次|等会儿?|回头|待会儿?|这次|接下来)\s*)?(?:我(?:还|也|突然|有点|一直|刚好|好)?(?:想要?|打算|准备|要|会|答应|决定|来)|(?:想要?|打算|准备))\s*(?:(?:给|为|帮)(?:你|您|他|她|养育者|主人))?画(.+)$/u);
     const named = wish || (promise && line.match(/^(?:答应)?(?:(?:给|为|帮)(?:你|您|他|她|养育者|主人))?画(.+)$/u));
     if (!named) continue;
+    if(!promise) {
+      // 同句前面的条件和后面的征询、撤回都要看。后面另起一句作出的新选择仍然有效。
+      const lead=full.slice(0,start).split(/[。！？!?；;\n]/u).at(-1);
+      const tail=full.slice(start);
+      if(/如果|要是|假如|也许|或许|可能|有空的话|等有空/u.test(lead) ||
+         /算了|不画|先不画|没答应|不想画|取消画|改天再画|你觉得.{0,12}[？?吗呢]|好不好|行不行|可以吗|怎么样[？?]/u.test(tail)) continue;
+    }
     const subject = named[1].replace(/^(?:一?[张幅只个条朵棵]|一下)/u, '')
       .replace(/(?:给你看|送给你|给你|给他看)?[啦吧呀呢啊哦～~]*$/u, '').trim().slice(0, 100);
     if (subject && !/^(?:画|图|一?幅画|一?张图|些什么|什么|了|过|完|好)/u.test(subject)) return subject;
@@ -109,15 +120,29 @@ function drawingSubject(text, promise = false) {
 }
 
 // 只认确实分享的同题新图。发图、迟到的反思和启动补记都走同一套判断。
-function drawingReceipt(store,rows) {
-  const latest=new Map();
+function sharedDrawings(rows) {
+  const latest=new Map(),sent=new Set();
   const now=Date.now();
   for(const m of rows) {
-    if(m?.role!=='assistant' || m.fileOrigin || m.localOnly || !generatedImagePath(m.image) ||
-       !m.drawingSubject || !(Date.parse(m.time)<=now)) continue;
+    if(m?.role!=='assistant' || m.fileOrigin || m.localOnly || !generatedImagePath(m.image) || !(Date.parse(m.time)<=now)) continue;
+    sent.add(m.image);
+    if(!m.drawingSubject) continue;
     const key=subjectKey(m.drawingSubject);
     if(!latest.has(key) || Date.parse(latest.get(key))<Date.parse(m.time)) latest.set(key,m.time);
   }
+  // 暂停期间交付的同题新画属于另一个选择。判断以实际发图时间为准，重启后也一样。
+  function delivered(store,item) {
+    if(sent.has(item.rel)) return true;
+    const time=latest.get(subjectKey(item.subject));
+    if(!time || !(Date.parse(time)>=Date.parse(item.started))) return false;
+    const wish=item.wishId && store.workshopWishes?.find(w=>w.id===item.wishId);
+    return !(wish?.pausedUntil>Date.parse(time)) && !drawingStopped(store,item.subject,item.started,new Date(time));
+  }
+  return {latest,delivered};
+}
+
+function drawingReceipt(store,rows) {
+  const {latest}=sharedDrawings(rows);
   return p=>{
     if(!latest.size || !p || p.by==='user' || p.done || p.cancelledAt || p.expiredAt) return;
     const subject=drawingSubject(p.text,true);
@@ -525,4 +550,4 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
   };
 }
 
-module.exports = { stopDrawingWish, startProactive, proactiveGate, inQuietHours, driftPlan, sulkPlan, drawingReceipt, drawingSubject, looseWish, released };
+module.exports = { stopDrawingWish, startProactive, proactiveGate, inQuietHours, driftPlan, sulkPlan, sharedDrawings, drawingReceipt, drawingSubject, looseWish, released };

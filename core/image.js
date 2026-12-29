@@ -134,6 +134,10 @@ function drawingInquiry(text) {
   return {kind:evaluation?'review':'progress',topic:subjectKey(topic)};
 }
 
+function originalArtwork(messages,image) {
+  return messages.findLast(m=>m?.role==='assistant' && !m.localOnly && m.image===image) || {image};
+}
+
 function recentArtwork(text, messages, now = new Date()) {
   const inquiry=drawingInquiry(text);
   if(inquiry?.kind==='review') {
@@ -156,7 +160,7 @@ function recentArtwork(text, messages, now = new Date()) {
   const pointsAtPicture = /(?:这|那)(?:一)?(?:张|幅)(?:图|画|图片)?(?:是你|是不是你)/.test(text);
   const datedWork=/(?:今天|昨天|前天).{0,8}画(?:的|过的|了)/.test(text);
   if (!datedWork && (kind === 'shown' || pointsAtPicture)) {
-    if (generatedImagePath(lastImage?.image)) return messages.findLast(m => m?.role === 'assistant' && m.image === lastImage.image) || {image:lastImage.image};
+    if (generatedImagePath(lastImage?.image)) return originalArtwork(messages,lastImage.image);
     return pointsAtPicture ? { reason:'这张图没有和我的作画记录对上，暂时不能确定作者。' } : null;
   }
   let works = messages.filter(m => m?.role === 'assistant' && !m.localOnly && generatedImagePath(m.image));
@@ -344,7 +348,7 @@ function attachImage(messages, dataUrl) {
 
 module.exports = {
   DEFAULT_IMAGE_CFG, EDITABLE_PIXEL_SIZES, DRAW_SIZES, IMAGE_MAX_BYTES, cfgOf,
-  subjectKey, drawingStopped, mayScheduleDrawing, formatRetry, drawingInquiry, looksLikeDrawAsk, simpleDrawCancellation, drawSubject, recentArtwork, artworkMemoryReply, generatedImagePath, artworkQuestion, buildGenBody, extractImage,
+  subjectKey, drawingStopped, mayScheduleDrawing, formatRetry, drawingInquiry, looksLikeDrawAsk, simpleDrawCancellation, drawSubject, recentArtwork, originalArtwork, artworkMemoryReply, generatedImagePath, artworkQuestion, buildGenBody, extractImage,
   decodeDataUrl, extForMime, toDataUrl, saveImage, isInsideDir, attachImage,
   IMAGE_DIR_NAME, relFor, storedImageRoot
 };

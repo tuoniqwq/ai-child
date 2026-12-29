@@ -1038,6 +1038,9 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.equal(replayPair[1].image,oldPixel);
     assert.match(replayPair[1].content,/再发一次/);
     assert.match(await say(replayText+' 12/15 09:00'),/再发一次/);
+    const followup={text:'这张图是你画的吗',artworkRef:oldPixel,allowVision:false};
+    await js('window.child.sendMessage('+JSON.stringify(followup)+')');
+    assert.match(read('chat-history.json').messages.at(-1).content,/旧像素画/);
     assert.match(await say('把你今天画的小鸟再发一次'),/没找到/);
     assert.equal(calls.length,beforeReplay);
     assert.ok(!read('chat-history.json').messages.at(-1).image);
@@ -1447,6 +1450,16 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await first;
     assert.equal(await js("$('todos-list').querySelector('.todo-text').textContent"),'新列表');
     report.staleRepliesIgnored=true;
+    ipcMain.removeHandler('todos-list');
+    ipcMain.handle('todos-list',()=>({items:Array.from({length:201},(_,i)=>({id:'restored-'+i,text:'导入待办'+i,done:false}))}));
+    await js("refreshTodos()");
+    assert.ok(await js(`(()=>{
+      const list=$('todos-list'), draft=list.querySelector('[data-todo-id="restored-3"]');
+      draft.value='2035-12-01T09:15';
+      list.querySelector('.todo-more').click();
+      return list.querySelectorAll('.todo-row').length===201 && !list.querySelector('.todo-more') &&
+        list.lastElementChild.textContent.includes('导入待办200') && draft.isConnected && draft.value==='2035-12-01T09:15';
+    })()`));
     ipcMain.removeHandler('reminder-rendered');
     let acknowledgements=0;
     ipcMain.handle('reminder-rendered',()=>{acknowledgements++;});
@@ -1707,6 +1720,11 @@ server.listen(0,'127.0.0.1',async()=>{try {
     const [depart,back]=reminders().slice(11);
     assert.deepEqual([depart.text,back.text],['出门','回家']);
     assert.equal(Date.parse(back.dueAt)-Date.parse(depart.dueAt),3*3600000);
+    for(const q of ['明天九点提醒我浇花，改成十点','明早八点和九点分别提醒我吃饭和吃药，算了'])
+      assert.match((await ask(q)).content,/没有保存/);
+    assert.equal(reminders().length,13);
+    await ask('明早八点和九点分别提醒我接孩子和送快递');
+    assert.deepEqual(reminders().slice(13).map(i=>i.text),['接孩子','送快递']);
     report.independentReminders=true;
     server.close();return finish();
   }
@@ -1738,14 +1756,24 @@ server.listen(0,'127.0.0.1',async()=>{try {
       const rows=read('chat-history.json').messages;
       assert.equal(rows.at(-2).content,q);
       assert.ok(rows.at(-1).content.includes(clock),rows.at(-1).content);
-      assert.ok(await js('messagesEl.textContent.includes('+JSON.stringify(clock)+')'));
+      const bubble=await js("messagesEl.querySelector('.msg.child:last-child')?.textContent");
+      assert.ok(bubble?.includes(clock),JSON.stringify({clock,bubble}));
       assert.equal(calls.length,0);
     };
     await ask('小朋友,电脑时间已经校准了,你看看现在是几点','16:49（下午4点49分）');
     fixtureNow+=60000;
     await ask('时间对了吗？再看看现在是上午还是晚上','16:50（下午4点50分）');
     fixtureNow=new ActualDate(2026,11,15,0,8).getTime();
-    await ask('我刚回来，你看现在几点了？','00:08（凌晨0点零8分）');
+    // 让单独的分片通知晚于调用结果，检查本机整句仍能出现在本轮气泡里。
+    const send=w.webContents.send,late=[];
+    w.webContents.send=function(channel,...args) {
+      if(channel==='chat-delta') {late.push(args);return;}
+      return send.call(this,channel,...args);
+    };
+    try {
+      await ask('我刚回来，你看现在几点了？','00:08（凌晨0点零8分）');
+      assert.equal(late.length,0,'本机整句不能留到下一轮');
+    } finally {w.webContents.send=send;}
     report.localClockWithPreamble=true;
     const other='我在东京，现在几点？';
     assert.ok((await js('window.child.sendMessage('+JSON.stringify(other)+')')).ok);

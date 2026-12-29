@@ -15,7 +15,14 @@ contextBridge.exposeInMainWorld('child', {
   getState: (consumePending) => ipcRenderer.invoke('get-state', consumePending),
   historyMonths: () => ipcRenderer.invoke('history-months'),
   historyPage: (month, cursor) => ipcRenderer.invoke('history-page', month, cursor),
-  sendMessage: (text) => ipcRenderer.invoke('send-message', text),
+  sendMessage: async text => {
+    const result=await ipcRenderer.invoke('send-message',text);
+    if(typeof result?.localText!=='string') return result;
+    const {localText,...status}=result;
+    // 维持原有窗口接口，先交付一次正文，随后才让发送方结束本轮。
+    ipcRenderer.emit('chat-delta',null,localText);
+    return status;
+  },
   soundLevel: level => ipcRenderer.invoke('sound-level',level),
   soundClip: samples => ipcRenderer.invoke('sound-clip',samples),
   setName: (name) => ipcRenderer.invoke('set-name', name),

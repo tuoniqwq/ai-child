@@ -43,14 +43,28 @@ function diaryPlan(store, now = new Date()) {
 // 人也能直接读的那份：data\日记\2026-12-04.md
 // 同一天可能有多篇（手动"再写一篇"会追加）：整份文件按当天全部篇目重写，不做"在末尾追加"——
 // 否则定时补记把当天那篇替换掉之后，md 里会留着一段过时的旧内容。
-function writeMarkdown(store, entry) {
+function renderedDay(store,date) {
+  const entries=(store.diary.entries || []).filter(e=>e?.date===date);
+  const voices=(store.monologue?.items || []).filter(e=>e?.date===date);
+  return entries.length ? diaryMarkdown(entries,voices) : '';
+}
+
+function writeMarkdown(store, entry, previous='', log=console.log) {
   if (store.locked) return;
   const dir = path.join(store.dir, '日记');
   fs.mkdirSync(dir, { recursive: true });
-  const sameDay = (store.diary.entries || []).filter(e => e && e.date === entry.date);
-  const legacyVoices = (store.monologue?.items || []).filter(note => note?.date === entry.date);
-  const text = diaryMarkdown(sameDay.length ? sameDay : [entry], legacyVoices);
-  fs.writeFileSync(path.join(dir, `${entry.date}.md`), text, 'utf8');
+  const file=path.join(dir,entry.date+'.md'), text=renderedDay(store,entry.date) || diaryMarkdown([entry]);
+  // 手工编辑不在 JSON 中。覆盖前与本次更新前的版本比较，留底失败时保留原文件。
+  let current;
+  try { current=fs.readFileSync(file,'utf8'); }
+  catch(err) { if(err.code!=='ENOENT') throw err; }
+  if(current===text) return;
+  if(current!==undefined && current!==previous) {
+    const name=entry.date+'-手动编辑-'+require('node:crypto').randomUUID()+'.md';
+    fs.copyFileSync(file,path.join(dir,name),fs.constants.COPYFILE_EXCL);
+    log('[日记] 检测到外部修改，已另存为 '+name);
+  }
+  fs.writeFileSync(file,text,'utf8');
 }
 
 function diaryMarkdown(entries, legacyVoices = []) {
@@ -128,7 +142,7 @@ function fillMissingDays(store, now = new Date(), log = console.log, archivedDay
   }));
   if (entries.length) store._saveDiaryEntries(entries);
   for (const entry of entries) {
-    try { writeMarkdown(store, entry); } catch (e) { log('[日记] Markdown 存档失败（不影响记录）：' + e.message); }
+    try { writeMarkdown(store, entry, '', log); } catch (e) { log('[日记] Markdown 存档失败（不影响记录）：' + e.message); }
   }
   if (picked.length) log(`[日记] 补上了 ${picked.length} 天的日记空缺：${picked.join('、')}`);
   return { filled: picked };
@@ -201,13 +215,14 @@ async function generateDiary(store, brain, now, log, opts) {
     innerVoice
   };
   // 自动开关只控制下一次启动。已经发出的请求允许保存，手动请求仍可单独发起。
+  const previous=renderedDay(store,key);
   store._withRollback(['diary','monologue'], () => {
     // 只更新明确标记为自动生成的篇目。旧版本无法区分来源，按手写保护。
     if(entry.automatic && store.getDiary(key)?.automatic===true) store.upsertDiaryEntry(entry);
     else store.appendDiaryEntry(entry);
     if (innerVoice) store.addMonologue(innerVoice, key);
   });
-  try { writeMarkdown(store, entry); } catch (e) { log('[日记] Markdown 存档失败（不影响记录）：' + e.message); }
+  try { writeMarkdown(store, entry, previous, log); } catch (e) { log('[日记] Markdown 存档失败（不影响记录）：' + e.message); }
   log(`[日记] 已写 ${key}：${entry.title}（${content.length} 字，${plan.reason}）`);
   return { ok: true, entry };
 }
@@ -221,10 +236,13 @@ function startDiaryLoop(store, brain, log = console.log) {
   const tick = async () => {
     const now = new Date();
     const key = localDateKey(now);
-    if (busy || store.locked) return;
+    if (busy || store.locked || store.settings.routes?.diary?.length===0) return;
     if (attemptDate !== key) { attemptDate = key; fails = 0; }
     if (fails >= 3) return;
-    if (!brain.hasUsable()) return; // 没有能用的服务商，问了也白问
+    const available=brain.isUsable
+      ? require('./provider-routing').orderFor(store.settings,'diary').some(id=>brain.isUsable(id))
+      : brain.hasUsable();
+    if(!available) return;
     if (!diaryPlan(store, now).write) return;
 
     busy = true;
@@ -232,6 +250,7 @@ function startDiaryLoop(store, brain, log = console.log) {
       await writeDiary(store, brain, now, log);
       fails = 0;
     } catch (e) {
+      if(store.locked || store.settings.routes?.diary?.length===0) return;
       fails++;
       log('[日记] 失败（下一轮再试）：' + e.message);
       if (fails >= 3) log('[日记] 今天不再重试了');

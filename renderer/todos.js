@@ -4,6 +4,8 @@ function createTodoView({ $, messagesEl, addBubble, fmtTime, friendlyError, open
   const list = $('todos-list');
   const displayFields = ['text', 'done', 'dueAt', 'targetDate', 'cancelled', 'deliveredAt', 'overdue'];
   let rows = new Map();
+  const pageSize=200;
+  let visibleCount=pageSize;
   let todosRevision = 0;
   let scheduled = null;
 
@@ -135,7 +137,7 @@ function createTodoView({ $, messagesEl, addBubble, fmtTime, friendlyError, open
     }
     const next = new Map();
     const ordered = [];
-    for (const item of items) {
+    for (const item of items.slice(0,visibleCount)) {
       const previous = next.has(item.id) ? undefined : rows.get(item.id);
       let entry = previous;
       if (!previous || !displayFields.every(key => item[key] === previous.item[key])) {
@@ -144,6 +146,16 @@ function createTodoView({ $, messagesEl, addBubble, fmtTime, friendlyError, open
       }
       next.set(item.id, entry);
       ordered.push(entry.row);
+    }
+    if(items.length>visibleCount) {
+      const more=document.createElement('button');
+      more.className='mini todo-more';
+      more.textContent='显示更多（还有 '+(items.length-visibleCount)+' 条）';
+      more.addEventListener('click',()=>{
+        visibleCount+=pageSize;
+        renderTodos(items);
+      });
+      ordered.push(more);
     }
     if (!rows.size) {
       list.replaceChildren(...ordered);

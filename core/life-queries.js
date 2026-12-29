@@ -62,19 +62,26 @@ function progress(store,workshop,topic,now) {
       status:p.cancelledAt?'cancelled':p.expiredAt?'expired':p.done?'finished':'waiting'});
   }
   const wishes=[...pinned];
+  const ids=new Set(pinned.map(w=>w.id));
+  for(const plan of require('./plan-state').describe(store,now)) {
+    if(ids.has(plan.id)) continue;
+    const status=plan.stage==='done'?'finished':plan.stage==='research'?'waiting':plan.stage;
+    wishes.push({...plan,status,planLabel:plan.label});
+  }
   for(const row of latest.values()) {
-    if(!pinned.some(w=>subjectKey(w.subject)===subjectKey(row.subject) &&
+    if(!wishes.some(w=>subjectKey(w.subject)===subjectKey(row.subject) &&
+       (!['cancelled','failed'].includes(w.status) || Date.parse(w.time)>=Date.parse(row.time)) &&
        (w.status!=='finished' || Date.parse(w.finishedAt || w.time)>=Date.parse(row.time)))) wishes.push(row);
   }
   const status=w=>w.status==='cancelled'?'已取消':w.status==='expired'?'已过期':w.status==='finished'?'已画好':w.pausedUntil>+now?'暂停中':
     w.awaitingDelivery?'已画好，等着发送':w.status==='failed'?'上次没画成，可以在「想做的事」点「画这张」':
     w.status==='waiting'?'等着画':'只是想过，还没查到后来画好的记录';
-  const describe=w=>(w.promise?'约定的':'')+'「'+clean(w.subject,100)+'」'+status(w);
+  const describe=w=>(w.promise?'约定的':'')+'「'+clean(w.subject,100)+'」'+(w.planLabel || status(w));
   const key=subjectKey(topic);
   if(!key || /^(?:画|那张画|那幅画|你|它|这张画)$/.test(key)) {
     const unfinished=wishes.filter(w=>!['finished','cancelled','expired'].includes(w.status));
     const rows=(unfinished.length?unfinished:wishes.slice(-3)).slice(0,6);
-    return rows.length?(rows.some(w=>w.promise)?'画画进度里，':'钉住的画里，')+rows.map(describe).join('，')+'。':'小屋里还没钉住画画心愿。';
+    return rows.length?(rows.some(w=>w.promise || w.planLabel)?'画画进度里，':'钉住的画里，')+rows.map(describe).join('，')+'。':'小屋里还没钉住画画心愿。';
   }
   const waiting=[store.emotion.undeliveredDrawing,...(Array.isArray(store.emotion.pausedDrawings)?store.emotion.pausedDrawings:[])];
   const candidates=[...wishes,...suggestions].filter(w=>Date.parse(w.time)<=+now);
@@ -89,8 +96,8 @@ function progress(store,workshop,topic,now) {
   if(!hits.length) return '在画画心愿和近期作品里没对上这个画题。旧画可以到「成长 → 成长相册」找。';
   const matching=candidates.filter(w=>subjectKey(w.subject)===hits[0]).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
   const wish=matching[0];
-  if(wish?.promise && ['cancelled','expired'].includes(wish.status)) return describe(wish)+'。';
-  if(matching.filter(w=>w.status && w.status!=='finished').length>1) return '有好几条同名心愿，在「小屋 → 想做的事」里可以分别看进度。';
+  if((wish?.promise || wish?.planLabel) && ['cancelled','expired'].includes(wish.status)) return describe(wish)+'。';
+  if(matching.filter(w=>w.status && !['finished','cancelled','expired','failed'].includes(w.status)).length>1) return '有好几条同名心愿，在「小屋 → 想做的事」里可以分别看进度。';
   const work=works.findLast(m=>subjectKey(m.drawingSubject)===hits[0] && (!wish || Date.parse(m.time)>=Date.parse(wish.time)));
   if(work && !(wish?.pausedUntil>Date.parse(work.time))) return '「'+clean(work.drawingSubject,100)+'」已经画好发过了，记录是 '+localMinute(new Date(work.time))+'。';
   if(!wish) return '这幅画的进度暂时没核对上。';
