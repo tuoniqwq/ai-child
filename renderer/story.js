@@ -189,11 +189,20 @@ const storyDesk=(()=>{
       if(info.drafts?.length) {
         const drafts=node('div',undefined,'wish-card');
         drafts.append(node('strong','还没画完的画'),note('先留在本机。接着画会打开原画，不会自动上传、改图或发消息。'));
-        for(const d of info.drafts) {
-          const item=row(photo(d.image,'未完成的像素画'),note(new Date(d.time).toLocaleDateString()+' · '+d.label));
-          if(d.resume && continueDrawing) item.append(button('打开一起画',()=>continueDrawing(d.image)));
-          drafts.append(item);
+        let shown=0;
+        const more=button('再看一些草稿',showMore);
+        function showMore() {
+          if(!active() || token!==revision) return;
+          more.remove();
+          for(const d of info.drafts.slice(shown,shown+12)) {
+            const item=row(photo(d.image,'未完成的像素画'),note(new Date(d.time).toLocaleDateString()+' · '+d.label));
+            if(d.resume && continueDrawing) item.append(button('打开一起画',()=>continueDrawing(d.image)));
+            drafts.append(item);
+            shown++;
+          }
+          if(shown<info.drafts.length) drafts.append(more);
         }
+        showMore();
         diary.append(drafts);
       }
       diary.append(note('打算可以改变，也可以放下。这里的想法不会变成提醒或约定。'));

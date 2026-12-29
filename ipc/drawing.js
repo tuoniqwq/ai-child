@@ -183,7 +183,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     } catch { return png; }
   }
 
-  async function makePixelDrawing(subject, vision, maxAttempts = 2, onAttempt, reference, stillWanted=()=>true) {
+  async function makePixelDrawing(subject, vision, maxAttempts = 2, onAttempt, reference, stillWanted=()=>true, privateDraft=false) {
     const provider = reference ? store.getProvider(store.settings.active) : pixelProvider(vision);
     if (!provider) throw new Error('像素画没画成：请先配置可用的对话服务商。');
     const opts = { task:'pixel',providerId:provider.id, onlyPreferred:!!(reference || vision), beforeFallback:onAttempt,
@@ -199,14 +199,15 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
         (!vision || initialVision === visionScope(cfg)) && (!onAttempt || (cfg.autonomous && store.settings.proactive && !inQuietHours(store.settings.quiet)));
     };
     const size = imageCfg().pixelSize;
-    const route = !reference && imageCfg().vision && comfort.enabled(store,'review') ? currentVisionRoute(imageCfg()) : '';
+    const route = !reference && (!privateDraft || imageCfg().reviewDrafts) && imageCfg().vision && comfort.enabled(store,'review') ? currentVisionRoute(imageCfg()) : '';
     const artwork = await requestPixelBitmap(subject, vision, opts, maxAttempts, onAttempt, size, reference);
     if (!artwork) return null;
     const { plan, bitmap } = artwork;
     let png, saved;
     try {
       png = pixelPNG(bitmap, size, size);
-      if (route) png = await reviewPixel(png,bitmap,plan,subject,size,route,!!onAttempt,stillWanted);
+      if (route) png = await reviewPixel(png,bitmap,plan,subject,size,route,!!onAttempt,
+        ()=>stillWanted() && (!privateDraft || imageCfg().reviewDrafts));
       saved = await saveImage(path.join(store.dir, '图片'), png, '.png', new Date(), '像素画');
       await artworks.index(saved.rel,png);
     } catch (err) {
@@ -430,8 +431,13 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
       const count = store.emotion.drawAutonomous?.date === date ? Number(store.emotion.drawAutonomous.count) || 0 : 0;
       if (count >= current.maxPerDay) throw new Error('今天的自主画图尝试次数已用完');
       const e=store.emotion;
-      const previous={drawAutonomous:e.drawAutonomous,drawingFailures:e.drawingFailures,
+      const previous={lastDrawTry:e.lastDrawTry,lastDrawSubject:e.lastDrawSubject,
+        drawAutonomous:e.drawAutonomous,drawingFailures:e.drawingFailures,
         drawFormatRetry:e.drawFormatRetry,drawRetrySource:e.drawRetrySource};
+      if(current.drawMode==='pixel' && !attempted) {
+        e.lastDrawTry=now.toISOString();
+        e.lastDrawSubject=subject;
+      }
       e.drawAutonomous = { date, count: count + 1 };
       // 真正发起请求才消费这张画的重试，服务商回退仍按次计费。
       if(retryingWish && !attempted) {
@@ -466,11 +472,8 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
         (!promptPixel || subjectKey(store.emotion.lastDrawSubject) === subjectKey(subject))) return null;
 
     if (cfg.drawMode === 'pixel') {
-      store.emotion.lastDrawTry = now.toISOString();
-      store.emotion.lastDrawSubject = subject;
-      store.saveEmotion();
       try {
-        const drawn = await makePixelDrawing(subject, null, 1, countAttempt, undefined, stillWanted);
+        const drawn = await makePixelDrawing(subject, null, 1, countAttempt, undefined, stillWanted, keep==='draft');
         if (!drawn) return null;
         return finish(drawn);
       } catch (e) {

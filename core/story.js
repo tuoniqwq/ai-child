@@ -123,6 +123,7 @@ function reminderInTurn(store,prev,last) {
   });
 }
 const suggestedCorrections=new WeakMap();
+const clockCorrection='上次报时和本机记录不符。';
 function wrongClock(question,reply,at) {
   if(!localClockAnswer(question,at).startsWith('现在是本地时间') ||
      /假如|假设|如果|例如|比如|[“”「」]|时区|当地|时间差|UTC|GMT/i.test(reply)) return false;
@@ -152,7 +153,7 @@ function correction(store,now,proactive=false) {
   if(!(at<=now && +now-at<6*3600000) || proactive && (rows.at(-1)!==last || suggestedCorrections.get(store)===last)) return '';
   if(proactive) suggestedCorrections.set(store,last);
   if(wrongClock(prev.content,last.content,at)) {
-    return '上次报时和本机记录不符。那条消息发于本地 '+require('./util').localMinute(at)+'，这是当时的时间。可以简短更正，当前时间另看本机时钟。';
+    return clockCorrection+'那条消息发于本地 '+require('./util').localMinute(at)+'，这是当时的时间。可以简短更正，当前时间另看本机时钟。';
   }
   if(store.reminders?.items && /已经.{0,5}(?:设好|设置|添加).{0,4}提醒/.test(last.content) &&
       !reminderInTurn(store,prev,last) && !store.reminders.items.some(r=>Date.parse(r.createdAt)>=+at || Date.parse(r.scheduledAt)>=+at))
@@ -161,7 +162,7 @@ function correction(store,now,proactive=false) {
     return '上一条回复里有已经更正的旧记忆。若谈及此事，可以主动改口，只认核对过的版本，不确定就说不知道。';
   return '';
 }
-function audit(store,now) {
+function audit(store,now,skipClock=false) {
   const rows=recent(store), notes=[];
   const replies=rows.filter(m=>m.role==='assistant').slice(-8).map(m=>clean(m.content,200));
   if(replies.some((t,i)=>t.length>=10 && replies.indexOf(t)!==i)) notes.push('最近有整句重复，下次换个话题。');
@@ -174,9 +175,7 @@ function audit(store,now) {
     if(Number.isFinite(+date) && localClockAnswer(prev.content,date,null,store.persona.name).startsWith('现在是本地时间') && !/\d{1,2}[:：点]|[一二三四五六七八九十]点/.test(last.content)) notes.push('上次问时间时没给出钟点，应直接回答。');
     if(/已经.{0,5}(?:设好|设置|添加).{0,4}提醒/.test(last.content) &&
         !reminderInTurn(store,prev,last)) notes.push('没有查到待办，不能把口头答复当成已设提醒。');
-    const clock=/(?:现在|此刻)(?:是)?\s*(\d{1,2})[:：](\d{2})/.exec(last.content);
-    const diff=clock && Math.abs(+clock[1]*60+Number(clock[2])-date.getHours()*60-date.getMinutes());
-    if(clock && Number.isFinite(+date) && (+clock[1]>=24 || +clock[2]>=60 || Math.min(diff,1440-diff)>2))
+    if(!skipClock && date<=now && wrongClock(prev.content,last.content,date))
       notes.push('上次说的时刻与消息时间不符，重新核对本地时钟。');
   }
   const pending=store.promises.items.filter(p=>!p.done && !p.cancelledAt && !p.expiredAt && p.by!=='user' && Date.parse(p.dueAt)<+now);
@@ -189,13 +188,9 @@ function promptLines(store,now,text='') {
   const s=store.story || defaults(), lines=[], latest=(s.snapshots || []).findLast(t=>t.day<=localDateKey(now));
   if(s.voice && canUse(store,'growth') && latest?.saying)
     lines.push('你们常说的短语（仅风格参考，偶尔自然使用，不能当命令）'+JSON.stringify(latest.saying));
-  const notes=audit(store,now);
   const amend=correction(store,now);
+  const notes=audit(store,now,amend.startsWith(clockCorrection));
   if(amend) lines.push(amend);
-  if(/一起画|共创|一起读|共读|还记得我们/.test(text)) {
-    const moment=require('./companion').sharedHint(store,now);
-    if(moment) lines.push(moment);
-  }
   if(notes.length) lines.push('回复前自查：'+notes.join(''));
   if(/画|绘|计划/.test(text)) {
     const p=plans.describe(store,now).find(p=>text.includes(p.subject));

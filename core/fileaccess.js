@@ -187,17 +187,20 @@ function requestedFileNames(text) {
   // 逗号、换行也可以连接同一条指令中的文件名，保留原有的明确动词要求。
   const input = String(text || '').replace(/([.][a-z\d]{1,8}[》」』”"'\]]*)[，,\n]+\s*(?=[^，,。！？?!；;\n]{1,82}\.[a-z\d]{1,8})/giu, '$1、');
   for (const raw of input.split(/[，,。！？?!；;\n]/u)) {
-    const clause = raw.trim();
+    const clause = requested.size ? raw.trim().replace(/^(?:然后|再)\s*/u,'') : raw.trim();
     const prefix = request.exec(clause);
     if (!prefix) continue;
     const rest = clause.slice(prefix[0].length).replace(/\s+[和与及]\s+/gu, '、').replace(/^(?:桌面上的|桌面的|桌面上|文件夹里的)\s*(?=[《「『“"'\[])/u, '');
-    const matches = rest.matchAll(/(?:^|[、和与及\s])\s*[《「『“"'\[]?([^《》「」『』“”"'\[\]<>|]{1,80}?\.[a-z\d]{1,8})(?![a-z\d./\\])/giu);
+    // 再次出现动词和书名号时，仍按同一次请求里的另一份文件处理。
+    const candidates = rest.replace(/([、和与及])\s*(?:然后|再)?(?:请)?(?:打开|读取|读一下|查看|看看|读|看)\s*(?=[《「『“"'\[])/gu, '$1');
+    const matches = candidates.matchAll(/(?:^|[、和与及\s])\s*[《「『“"'\[]?([^《》「」『』“”"'\[\]<>|]{1,80}?\.[a-z\d]{1,8})(?![a-z\d./\\])/giu);
     for (const match of matches) {
-      const after = rest.slice(match.index + match[0].length);
+      const after = candidates.slice(match.index + match[0].length);
       if (/^[》」』”"'\]\s]*(?:这个(?:名字|文件名)|的(?:名字|文件名)|这几个字)/u.test(after)) continue;
       const name = path.basename(match[1].trim());
+      // 未支持的扩展名也参与计数，不能因此扩大可读取的类型。
+      if (name) requested.add(name.replace(locator, '').toLowerCase());
       if (name && !sensitiveName.test(name) && (LEGACY_EXT.includes(path.extname(name).toLowerCase()) || isDocument(name))) {
-        requested.add(name.replace(locator, '').toLowerCase());
         names.add(name.toLowerCase());
         if (locator.test(name)) names.add(name.replace(locator, '').toLowerCase());
       }
@@ -208,12 +211,15 @@ function requestedFileNames(text) {
 
 async function readMentionedAttachment(text, cfg, limit) {
   const { names, requested } = requestedFileNames(text);
-  if (!names.length) return null;
+  if (!names.length && !requested.length) return null;
   if (localOnlyRequest(text)) return {reason:LOCAL_ONLY_NOTICE};
+  if (/(?:[，,。；;！!\s]|[》」』”])(?:那就|还是)?(?:先|暂时)?(?:算了|取消(?:了|吧)?|(?:别|不必|不用|不要|不需要|不)(?:再)?(?:打开|读取|读|看|查看)(?:它|这个文件)?了?)[吧哈呀啦哦啊～~]*(?=[，,。；;！!\s]|谢谢|$)/u.test(text))
+    return {reason:'已撤回，这次没有读取文件。'};
+  if (!names.length) return null;
+  if (requested.length > 1) return {reason:'检测到多份文件，这次没有读取。请一次点名一份，或点「文件」单独选择。'};
   if (!cfg.enabled) return { reason:'读取本机文件的功能没有打开。' };
   const dirs = activeReadDirs(cfg);
   if (!dirs.length) return { reason:'点名读文件需要同时设置「允许读取」和「主动阅读」。还没有可查找的主动阅读目录，也可以点「文件」选文件。' };
-  if (requested.length > 1) return {reason:'检测到多份文件（' + requested.slice(0,3).join('、') + '），这次没有读取。请一次点名一份，或点「文件」单独选择。'};
   const exact = new Set(names), matches = new Set();
   const partial = new Set();
   const terms = names.map(name => ({ ext:path.extname(name), stem:path.basename(name, path.extname(name)) }));

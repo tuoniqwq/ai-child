@@ -159,7 +159,7 @@ function register({handleIPC,workshop:home,store,brain,showOpen,showSave,askBox,
     if(action==='capsules') return records.capsules(home);
     if(action==='inner') {
       const companion=require('../core/companion');
-      const drafts=companion.drafts(store).slice(-12).reverse().map(d=>({
+      const drafts=companion.drafts(store).reverse().sort((a,b)=>Number(b.draft==='resume')-Number(a.draft==='resume')).map(d=>({
         time:d.time,image:d.image,label:companion.draftLabel[d.draft],resume:d.draft==='resume'
       }));
       return {...require('../core/inner-life').view(store),drafts,shared:companion.shared(store)};

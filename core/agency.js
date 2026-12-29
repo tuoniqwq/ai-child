@@ -18,7 +18,8 @@ function tools(store,now) {
   const used=item=>item?.date===day?Number(item.count)||0:0;
   const queued=emotion.undeliveredDrawing || (Array.isArray(emotion.pausedDrawings) && emotion.pausedDrawings.length);
   const drawing=image.enabled && image.autonomous && image.maxPerDay>0;
-  const generate=drawing && used(emotion.drawAutonomous)<image.maxPerDay;
+  const generate=drawing && used(emotion.drawAutonomous)<image.maxPerDay &&
+    (image.drawMode!=='pixel' || !settings.routes?.pixel || require('./provider-routing').taskAvailable(store,'pixel'));
   return {
     generate,draw:generate || (drawing && !!queued),
     web:web.enabled && web.autonomous && used(emotion.webAutonomous)<web.maxAutonomousPerDay,

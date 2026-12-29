@@ -23,6 +23,7 @@ const DEFAULT_IMAGE_CFG = {
   size: '1024x1024',
   autonomous: false,       // 它自己也能画（每天有上限）
   maxPerDay: 2,
+  reviewDrafts: false,     // 私人草稿另行允许，普通画后检查不包含它
   vision: false,           // 允许它看图（默认关）
   visionProviderId: '',    // 看图用哪家（留空沿用图像服务商，再取首家可用服务商）
   visionModel: ''          // 空 = 用该服务商的默认模型
@@ -44,6 +45,7 @@ function cfgOf(raw) {
     autonomous: d.autonomous === true,
     maxPerDay: num(d.maxPerDay, 0, 10, 2),
     vision: d.vision === true,
+    reviewDrafts: d.reviewDrafts === true,
     visionProviderId: String(d.visionProviderId || '').trim().slice(0, 40),
     visionModel: String(d.visionModel || '').trim().slice(0, 80)
   };

@@ -142,16 +142,20 @@ test('导入拒绝字符串完成标记，兼容缺少标记的旧提醒',()=>{
   const valid=r=>pack.validatePack(bundle({reminders:{items:[r]}})).ok;
   assert.ok(valid(row)&&valid({...row,done:false}));
   assert.ok(!valid({...row,done:'false'}));
+  for(const key of ['deliveredAt','cancelledAt','expiredAt']){
+    assert.ok(valid({...row,[key]:null}) && valid({...row,[key]:iso(-1)}));
+    assert.ok(!valid({...row,[key]:'false'}));
+  }
 });
 test('旧记忆包不重置本机今日次数、冷却和暂停联系',t=>{
   const {s}=fixture(t);
-  const local={webAutonomous:{date:day,count:3},drawAutonomous:{date:day,count:4},contactPausedUntil:iso(5),lastWebTry:iso(-1),lastDrawTry:iso(-1)};
+  const local={webAutonomous:{date:day,count:3},drawAutonomous:{date:day,count:4},contactPausedUntil:iso(5),lastWebTry:iso(-1),lastDrawTry:iso(-1),lastDrawSubject:'小鸟',lastProactiveTry:iso(-2)};
   Object.assign(s.emotion,local);
   // 真实导入工作进程只拿到目录与最少设置，需要从导入前快照恢复本机限制。
   s.saveEmotion();
   const {runImportJob}=require('../core/import-review');
   const file=path.join(s.dir,'模拟记忆包.json');
-  fs.writeFileSync(file,JSON.stringify(bundle({emotion:{totalMessages:1,intimacy:5,timeline:[]}})));
+  fs.writeFileSync(file,JSON.stringify(bundle({emotion:{totalMessages:1,intimacy:5,timeline:[],lastDrawSubject:'小花'}})));
   const {digest}=runImportJob({file});
   const prepared=runImportJob({file,digest,store:{dir:s.dir}});
   assert.ok(pack.commitPack(s,prepared).ok,prepared.reason);

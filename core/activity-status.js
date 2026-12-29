@@ -19,7 +19,7 @@ function report(store,now=new Date(),brain) {
   const gate=require('./proactive').proactiveGate(store,now,[]);
   const blocked=!s.proactive?'设置已关闭':s.routes?.proactive?.length===0?'主动聊天服务已暂停':
     store.listeningWindow?'正在听你讲':quiet?'勿扰时段':Date.parse(e.contactPausedUntil)>+now?'暂停至 '+fmt(e.contactPausedUntil):
-    brain?.hasUsable && !brain.hasUsable()?'没有可用的对话服务':'';
+    !require('./provider-routing').taskAvailable(store,'proactive',brain)?'没有可用的对话服务':'';
   const last=e.recentProactive?.at?.(-1)?.time;
   const rows=[['主动联系',blocked || (gate.ask?'可以评估，也可以选择安静':gate.why)],
     ['上次主动评估',fmt(e.lastProactiveTry)],['上次主动发出',fmt(last)]];
@@ -33,10 +33,12 @@ function report(store,now=new Date(),brain) {
   const image=require('./image').cfgOf(s.image),web=require('./web').cfgOf(s.web);
   for(const [label,cfg,n,used] of [['自主绘画',image,image.maxPerDay,e.drawAutonomous],['自主联网',web,web.maxAutonomousPerDay,e.webAutonomous]]){
     const count=used?.date===day?Number(used.count)||0:0;
+    const noPixel=cfg===image && cfg.enabled && cfg.autonomous && cfg.drawMode==='pixel' &&
+      !require('./provider-routing').taskAvailable(store,'pixel',brain);
     rows.push([label,!cfg.enabled || !cfg.autonomous?'权限未开启':
-      '今日已尝试 '+count+' / '+n+' 次'+(count>=n?'，今日次数用完':blocked?'，随主动联系暂停':'')]);
+      '今日已尝试 '+count+' / '+n+' 次'+(count>=n?'，今日次数用完':noPixel?'，像素画服务不可用':blocked?'，随主动联系暂停':'')]);
   }
-  const pending=(store.reminders?.items || []).filter(x=>x.dueAt && !x.done && !x.cancelledAt && !x.deliveredAt);
+  const pending=(store.reminders?.items || []).filter(x=>x?.dueAt && !x.done && !x.cancelledAt && !x.deliveredAt);
   const due=pending.filter(x=>Date.parse(x.dueAt)<=+now);
   rows.push(['定时提醒',pending.length+' 条待通知'+(due.length?'，'+due.length+' 条已到点，'+(quiet?'勿扰结束后补发':'等待显示确认'):'')]);
   return {rows,events:(sessions.get(store)||[]).slice().reverse().map(e=>({...e}))};

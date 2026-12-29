@@ -478,7 +478,7 @@ class MemoryStore {
     const remove = Math.max(0, previous.length + entries.length - 200);
     let discarded = 0;
     const items = previous.filter(r => {
-      if (!r?.done || discarded >= remove) return true;
+      if ((!r?.done && !r?.cancelledAt) || discarded >= remove) return true;
       discarded++;
       return false;
     });
@@ -500,7 +500,7 @@ class MemoryStore {
 
   _scheduleTodo(id,dueAt,others=[]) {
     const item = this.reminders.items.find(r => r.id === id);
-    if (!item?.untimed || item.done || item.dueAt || !Number.isFinite(Date.parse(dueAt))) {
+    if (!item?.untimed || item.done || item.cancelledAt || item.dueAt || !Number.isFinite(Date.parse(dueAt))) {
       throw new Error('待办或时间无效，请重新检查待办列表。');
     }
     const previous = {...item};
@@ -518,7 +518,7 @@ class MemoryStore {
   markReminderDelivered(id, now = new Date(), expectedDue) {
     const reminder = this.reminders.items.find(r => r?.id === id);
     if (expectedDue !== undefined && reminder?.dueAt !== expectedDue) return;
-    if (!reminder || reminder.done || reminder.deliveredAt || !(Date.parse(reminder.dueAt) <= now.getTime())) return;
+    if (!reminder || reminder.done || reminder.cancelledAt || reminder.deliveredAt || !(Date.parse(reminder.dueAt) <= now.getTime())) return;
     const previous = reminder.deliveredAt;
     reminder.deliveredAt = now.toISOString();
     try { this.saveReminders(); }
@@ -616,7 +616,7 @@ class MemoryStore {
   // 到期后最多再保留 48 小时（给它一个提到这件事的机会），过期只标记 expiredAt，不算完成
   // 不加这一步的话，一条到期承诺会永远出现在主动冒泡的提示词里
   expirePromises(now = new Date()) {
-    const expired = p => !p.done && !p.expiredAt && Date.parse(p.dueAt) + PROMISE_GRACE_MS <= +now;
+    const expired = p => !p.done && !p.cancelledAt && !p.expiredAt && Date.parse(p.dueAt) + PROMISE_GRACE_MS <= +now;
     if (!this.promises.items.some(expired)) return false;
     return this._withRollback(['promises'], () => {
       this.promises.items = this.promises.items.map(p => expired(p) ? {...p, expiredAt:now.toISOString()} : p);

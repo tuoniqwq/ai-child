@@ -21,6 +21,11 @@ function orderFor(s,task) {
   return [...new Set(order)].filter(id=>id && !disabled.has(id));
 }
 
+function taskAvailable(store,task,brain) {
+  const order=orderFor(store.settings,task);
+  return order.some(id=>brain?.isUsable ? brain.isUsable(id) : store.isUsableProvider(store.getProvider(id)));
+}
+
 // 只保留本次运行的汇总。服务商的原始错误可能含密钥或请求正文，面板只显示分类。
 function problem(error) {
   const message=String(error?.message||'');
@@ -80,4 +85,4 @@ class Health {
     }
   }
 }
-module.exports={normalizeRoutes,orderFor,Health};
+module.exports={normalizeRoutes,orderFor,taskAvailable,Health};

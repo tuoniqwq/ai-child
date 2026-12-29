@@ -48,7 +48,7 @@ async function parseReminder(brain, text, now = new Date()) {
 }
 
 function dueReminders(store, now = new Date()) {
-  return (store.reminders.items || []).filter(r => r?.dueAt && !r.done && !r.deliveredAt && Date.parse(r.dueAt) <= now.getTime());
+  return (store.reminders.items || []).filter(r => r?.dueAt && !r.done && !r.cancelledAt && !r.deliveredAt && Date.parse(r.dueAt) <= now.getTime());
 }
 
 // 按下一条到期时间唤醒。最长一分钟重新核对一次，应对改钟、勿扰和等待显示回执。
@@ -60,7 +60,7 @@ function startReminderLoop(store, deliver, log = console.log) {
     const now=Date.now();
     let delay=maxDelay;
     for (const item of store.reminders.items || []) {
-      if (!item?.dueAt || item.done || item.deliveredAt) continue;
+      if (!item?.dueAt || item.done || item.cancelledAt || item.deliveredAt) continue;
       const due=Date.parse(item.dueAt);
       // 投递与写盘期间刚到点的要马上补查，已检查过、等待回执的仍按原间隔重试。
       if (due>(checkedAt ?? now)) delay=Math.min(delay,due-now);
@@ -116,10 +116,10 @@ function listItems(store, limit = Infinity) {
     text: r.text,
     dueAt: r.dueAt,
     ...(r.untimed && r.targetDate ? {targetDate:r.targetDate} : {}),
-    done: !!r.done,
+    done: !!(r.done || r.cancelledAt),
     ...(r.cancelledAt ? {cancelled:true} : {}),
     deliveredAt: r.deliveredAt || null,
-    overdue: !r.done && r.dueAt ? new Date(r.dueAt).getTime() <= now : false
+    overdue: !r.done && !r.cancelledAt && r.dueAt ? new Date(r.dueAt).getTime() <= now : false
   }));
   items.sort((a, b) => {
     if (a.done !== b.done) return a.done ? 1 : -1;

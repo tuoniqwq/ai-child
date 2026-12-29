@@ -12,16 +12,24 @@ function number(value) {
 
 const interval = /^(半|[\d零一二两三四五六七八九十]{1,5})(?:个)?(小时|分钟|分|秒钟|秒|天)/;
 const relative = new RegExp(interval.source+'(?:之|以)?后');
-const classifier=/^(?:个|人|辆|张|只|件|份|次|趟|家|位|杯|瓶|本|组|名|天后|小时|分之)/;
+const classifier=/^(?:个|人|辆|张|只|件|份|次|趟|家|位|杯|瓶|本|组|名|天后|小时|公里|千米|千克|公斤|分之)/;
 const absolute = /^(今天|明天|后天|今晚|明晚|明早|今早)?(凌晨|早上|上午|中午|下午|傍晚|晚上)?([\d零一二两三四五六七八九十]{1,3})(?:[:：](\d{2})|[点时](?:钟|(半|[一三]刻|[\d零一二两三四五六七八九十]{1,3}分?))?)/;
 // 先读完整数字，再看量词。避免正则回退，把“三十个人”只吃掉一个“三”。
 function readClock(q) {
   const m=absolute.exec(q);
-  if(!m || !m[5] || /[刻半]$/.test(m[5])) return m;
+  if(!m || !m[5] || m[5].endsWith('刻')) return m;
   const tail=q.slice(m[0].length);
+  // “八点半小时后”与“八点半”同一时刻，保留后面的完整事项。
+  if(m[5]==='半') {
+    const delay=/^个?小时(?:之|以)?后/.exec(tail);
+    if(delay) m[0]+=delay[0];
+    if(!/^(?:杯|瓶|份|张|碗)/.test(tail)) return m;
+  }
   if(m[5].endsWith('分') && !tail.startsWith('之')) return m;
-  if(classifier.test(tail) || m[5].endsWith('分') ||
-      m[5]==='一' && /^(?:起|块|定|同|并|会儿|早|到|直|路|边)/.test(tail)) {
+  if(classifier.test(tail) || m[5]==='半' || m[5].endsWith('分') ||
+      m[5]==='十' && tail.startsWith('字路口') ||
+      m[5]==='三' && tail.startsWith('明治') ||
+      m[5]==='一' && /^(?:起|块|定|同|并|会儿|早|到|直|路|边|共)/.test(tail)) {
     m[0]=m[0].slice(0,-m[5].length);
     m[5]=undefined;
   }
@@ -44,11 +52,11 @@ function localReminder(text,now=new Date()) {
 // 先看整句，再拆多个时间。改口和撤回都不能作为最后一项的正文保存。
 function plainEnding(q) {
   return String(q).replace(/\s+/g,'').replace(/[。！!，,～~]*$/u,'')
-    .replace(/[，,]?(?:谢谢你?|麻烦了)[呀啊哦哈啦]*$/u,'').replace(/[哈哦呀啊呢啦～~]+$/u,'');
+    .replace(/[，,]?(?:谢谢你?|麻烦了)[呀啊哦哈啦]*$/u,'').replace(/[。！!，,～~]*$/u,'').replace(/[哈哦呀啊呢啦～~]+$/u,'');
 }
 function changedMind(q) {
   if(!/(?:提醒(?:一下)?我|叫我|喊我)/.test(q)) return false;
-  const line=plainEnding(q);
+  const line=plainEnding(q.replace(/\s+(?=(?:那就|还是)?(?:先|暂时|现在)?(?:别|不))/gu,'，'));
   if(/[，,。；;！!](?:那就|还是)?(?:先|暂时|现在)?(?:别|不|不用|不要)(?:再)?(?:设(?:置)?|提醒|加待办)(?:我)?(?:了|吧|啦)*$/u.test(line)) return true;
   const edit=/[，,。；;！!](?:算了|不对|说错了|改(?:成|为|到)|换(?:成|到)|还是改|不用了|取消吧|别(?:再)?(?:设|提醒)|不(?:用|要)(?:再)?(?:设|提醒))|算了(?:别设了|不设了)?$|(?:改成|改到|改为)(?=(?:明天|后天|早上|晚上|上午|下午)?[\d零一二两三四五六七八九十]+[点时:：])/u.exec(line);
   if(!edit) return false;
@@ -117,7 +125,7 @@ function scheduleClauses(parsed,what,prefix,now,pending) {
     if(tomorrow && (!next || next.rel || next.times[0][1])) return {error:'提醒没有保存，请说清第二天的时间，比如“次日早上七点起床”。'};
     if(!next) { groups.at(-1).what+=parts[i]+parts[i+1]; continue; }
     const repeat=order.exec(next.rest);
-    if(!repeat && !beforeTime && !tomorrow && !next.rel && /^(?:之?前|以前|之前|为止)/u.test(next.rest)) {
+    if(!repeat && !beforeTime && !tomorrow && !next.rel && /^(?:前(?!往|台|进|去|来)|以前|之前|为止)/u.test(next.rest)) {
       groups.at(-1).what+=parts[i]+parts[i+1];
       continue;
     }
@@ -153,7 +161,7 @@ function scheduleClauses(parsed,what,prefix,now,pending) {
 }
 
 function timedItem(parsed,what,now,pending,targetDate) {
-  if (!what || what.length>100 || /提醒我|再叫我|每[日月年]|^(?:半|过|后|之前|左右|钟|分|到(?=[\d零一二两三四五六七八九十]|$)|[:：])|(?:吗|么)$/.test(what)) return null;
+  if (!what || what.length>100 || /提醒我|再叫我|每[日月年]|^(?:半(?!杯|瓶|份|张|碗)|过|后|之前|左右|钟|分|到(?=[\d零一二两三四五六七八九十]|$)|[:：])|(?:吗|么)$/.test(what)) return null;
   if(/^\d/.test(what) && !classifier.test(what.replace(/^\d+/,''))) return null;
   const same=pending && what===pending.text;
   const scheduled=scheduleTimes(parsed,what,now,same ? pending.targetDate : targetDate);
@@ -172,8 +180,8 @@ function inheritTime(time,previous,sameTask=false) {
   if(evening && (early || (!time[2] && number(time[3])===12))) time.ambiguousDay=true;
   // 跨事项的 4:30 可能沿用下午，也可能是清晨。带前导零的 04:30 保持独立。
   const hour=number(previous[3]);
-  if(!sameTask && !time[2] && time[4] && !time[3].startsWith('0') &&
-     (previous[2]==='下午' || hour>=13 && hour<=17) && number(time[3])<=6)
+  if(!time[2] && !time[3].startsWith('0') && number(time[3])<=6 &&
+     ((!sameTask && time[4] && previous[2]==='下午') || (!previous[2] && hour>=13 && hour<=17)))
     time.ambiguousPeriod=true;
   time[1]=previous[1];
   // “下午3:00和4:00喝水”共享下午。04:00、跨事项的钟点和明确时段独立解释。
@@ -257,7 +265,7 @@ function timeOnly(q,what,now,targetDate) {
 
 function chatReminder(text,pending,now=new Date()) {
   const q=String(text).trim().replace(/[。！!，,]+$/,'').trim();
-  const waiting=pending?.untimed && !pending.done && !pending.dueAt;
+  const waiting=pending?.untimed && !pending.cancelledAt && !pending.done && !pending.dueAt;
   const timed=parseTimedRequest(q,now,waiting ? pending : null);
   if (timed) return timed;
   if (declinesNewReminder(q)) return null;

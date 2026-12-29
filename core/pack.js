@@ -202,6 +202,10 @@ function entryError(name, data) {
   const ids = new Set();
   for (const item of data.items) {
     if (item.done!==undefined && typeof item.done!=='boolean') return '完成标记无效';
+    for(const key of ['cancelledAt','deliveredAt','expiredAt','finishedAt','scheduledAt']) {
+      if (item[key]!=null && !parseDueDate(item[key])) return '含有无效的状态时间';
+    }
+    if (item.untimed!==undefined && typeof item.untimed!=='boolean') return '待办标记无效';
     const due = item.dueAt.trim();
     const untimed = name === 'reminders.json' && item.untimed === true && item.dueAt === '';
     if (untimed && item.targetDate !== undefined && !validCalendarDay(item.targetDate)) return '含有无效日期';
@@ -395,10 +399,12 @@ function preparePack(store, obj) {
         if(local[k]?.date===today) emotion[k]=local[k];
         else delete emotion[k];
       }
-      for(const k of ['lastWebTry','lastDrawTry']) {
+      for(const k of ['lastWebTry','lastDrawTry','lastProactiveTry']) {
         if(Number.isFinite(Date.parse(local[k]))) emotion[k]=local[k];
         else delete emotion[k];
       }
+      if(emotion.lastDrawTry && typeof local.lastDrawSubject==='string') emotion.lastDrawSubject=local.lastDrawSubject;
+      else delete emotion.lastDrawSubject;
       const pause=Date.parse(local.contactPausedUntil);
       if(pause>+now && !(Date.parse(emotion.contactPausedUntil)>=pause))
         emotion.contactPausedUntil=local.contactPausedUntil;

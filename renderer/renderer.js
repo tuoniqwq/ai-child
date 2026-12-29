@@ -720,6 +720,7 @@ function fillImageForm(s) {
   $('set-image-auto').checked = i.autonomous === true;
   $('set-image-daily').value = i.maxPerDay == null ? 2 : i.maxPerDay;
   $('set-image-vision').checked = i.vision === true;
+  $('set-image-review-drafts').checked = i.reviewDrafts === true;
   fillProviderOptions($('set-image-vision-provider'), i.visionProviderId, '（默认：' + visionRecipient(providers, { providerId:i.providerId }) + '）');
   $('set-image-vision-model').value = i.visionModel || '';
 }
@@ -1236,7 +1237,7 @@ function describeTurn(result) {
     detail.append(row);
   }
   if (st?.totalChars===undefined) {
-    const local=['本机提醒','本机时钟','本机小屋','本机助手','本机文件','本机技能本','仅本机','本地画作记录','本机画册'];
+    const local=['本机提醒','本机时钟','本机小屋','本机助手','本机文件','本机技能本','仅本机','本地画作记录','本机画册','本机自检','本机进度'];
     const kind=!result?.ok?'本轮未完成':local.includes(result.provider)?result.provider:
       result.imageOnly?'生成或展示图片':!result.provider?'仅保存图片':'未收到聊天统计';
     line('处理方式',kind);
@@ -1742,6 +1743,7 @@ function collectSettings() {
       autonomous: $('set-image-auto').checked,
       maxPerDay: Number($('set-image-daily').value),
       vision: $('set-image-vision').checked,
+      reviewDrafts: $('set-image-review-drafts').checked,
       visionProviderId: $('set-image-vision-provider').value,
       visionModel: $('set-image-vision-model').value
     },

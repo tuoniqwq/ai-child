@@ -94,12 +94,13 @@ function recentMessages(store) {
 // 旧版本只把「我想画一只鸟」存作普通消息。只追认孩子自己的明确想法，
 // 避开引述、向用户提问和已经画好的配文，不再用模型猜一遍主题。
 // 约定和自发心愿都要尊重后续的条件与撤回。只否定背景或配色时保留主体。
-const awaitsConsent=/[，,。！!；;]\s*(?:等你(?:同意|确认|点头|答应|说(?:可以|开始))(?:了)?(?:我)?(?:再(?:开始|画|动笔))?|如果你同意(?:的话)?|你要是喜欢我就画|你(?:同意|愿意|答应)吗|可以吗|好不好)[。！？!?]*$/u;
+const awaitsConsent=/[，,。！!；;]\s*(?:等你(?:同意|允许|确认|点头|答应|说(?:可以|开始))(?:了)?(?:我)?(?:再(?:开始|画|动笔))?(?:[，,]\s*好不好)?|如果你同意(?:的话)?|你要是喜欢我就画|你(?:同意|愿意|答应)吗|可以吗|好不好)[。！？!?]*$/u;
 function acceptedDrawing(text) {
   return drawingSubject(String(text || '').replace(awaitsConsent,''));
 }
 function drawingDeferred(tail) {
   const decision=tail.replace(/(?:先)?不(?:想)?画(?:背景|底色|边框|阴影)/gu,'');
+  if(/先(?:放一放|搁着|搁置)|等我有空了?再说|不(?:想|再|打算|准备)?动笔|(?:等我?|等到|等有空|改天|晚点|以后)[^。！？!?；;\n]{0,24}再(?:开始)?(?:画|动笔)/u.test(decision)) return true;
   if(awaitsConsent.test(decision) || /算了|反悔|不(?:想|再|打算|准备)?画|没答应|取消画|改天再画|先不急|等你(?:说|同意|答应|确认|允许|点头)|你(?:同意|愿意|答应|允许|觉得).{0,12}[？?吗呢]|好不好|行不行|可以吗|怎么样[？?]/u.test(decision)) return true;
   const [first,...later]=decision.split(/[。！？!?；;\n]/u);
   return /如果|要是|假如/u.test(first) || later.some(s=>/(?:如果|要是|假如).{0,30}(?:画|动笔|同意|允许|点头)/u.test(s));
@@ -120,7 +121,7 @@ function drawingSubject(text, promise = false) {
       // 同句前面的条件和后面的征询、撤回都要看。后面另起一句作出的新选择仍然有效。
       const lead=full.slice(0,start).split(/[。！？!?；;\n]/u).at(-1);
       const tail=full.slice(start);
-      if(/如果|要是|假如|也许|或许|可能|有空的话|等有空/u.test(lead) ||
+      if(/如果|要是|假如|也许|或许|可能|有空的话|等(?:我|你)?有空/u.test(lead) ||
          drawingDeferred(tail)) continue;
     }
     const subject = named[1].replace(/^(?:一?[张幅只个条朵棵]|一下)/u, '')
@@ -435,7 +436,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
         if (Date.parse(store.emotion.contactPausedUntil)>Date.now()) return '你暂时不想被打扰';
         if (inQuietHours(store.settings.quiet)) return '目前是勿扰时段';
         if (store.emotion.lastInteraction !== lastTalk) return '刚收到你的消息';
-        if (!brain.hasUsable()) return '还没有可用的服务商';
+        if (brain.isUsable ? !require('./provider-routing').taskAvailable(store,'proactive',brain) : !brain.hasUsable()) return '还没有可用的服务商';
         return '';
       };
       const blocked = unavailable();

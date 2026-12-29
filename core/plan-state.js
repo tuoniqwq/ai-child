@@ -20,22 +20,24 @@ function drawingStatus(store,subject,time,id,now=new Date(),since=time) {
   if(Array.isArray(e.drawingFailures) && e.drawingFailures.some(f=>f?.time===time && f.key===key)) return '上次尝试未成功';
   return '';
 }
-function status(p,w,now=new Date()) {
+function status(p,w,now,drawing) {
   if(p.stage==='cancelled' || w?.cancelledAt) return '已取消';
   if(p.stage==='done' || w?.status==='finished') return '已分享';
   if(paused(p,now) || w?.pausedUntil>+now) return p.paused?'已暂停':'临时暂停中';
   if(p.stage==='failed') return '查资料或加入队列失败';
   if(p.stage==='research') return '等着查资料';
-  if(w?.awaitingDelivery) return '画好了，等着分享';
+  if(drawing==='正在尝试') return drawing;
+  if(drawing==='已画好，待分享') return '画好了，等着分享';
   if(w?.status==='failed') return '上次绘画失败，去「想做的事」查看';
-  return w?'排队等画':'未找到心愿记录';
+  return drawing || (w?'排队等画':'未找到心愿记录');
 }
 function describe(store,now=new Date()) {
   const wishes=new Map((store.workshopWishes||[]).map(w=>[w.id,w]));
   return (store.story?.plans||[]).map(p=>{
     const w=wishes.get(p.id);
-    const waiting=drawingStatus(store,p.subject,w?.time || p.time,p.id,now,w?.resumedAt || w?.time || p.time)==='已画好，待分享';
-    return {...p,wish:w?.status,waiting,label:status(p,w && {...w,awaitingDelivery:waiting},now)};
+    const drawing=drawingStatus(store,p.subject,w?.time || p.time,p.id,now,w?.resumedAt || w?.time || p.time);
+    const waiting=drawing==='已画好，待分享';
+    return {...p,wish:w?.status,waiting,label:status(p,w,now,w && drawing)};
   });
 }
 function settle(state) {

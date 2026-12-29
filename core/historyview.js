@@ -143,6 +143,7 @@ function decodeRecord(record) {
   const body = record.body.slice(1);
   const item = { role: header[2] === '他' ? 'user' : 'assistant', time: '', content: '' };
   if (record.meta) {
+    rememberTextLength(item,record.meta);
     if (record.meta.localOnly) item.localOnly=true;
     if (record.meta.fromFile) item.fileOrigin='unknown';
     if (typeof record.meta.archiveId === 'string' && record.meta.archiveId.length <= 100) item.archiveId = record.meta.archiveId;
@@ -286,8 +287,15 @@ async function listHistoryMonths(store) {
   return [...months].sort().reverse().concat(unknown ? [UNKNOWN] : []);
 }
 
+// 日历需要正文边界，历史分页仍返回原有的可枚举字段。
+function rememberTextLength(item,meta) {
+  if(Number.isSafeInteger(meta.textLength) && meta.textLength>=0)
+    Object.defineProperty(item,'textLength',{value:meta.textLength});
+}
+
 function recentMessage(m) {
   const item = { role: m.role === 'user' ? 'user' : 'assistant', time: m.time || '', content: String(m.content ?? '') };
+  rememberTextLength(item,m);
   if (typeof m.image === 'string') item.image = m.image;
   if (typeof m.archiveId === 'string') item.archiveId = m.archiveId;
   return item;
@@ -386,7 +394,7 @@ async function dayPreview(store,day) {
   try {
     for(const r of matches.slice(-12)) {
       const m=r.item || await readArchivedMessage(store,r,files);
-      const text=m.content.split('附件《',1)[0].slice(0,140);
+      const text=(m.textLength>=0 ? m.content.slice(0,m.textLength) : m.content.split(/(?:^|\n)附件《/u,1)[0]).trimEnd().slice(0,140);
       lines.push({time:m.time,role:m.role,text:text || (m.image?'（图片）':'（附件）')});
     }
   } finally {await Promise.all([...files.values()].map(f=>f.handle.close()));}

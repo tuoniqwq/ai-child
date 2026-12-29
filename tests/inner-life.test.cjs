@@ -172,7 +172,7 @@ test('共同经历只给共创日期，倾诉、陪伴、求建议不触发操�
   const s=enabled(t);
   assert.doesNotMatch(buildSystemPrompt(s,'我们一起画过吗'),/保存过一起画/);
   s.lastSharedArt=after(-24).toISOString();
-  assert.match(buildSystemPrompt(s,'我们一起画过吗'),/2026-12-27 保存过一起画/);
+  assert.match(buildSystemPrompt(s,'我们一起画过吗'),/2026-12-27 · 保存过一起画/);
   for(const [tone,pattern] of [['vent',/倾诉/],['company',/陪一会儿/],['advice',/小办法/]]) {
     const reply=JSON.stringify({action:'chat',tone});
     const decision=decode(reply,['emotion']);

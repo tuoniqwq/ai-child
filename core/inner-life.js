@@ -112,9 +112,11 @@ function reason(row) {
 function relationship(store,text,now) {
   const lines=[];
   if(/我们(?:的关系|俩|一起|之间|认识|经历)|一起(?:做过|画过)|共同回忆|亲密度|关系怎么样/.test(text)) {
-    const drawing=Date.parse(store.lastSharedArt);
     lines.push('从真实共同经历说起，不给关系打分，不因离开或分歧责怪对方。');
-    if(drawing<=+now) lines.push(localDateKey(new Date(drawing))+' 保存过一起画的作品。没有看到图片时不要猜内容。');
+  }
+  if(lines.length || /一起画|共创|一起读|共读|还记得我们/.test(text)) {
+    const moment=require('./companion').sharedHint(store,now);
+    if(moment) lines.push(moment);
   }
   return lines;
 }

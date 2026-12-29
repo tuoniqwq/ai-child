@@ -417,9 +417,15 @@ server.listen(0,'127.0.0.1',async()=>{try {
   }
   if(auditMode==='growth') {
     settings.onboarded=true;
-    settings.comfort={enabled:true,flags:{thought:true,interest:true,growth:true,outreach:true}};
-    save('emotion.json',{...read('emotion.json'),life:{sketches:[{image:oldPixel,time:yesterday.toISOString(),draft:'rest'}]}});
-    Object.assign(settings.image,{drawMode:'pixel',maxPerDay:1,autonomous:true});
+    settings.comfort={enabled:true,flags:{thought:true,interest:true,growth:true,outreach:true,review:true}};
+    const sketches=[{image:oldPixel,time:yesterday.toISOString(),draft:'rest'}];
+    for(let i=0;i<12;i++) {
+      const image='图片/像素画-留白'+i+'.png';
+      fs.copyFileSync(path.join(data,oldPixel),path.join(data,image));
+      sketches.push({image,time:pixelAgo,draft:'keep'});
+    }
+    save('emotion.json',{...read('emotion.json'),life:{sketches}});
+    Object.assign(settings.image,{drawMode:'pixel',maxPerDay:1,autonomous:true,vision:true});
     save('chat-history.json',{messages:[{role:'user',content:'看看纸飞机',time:pixelAgo}]});
   }
   if(auditMode==='priority') {
@@ -629,7 +635,14 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.deepEqual(read('chat-history.json').messages,before);
     await js("document.querySelector('[data-room=story]').click();true");
     const storyButton=name=>"Array.from($('room-story').querySelectorAll('button')).find(b=>b.textContent==="+JSON.stringify(name)+")";
-    for(const name of ['成长','打开一起画']) {
+    for(const provider of ['本机进度','本机自检'])
+      assert.ok(await js("describeTurn({ok:true,provider:"+JSON.stringify(provider)+"});$('turn-detail').textContent.includes("+JSON.stringify(provider)+")"));
+    for(const name of ['成长','再看一些草稿','打开一起画']) {
+      if(name==='再看一些草稿') {
+        await wait(()=>js('!!'+storyButton('打开一起画')));
+        assert.equal(await js("document.querySelectorAll('#room-story img[alt=未完成的像素画]').length"),12);
+      }
+      if(name==='打开一起画') assert.equal(await js("document.querySelectorAll('#room-story img[alt=未完成的像素画]').length"),14);
       await wait(()=>js('!!'+storyButton(name)));await js(storyButton(name)+'.click();true');
     }
     await wait(()=>js("$('paint-source').value==="+JSON.stringify(oldPixel)+" && !$('paint-save').disabled"));
@@ -1077,21 +1090,35 @@ server.listen(0,'127.0.0.1',async()=>{try {
       Object.assign(st.settings,{image:cfg,quiet:{enabled:false},comfort:{enabled:true,flags:{review:true}},proactive:true});
       const provider={id:'mock',model:'local',baseUrl:'mock'};
       st.getProvider=()=>provider;
+      let ready=false;
       const requests=[],story=mod('story');
       story.change(home,'plan',{subject:'海边'},new Date(Date.now()-86400000));
       const {id}=st.story.plans[0];
       const drawing=require(path.join(pkg,'ipc/drawing')).createDrawing({store:st,workshop:home,
         brain:{chat:async messages=>{
           requests.push(Array.isArray(messages[0].content)?'review':'draw');
-          story.change(home,'cancel',{id});
+          if(requests.length===1) story.change(home,'cancel',{id});
           return {reply:JSON.stringify(bird)};
         }},
-        artworks:{index:()=>{}},recipients:{imageCfg:()=>cfg,pixelProvider:()=>provider,currentVisionRoute:()=>'mock',
+        artworks:{index:()=>{}},recipients:{imageCfg:()=>cfg,pixelProvider:()=>ready?provider:null,currentVisionRoute:()=>'mock',
           visionTarget:()=>({providerId:'mock',model:'mock'})},notifyNote:()=>{},sendWindow:()=>{}});
       const wish=home.nextWish(new Date());
       assert.equal(await drawing.tryAutonomousDraw(new Date(),wish.subject,wish.time),null);
+      assert.ok(!st.emotion.lastDrawTry && !st.emotion.drawAutonomous?.count);
+      ready=true;
+      assert.equal(await drawing.tryAutonomousDraw(new Date(),wish.subject,wish.time),null);
       assert.deepEqual(requests,['draw']);
       assert.ok(!st.emotion.undeliveredDrawing);
+      st.emotion.lastInteraction=pixelAgo;
+      st.settings.comfort.flags.growth=true;
+      // 刚发起过一张画，自由画需要等四小时冷却结束。
+      assert.equal(await drawing.tryAutonomousDraw(new Date(),'',undefined,false,'draft'),null);
+      st.emotion.lastDrawTry=new Date(Date.now()-5*3600000).toISOString();
+      cfg.reviewDrafts=true;
+      const kept=await drawing.tryAutonomousDraw(new Date(),'',undefined,false,'draft');
+      assert.equal(kept?.type,'kept');
+      assert.deepEqual(requests,['draw','draw','review']);
+      assert.equal(st.emotion.drawAutonomous.count,2);
     }
     server.close();return finish();
   }

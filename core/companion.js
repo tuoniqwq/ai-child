@@ -26,8 +26,8 @@ function choices(store,now) {
   if(!f || new Set(entries.filter(e=>e.id===id).map(e=>date(e.time))).size<2) return '';
   return '不同日子里自己选过几次「'+f.name+'」。可以参考，也可以尝试别的，不代表固定偏好。';
 }
+// 允许本机查询，发给模型前由 sharedHint 单独检查成长开关和预算。
 function shared(store,now=new Date()) {
-  if(!enabled(store,'growth')) return [];
   const entries=[];
   const add=(time,what)=>{
     if(known(time,now,90)) entries.push({time,what});
@@ -78,7 +78,8 @@ function branch(store,fields,result,changes,q,now) {
   if(!fields.branch || !q || q!==fields.originalQuestion || changes.interest===null ||
      changes.question?.closed || typeof result.branch!=='string') return;
   const text=autonomousTopic(result.branch,80);
-  if(!text || text!==result.branch.normalize('NFKC').trim() || text===q.text || text===q.from || !/[?？]|如何|怎么|为何|为什么|哪|能否|是否/.test(text)) return;
+  const canonical=value=>String(value || '').normalize('NFKC').trim();
+  if(!text || text!==canonical(result.branch) || text===canonical(q.text) || text===canonical(q.from) || !/[?？]|如何|怎么|为何|为什么|哪|能否|是否/.test(text)) return;
   const time=now.toISOString();
   changes.pastQuestions=[...list(store.emotion.life?.pastQuestions).slice(-5),{...(changes.question || q),closed:time}];
   changes.question={time,text,from:autonomousTopic(q.text,80),steps:[],follow:false};

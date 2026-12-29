@@ -504,7 +504,7 @@ function collectCues(store, now = new Date()) {
   // 3) 今天及以前未完成、未投递的待办，今天尚未到点的单独标注
   const todayKey = localDateKey(now);
   for (const r of (store.reminders && store.reminders.items) || []) {
-    if (!r || r.done || r.deliveredAt || !r.dueAt) continue;
+    if (!r || r.done || r.cancelledAt || r.deliveredAt || !r.dueAt) continue;
     const due = new Date(r.dueAt);
     if (isNaN(due.getTime())) continue;
     if (localDateKey(due) <= todayKey) push('todo', localMinute(due) + (due > now ? '（还没到点）' : '（已到点）') + ' ' + r.text, r);
