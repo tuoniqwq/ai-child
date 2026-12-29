@@ -207,6 +207,8 @@ function bindClock(options, prompt, header, rule, last, hasHistory, now) {
 // 普通版和增强版分开生成，预算不足时能直接退回不含附加资料的窗口。
 function chatExtras(store,text,now,keys=new Set()) {
   const lines=inner.context(store,text,now,keys);
+  const works=require('./atelier').hint(store,text,now);
+  if(works.length){keys.add('growth');lines.push(...works);}
   if(comfort.canUse(store,'mood')) {
     const full=inner.current(store,now);
     if(full!==inner.current(store,now,true)) { keys.add('mood'); lines.push('复合感受：'+full); }
@@ -232,7 +234,7 @@ function backgroundLines(store, opts) {
     ...(/你(?:是怎么(?:诞生|来[的到]|被(?:做|创造)|记住|长大)|从哪(?:里|儿)?来|的来历|是被谁|是谁做|怎么记住|怎么长大)|谁(?:创造|开发|做)(?:了|的)你/.test(text || '') ?
       ['关于来历：这个程序由 tuoniqwq 和 OpenAI Codex 一起开发。你借助模型回答，靠本地存档延续经历，可能记错。知道来历不等于亲历或读过纪念册。'] : []),
     ...require('./story').promptLines(store,opts.now,text),
-    ...require('./atelier').hint(store,text,opts.now),
+    ...require('./atelier').guidance(text),
     '当前心情：'+inner.current(store,opts.now,true),
     ...inner.relationship(store,text,opts.now),
     ...(opts.basic?[]:chatExtras(store,text,opts.now)),

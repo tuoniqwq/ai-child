@@ -15,10 +15,21 @@ const atelierMedia=(()=>{
     const ctx=new AudioContext();audio=ctx;
     const label=button.textContent;
     const duration=({轻快:.23,安静:.44,温暖:.34})[song.mood] || .34;
-    const timer=setTimeout(stop,1000*(duration*song.notes.length+1));
+    let timer;
     release=()=>{clearTimeout(timer);button.textContent=label;delete button.dataset.playing;};
     button.dataset.playing='yes';button.textContent='停止';
-    await ctx.resume();if(ctx!==audio)return;
+    try{
+      await ctx.resume();
+      if(ctx!==audio)return;
+      synthesize(ctx,song,hum,duration);
+      timer=setTimeout(stop,1000*(duration*song.notes.length+1));
+    }catch(error){
+      if(ctx!==audio)return;
+      stop();
+      throw error;
+    }
+  }
+  function synthesize(ctx,song,hum,duration){
     const offset=ctx.currentTime+.06;
     song.notes.forEach((n,i)=>{
       const start=offset+i*duration,base=(hum?196:392)*2**(n/12);
@@ -60,7 +71,10 @@ const atelierMedia=(()=>{
       if(!frame)return;
       const current=frame,seq=version;
       const result=await run('frame',{frame});
-      if(result && seq===version && current===frame)reply.textContent=result.reaction||'它这次想安静地看一会儿。';
+      if(seq!==version || current!==frame){
+        share.disabled=!frame || !vision;
+        capture.disabled=!url || video.readyState<2;
+      }else if(result)reply.textContent=result.reaction||'它这次想安静地看一会儿。';
     });
     const clear=button('清除画面',()=>{clean();file.value='';});
     capture.disabled=share.disabled=true;
@@ -82,7 +96,7 @@ const atelierMedia=(()=>{
       }
     };
     video.onloadeddata=()=>{capture.disabled=!url;};
-    video.onerror=()=>{if(url)tell('这部影片无法在这里播放，可以用播放器截图，再选择截图。');};
+    video.onerror=()=>{capture.disabled=true;if(url)tell('这部影片无法在这里播放，可以用播放器截图，再选择截图。');};
     box.append(note('选择本机影片或截图。只有你截取、预览并逐次确认的画面才会交给看图服务。不录屏、不发声音。'),
       file,video,capture,preview,share,clear,reply);
     if(!vision)box.append(note('看图服务尚未开启，可以先在本机播放。'));
@@ -90,7 +104,7 @@ const atelierMedia=(()=>{
     release=dispose;
   }
   // 纸上群岛是想象中的路线，不推断地理坐标。
-  function islands(canvas,places,point) {
+  function islands(canvas,places,point,highlight) {
     const c=canvas.getContext('2d'),w=canvas.width,h=canvas.height;
     c.fillStyle='#273c53';c.fillRect(0,0,w,h);
     for(let y=10;y<h;y+=14)for(let x=9;x<w;x+=16){
@@ -109,6 +123,10 @@ const atelierMedia=(()=>{
     const xy=p=>[Math.round((w-12)*p.x/100)+6,Math.round((h-12)*p.y/100)+6];
     c.beginPath();places.forEach((p,i)=>i?c.lineTo(...xy(p)):c.moveTo(...xy(p)));
     c.setLineDash([2,3]);c.strokeStyle='#ffde9a';c.stroke();c.setLineDash([]);
+    if(highlight){
+      const [x,y]=xy(highlight);
+      c.strokeStyle='#fff8d2';c.strokeRect(x-5.5,y-5.5,11,11);
+    }
     for(const p of [...places,...(point?[point]:[])]){
       const [x,y]=xy(p);c.fillStyle='#382740';c.fillRect(x-2,y-4,6,7);
       c.fillStyle=p===point?'#ffe385':'#eb8b71';c.fillRect(x-2,y-5,5,5);c.fillRect(x,y,1,3);

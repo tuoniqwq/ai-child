@@ -45,6 +45,9 @@ test('独处复用单次调用，模型不能写书、替用户标记地图或�
 test('选展只认当轮提供的已分享作品，音乐只保存本机生成的短曲',t=>{
   const {s}=fixture(t);
   const image='图片/像素画-a.png';
+  const fs=require('node:fs'),path=require('node:path');
+  fs.mkdirSync(path.join(s.dir,'图片'),{recursive:true});
+  fs.writeFileSync(path.join(s.dir,image),'fixture');
   s.history.messages.push({role:'assistant',time:iso(-2),image,drawingSubject:'海鸥'},
     {role:'assistant',time:iso(-1),image:'图片/像素画-b.png',localOnly:true,drawingSubject:'私密'});
   const offer=desk.offer(s,clock,'gallery');
@@ -75,7 +78,7 @@ test('礼物须由孩子选择送出，拆开以前不把正文交给窗口，�
   const {s}=fixture(t);
   write(s,'gift',{text:'装着星星',choice:'自己留着'});
   assert.doesNotMatch(JSON.stringify(desk.view(s,clock)),/装着星星/);
-  write(s,'gift',{choice:'送出'});const [gift]=rows(s,'gift');
+  desk.accept(s,desk.offer(s,clock),{kind:'gift',choice:'送出'},clock);const [gift]=rows(s,'gift');
   assert.ok(!gift.text && !gift.title);
   const mock=t.mock.method(s,'_save',()=>{throw Error('写盘失败')});
   assert.throws(()=>desk.change(s,'open',{id:gift.id},clock));

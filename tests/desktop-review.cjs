@@ -496,6 +496,8 @@ server.listen(0,'127.0.0.1',async()=>{try {
     approved=true;await hit('邀请它写一页');assert.match(await content(),/西港/);
     for(const k of ['tree','rhythm','seasons']){await tab(k);assert.ok((await content()).length>55);}
     await hit('春');assert.match(await content(),/预览 · 春/);
+    await hit('此刻');
+    assert.match(await content(),/此刻 · . · .* · (晴|雨|雪)/);
     await tab('gallery');await hit('邀请它选一幅');
     await wait(()=>js("!!document.querySelector('.atelier-art img')?.naturalWidth"));
     await tab('music');await hit('邀请它作曲');
@@ -515,6 +517,10 @@ server.listen(0,'127.0.0.1',async()=>{try {
       await hit('停止');
       await js('window.testSong=null');
     }
+    await js("window.AudioContext.prototype.resume=async()=>{throw Error('测试音频初始化失败')};true");
+    await hit('琴音');
+    await wait(()=>js("!!$('workshop-status').textContent"));
+    assert.ok(!await js("!!$('room-atelier').querySelector('[data-playing]')"),'播放失败应立即释放音频');
     await tab('travel');
     await js("(()=>{const b=$('room-atelier').querySelector('input');b.value='石桥';b.dispatchEvent(new Event('input'));return true})()");
     await hit('在这里落一枚图钉');assert.match(await content(),/石桥/);
@@ -523,6 +529,12 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await tab('collection');await hit('问问它想收藏');assert.match(await content(),/暮色小岛/);
     await tab('book');
     await js("(()=>{const b=$('room-atelier').querySelector('textarea');b.value='私密书页';b.dispatchEvent(new Event('input'));return true})()");
+    const beforePage=calls.length;
+    await hit('轮到它写');
+    assert.equal(calls.length,beforePage,'未保存的段落不能悄悄跳过再邀请');
+    assert.match(await js("$('workshop-status').textContent"),/先保存/);
+    await tab('tree');await tab('book');
+    assert.equal(await js("$('room-atelier').querySelector('textarea').value"),'私密书页');
     await hit('保存我的一段');await hit('轮到它写');assert.match(await content(),/它写的/);
     await hit('画插图');assert.ok(calls.at(-1).pixel);assert.doesNotMatch(JSON.stringify(lastRequest),/私密书页/);
     await wait(()=>js("!!document.querySelector('.atelier-art img')?.naturalWidth"));

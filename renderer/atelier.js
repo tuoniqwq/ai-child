@@ -60,6 +60,10 @@ const atelier=(()=>{
   }
   async function run(action,value={}){
     if(busy || !visible())return;
+    if(action==='invite' && kind==='book' && (draft.book.title?.trim() || draft.book.text?.trim())){
+      tell('有一段还没保存。请先保存或清空草稿，再邀请它接着写。');
+      return;
+    }
     const id=session;
     busy=true;root.setAttribute('aria-busy','true');
     const controls=[...root.querySelectorAll('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled)')];
@@ -134,16 +138,17 @@ const atelier=(()=>{
       button('在这里落一枚图钉',()=>run('pin',{...point,title:d.title,text:d.text})));
   }
   function seasons(c) {
-    const p=data.plant,canvas=paper(110,'四季窗景'),tabs=line(),caption=note('');
+    const p=data.plant,canvas=paper(150,'四季窗景'),tabs=line(),caption=note('');
     const labels=['冬','春','夏','秋'];
     function draw(i) {
       const at=new Date();
       if(i!==null)at.setMonth(i*3,15);
       const season=Math.floor(((at.getMonth()+1)%12)/3);
       const ctx=canvas.getContext('2d'),rect=(color,x,y,w,h)=>{ctx.fillStyle=color;ctx.fillRect(x,y,w,h);};
-      houseArt.base(ctx,rect,'yard',houseArt.style('yard'),roomLight(at),at,roomWeather(at));
-      drawRoomLight(ctx,rect,roomLight(at));
-      caption.textContent=(i===null?'此刻 · ':'预览 · ')+labels[season]+' · '+roomTime(at).label;
+      const weather=roomWeather(at,i===null?data.weather:'season'),light=roomLight(at);
+      houseArt.base(ctx,rect,'yard',houseArt.style('yard'),light,at,weather);
+      drawRoomLight(ctx,rect,light);
+      caption.textContent=(i===null?'此刻 · ':'预览 · ')+labels[season]+' · '+light.label+' · '+({rain:'雨',snow:'雪',clear:'晴'})[weather];
       [...tabs.children].forEach((b,j)=>b.setAttribute('aria-pressed',String(j===(i===null?0:i+1))));
     }
     tabs.append(button('此刻',()=>draw(null)),...labels.map((s,i)=>button(s,()=>draw(i))));
@@ -158,7 +163,7 @@ const atelier=(()=>{
     if(kind==='travel'){
       const locate=button('在地图上看',()=>{
         const canvas=root.querySelector('.atelier-map');
-        atelierMedia.islands(canvas,data.rows.filter(row=>row.kind==='travel'),r);
+        atelierMedia.islands(canvas,data.rows.filter(row=>row.kind==='travel'),draft.travel.point,r);
         canvas.focus();
         canvas.scrollIntoView({block:'nearest'});
         tell('已标亮「'+r.title+'」，待放置的图钉位置不变。');
@@ -189,9 +194,10 @@ const atelier=(()=>{
     }
     root.append(tabs);
     const paused=data.paused.includes(kind),head=card(),bar=line(el('strong',names[kind]));
+    const section=kind;
     const toggle=button(paused?'恢复':'暂停',async()=>{
-      if(busy)await enter(visible,kind);
-      return run('pause',{kind,paused:!paused});
+      if(busy)await enter(visible,section);
+      if(section===kind && visible())return run('pause',{kind:section,paused:!paused});
     });toggle.dataset.pause='1';
     bar.append(button('刷新',()=>enter(visible,kind)),toggle);head.append(bar);
     if(paused){head.append(note('这一页已暂停，已有记录会保留。'));return;}
