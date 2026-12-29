@@ -25,8 +25,11 @@ function roomLight(now) {
     });
     return 'rgb(' + rgb.join(',') + ')';
   }
+  // 窗景也随季节换叶色，夜晚仍跟着本地时钟自然变暗。
+  const season=Math.floor(((now.getMonth()+1)%12)/3);
+  const leaves=['#a4bbc8','#dc9fa5','#4c9a78','#c77a46'];
   return {
-    hour, sky:mix(1), horizon:mix(2), hills:mix(3), trees:mix(4),
+    hour, season, sky:mix(1), horizon:mix(2), hills:mix(3), trees:night?mix(4):leaves[season],
     shade:a[5] + (b[5] - a[5]) * t, night,
     label,
     time:[now.getHours(),now.getMinutes()].map(n => String(n).padStart(2,'0')).join(':')
@@ -89,6 +92,10 @@ function drawRoomWindow(ctx, rect, light,weather,minute,curtain=['#944f66','#e49
     rect(light.hills,68+i*2,ridge,2,50-ridge);
     const leaf = 41 + (i*7 % 5);
     rect(light.trees,68+i*2,leaf,2,50-leaf);
+  }
+  if(!light.night) for(let i=0;i<14;i++) {
+    const x=69+i*4,y=41+(i*7%5);
+    rect(['#ecf4fd','#ffe0df','#b3db81','#ffcb74'][light.season],x,y,3,light.season===0?2:1);
   }
   // 山坡上的小屋入夜后亮灯。
   for (const [x,y] of [[73,39],[83,41],[109,38],[117,41]]) {

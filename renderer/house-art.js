@@ -52,7 +52,7 @@ const houseArt=(()=>{
         const y=Math.round(42+Math.sin(i*.12)*6+Math.sin(i*.31)*3);
         r(light.hills,9+i*2,y,2,60-y);r(light.trees,9+i*2,51+i%5,2,12-i%5);
       }
-      const winter=weather==='snow',season=Math.floor(((now.getMonth()+1)%12)/3);
+      const winter=weather==='snow',season=light.season ?? Math.floor(((now.getMonth()+1)%12)/3);
       for(const x of [21,195,216]) {
         r(wood,x,29,4,39);
         for(let i=0;i<4;i++) {
@@ -64,7 +64,8 @@ const houseArt=(()=>{
       for(let x=13;x<231;x+=14){r(wood,x,48,4,21);r(oak,x,48,2,19);}
       r('#86565a',9,48,222,5);r(winter?'#f4efff':gold,9,48,222,2);
       if(space==='yard') for(let x=12;x<228;x+=6) {
-        r('#618765',x,65,6,5+(x%5));r(x%4?gold:rose,x,64,2,2);
+        r(['#91a9af','#7e9e6a','#47815b','#aa734e'][season],x,65,6,5+(x%5));
+        r(winter?'#f6f5ff':['#c1d6df',x%4?linen:rose,'#b6cd67',gold][season],x,64,2,2);
       }
       if(light.night) for(let i=0;i<30;i++) r(linen,18+i*7,10+(i*37)%23,1,1);
     } else {

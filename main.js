@@ -671,6 +671,7 @@ function setupIPC() {
   web.registerWebIPC(handleIPC);
   registerImageIPC();
   registerWorkshopIPC(drawing.paintTogether);
+  require('./ipc/atelier').registerAtelier({getWin:()=>win,handleIPC,store,brain,workshop,drawing,nativeImage,askBox});
   registerProactiveIPC();
   registerExtrasIPC();
   registerSettingsIPC(settings, web);
@@ -1061,6 +1062,7 @@ function registerWorkshopIPC(paintTogether) {
     result.pendingArt=workshop.state.wishes.filter(w=>w.status==='waiting' && !w.cancelledAt).length;
     result.recentArt=require('./core/house-state').latestCanvas(workshop.state);
     result.roomEnabled=comfort.enabled(store,'room');
+    result.plantStage=workshop.getPlant()?.stage;
     result.weather=store.story?.weather || 'season';
     try { result.activity=life.roomActivity(store,result.room); } catch { /* 房间本身仍可使用。 */ }
     return require('./core/house-state').displayRoom(result);

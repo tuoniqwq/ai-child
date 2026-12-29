@@ -98,9 +98,9 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     };
     function planRequest(compact,strokes) {
       let content=pixelPrompt(subject,require('../core/inner-life').current(store),compact,size,strokes);
-      const lesson=growth.artLesson(store,new Date());
+      const lesson=!opts.illustration && growth.artLesson(store,new Date());
       if(lesson) content+='\n'+lesson;
-      const hint=store.skills?.hint('art');
+      const hint=!opts.illustration && store.skills?.hint('art');
       if(hint) content+='\n构图建议（不改变输出格式）：'+hint;
       if(!subject && onAttempt) {
         const idea=inspiration(store,new Date(),true);
@@ -183,10 +183,11 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     } catch { return png; }
   }
 
-  async function makePixelDrawing(subject, vision, maxAttempts = 2, onAttempt, reference, stillWanted=()=>true, privateDraft=false) {
+  async function makePixelDrawing(subject, vision, maxAttempts = 2, onAttempt, reference, stillWanted=()=>true, privateDraft=false, illustrationProvider='') {
     const provider = reference ? store.getProvider(store.settings.active) : pixelProvider(vision);
     if (!provider) throw new Error('像素画没画成：请先配置可用的对话服务商。');
-    const opts = { task:'pixel',providerId:provider.id, onlyPreferred:!!(reference || vision), beforeFallback:onAttempt,
+    if(illustrationProvider && provider.id!==illustrationProvider) throw Error('插图接收方已变化');
+    const opts = { task:'pixel',providerId:provider.id,illustration:!!illustrationProvider, onlyPreferred:!!(reference || vision || illustrationProvider), beforeFallback:onAttempt,
       outputLimit:PIXEL_OUTPUT_LIMIT, model:vision?.target.model };
     const settings=store.settings;
     const initialVision = vision && visionScope(imageCfg());
@@ -199,9 +200,9 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
         (!vision || initialVision === visionScope(cfg)) && (!onAttempt || (cfg.autonomous && store.settings.proactive && !inQuietHours(store.settings.quiet)));
     };
     const size = imageCfg().pixelSize;
-    const route = !reference && (!privateDraft || imageCfg().reviewDrafts) && imageCfg().vision && comfort.enabled(store,'review') ? currentVisionRoute(imageCfg()) : '';
+    const route = !illustrationProvider && !reference && (!privateDraft || imageCfg().reviewDrafts) && imageCfg().vision && comfort.enabled(store,'review') ? currentVisionRoute(imageCfg()) : '';
     const artwork = await requestPixelBitmap(subject, vision, opts, maxAttempts, onAttempt, size, reference);
-    if (!artwork) return null;
+    if (!artwork || (illustrationProvider && !opts.canContinue())) return null;
     const { plan, bitmap } = artwork;
     let png, saved;
     try {

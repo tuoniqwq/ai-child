@@ -67,7 +67,7 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
   function draw(now) {
     if(!data)return;
     drawRoom(here(),now,data.weather,data.art,{space,decor:h.decor,book:h.book,shelfSpace:visibleShelf(list),canvasArt:data.canvasArt,
-      uses:h.uses,bookPage:data.bookPage,blocks:h.blocks,draft:window.currentSketch?.(),pending:data.pendingArt});
+      uses:h.uses,plantStage:data.plantStage,bookPage:data.bookPage,blocks:h.blocks,draft:window.currentSketch?.(),pending:data.pendingArt});
     const season=['冬','春','夏','秋'][Math.floor(((now.getMonth()+1)%12)/3)];
     const skyName={clear:'晴',rain:'雨',snow:'雪'}[roomWeather(now,data.weather)];
     $('house-caption').textContent=season+' · '+scene.title+' · 模拟'+skyName+'　'+(data.newLetters?'有 '+data.newLetters+' 封信可拆':'点家具互动，拖动可搬家');

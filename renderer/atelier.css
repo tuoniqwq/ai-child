@@ -1,0 +1,18 @@
+#room-atelier:not(.hidden) { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
+.atelier-tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; }
+.atelier-tabs button { min-width:0; padding:7px 2px; font-size:13px; }
+#room-atelier .wish-card { display:grid; gap:10px; grid-template-columns:minmax(0,1fr); padding:14px; border-radius:13px; overflow-wrap:anywhere; }
+#room-atelier .wish-card:first-of-type { border-color:#6c5643; background:linear-gradient(145deg,#302d3c,#222536); }
+#room-atelier strong { color:#ffda9b; font-size:16px; margin-right:auto; }
+#room-atelier small { color:#9ec7bd; font-size:12px; }
+#room-atelier .atelier-note { color:#d4d4e3; margin:0; line-height:1.75; white-space:pre-wrap; }
+#room-atelier input, #room-atelier select, #room-atelier textarea { width:100%; min-width:0; box-sizing:border-box; color:#e9e3de; background:#191b2a; border:1px solid #4d5067; border-radius:8px; padding:9px; font:inherit; font-size:14px; resize:vertical; }
+#room-atelier canvas,#room-atelier video,#room-atelier img { width:100%; border-radius:9px; max-height:320px; object-fit:contain; }
+#room-atelier canvas, #room-atelier .atelier-art img { image-rendering:pixelated; }
+#room-atelier .atelier-map { cursor:crosshair; }
+#room-atelier .atelier-art { border:none; width:100%; padding:0; background:transparent; }
+#room-atelier .atelier-score { gap:5px; height:38px; padding:6px 12px; background:#161c2c; border-radius:9px; }
+#room-atelier .atelier-score i { flex:1; border-radius:5px; background:#9ed3ba; }
+#room-atelier .atelier-score i:nth-child(4n+1) { background:#ffc782; }
+#room-atelier progress { accent-color:#a7d4bb; max-width:40%; }
+@media(max-width:420px) { .atelier-tabs { grid-template-columns:repeat(3,minmax(0,1fr)); } }

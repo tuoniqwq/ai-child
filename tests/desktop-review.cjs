@@ -65,6 +65,14 @@ const server=http.createServer((req,res)=>{
     calls.push({draw,image,pixel,max:body.max_tokens,...(['review-047','review-051'].includes(auditMode)?{route:req.url}:{})});
     if (pixel) pixelPrompts.push(body.messages[0].content);
     const send=()=>{
+      if(auditMode==='atelier') {
+        const kind=typeof requestText==='string' && /\n(world|book|gallery|collection|music|gift|doubt) /.exec(requestText)?.[1];
+        const content=image?'窗里有束光。':pixel?JSON.stringify(bird):JSON.stringify({
+          kind,choice:kind==='gift'?'送出':'分享',title:'暮色小岛',text:'藏起来的白帆',pick:1,art:'码头的小鸟',mood:'轻快',place:'西港',resident:'鸥'
+        });
+        res.writeHead(200,{'Content-Type':'application/json'});
+        res.end(JSON.stringify({choices:[{message:{content}}],usage:{total_tokens:110}}));return;
+      }
       if(auditMode==='skills') {
         res.writeHead(200,{'Content-Type':'application/json'});
         res.end(JSON.stringify({choices:[{message:{content:'小鹿阿禾沿着溪边找到一枚蓝色的扣子。她正想把它缝回外套，扣子忽然轻轻响了两下。远处有人在敲门。'}}],usage:{total_tokens:93}}));
@@ -415,6 +423,11 @@ server.listen(0,'127.0.0.1',async()=>{try {
       role:'assistant',archiveId:'paper-'+i,time:new Date(2026,5,12,9,0,i).toISOString(),content:'纸条'+i
     }))});
   }
+  if(auditMode==='atelier') {
+    settings.onboarded=true;settings.proactive=false;
+    settings.comfort={enabled:true,limited:false,flags:{growth:true,room:true}};
+    Object.assign(settings.image,{drawMode:'pixel',vision:true,autonomous:false});
+  }
   if(auditMode==='growth') {
     settings.onboarded=true;
     settings.comfort={enabled:true,flags:{thought:true,interest:true,growth:true,outreach:true,review:true}};
@@ -461,6 +474,106 @@ server.listen(0,'127.0.0.1',async()=>{try {
   require(path.join(pkg,'main.js'));await app.whenReady();const w=await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('index.html')&&!i.webContents.isLoading()));
   const js=code=>w.webContents.executeJavaScript(code);
   await wait(()=>js("typeof settings!=='undefined' && settings?.active==='test' && document.querySelectorAll('#web-domain-list button').length===2"));
+  if(auditMode==='atelier') {
+    w.showInactive();
+    let approved=true;
+    dialog.showMessageBox=async()=>({response:approved?1:0});
+    await js("$('btn-workshop').click();document.querySelector('[data-room=atelier]').click();true");
+    const root="$('room-atelier')";
+    const content=()=>js(root+'.textContent');
+    const idle=()=>js("!"+root+".hasAttribute('aria-busy')");
+    const hit=async name=>{
+      const target="Array.from("+root+".querySelectorAll('button')).find(b=>b.textContent.startsWith("+JSON.stringify(name)+")&&!b.disabled)";
+      await wait(()=>js("!!"+target));await js(target+".click();true");await wait(idle);
+    };
+    const tab=async k=>{
+      await js("document.querySelector('[data-kind="+k+"]').click();true");
+      await wait(()=>js("!!document.querySelector('[data-kind="+k+"][aria-pressed=true]')"));
+    };
+    await wait(()=>js(root+".querySelectorAll('[data-kind]').length===12"));
+    await hit('暂停');assert.match(await content(),/这一页已暂停/);await hit('恢复');
+    approved=false;await hit('邀请它写一页');assert.equal(calls.length,0);
+    approved=true;await hit('邀请它写一页');assert.match(await content(),/西港/);
+    for(const k of ['tree','rhythm','seasons']){await tab(k);assert.ok((await content()).length>55);}
+    await hit('春');assert.match(await content(),/预览 · 春/);
+    await tab('gallery');await hit('邀请它选一幅');
+    await wait(()=>js("!!document.querySelector('.atelier-art img')?.naturalWidth"));
+    await tab('music');await hit('邀请它作曲');
+    assert.equal(await js("document.querySelectorAll('.atelier-score i').length"),16);
+    // 用离线音频上下文验证实际合成的波形，测试时不接扬声器。
+    await js(`(()=>{
+      window.AudioContext=class extends OfflineAudioContext {
+        constructor(){super(1,8*16000,16000);window.testSong=this;}
+        async resume(){}
+        async close(){}
+      };return true;
+    })()`);
+    for(const label of ['琴音','哼唱音色']){
+      await hit(label);
+      await wait(()=>js("!!window.testSong"));
+      assert.ok(await js("(async()=>{const b=await window.testSong.startRendering();return b.getChannelData(0).some(v=>Math.abs(v)>.001)})()"));
+      await hit('停止');
+      await js('window.testSong=null');
+    }
+    await tab('travel');
+    await js("(()=>{const b=$('room-atelier').querySelector('input');b.value='石桥';b.dispatchEvent(new Event('input'));return true})()");
+    await hit('在这里落一枚图钉');assert.match(await content(),/石桥/);
+    await hit('在地图上看');
+    assert.match(await js("$('workshop-status').textContent"),/已标亮.*石桥/);
+    await tab('collection');await hit('问问它想收藏');assert.match(await content(),/暮色小岛/);
+    await tab('book');
+    await js("(()=>{const b=$('room-atelier').querySelector('textarea');b.value='私密书页';b.dispatchEvent(new Event('input'));return true})()");
+    await hit('保存我的一段');await hit('轮到它写');assert.match(await content(),/它写的/);
+    await hit('画插图');assert.ok(calls.at(-1).pixel);assert.doesNotMatch(JSON.stringify(lastRequest),/私密书页/);
+    await wait(()=>js("!!document.querySelector('.atelier-art img')?.naturalWidth"));
+    await tab('doubt');await hit('听听它的想法');assert.match(await content(),/藏起来的白帆/);
+    await tab('gift');await hit('邀请它做份小礼物');assert.doesNotMatch(await content(),/藏起来的白帆/);
+    assert.match(await js("document.querySelector('[data-room=atelier]').textContent"),/有礼物/);
+    await hit('拆开看看');assert.match(await content(),/藏起来的白帆/);
+    assert.doesNotMatch(await js("document.querySelector('[data-room=atelier]').textContent"),/有礼物/);
+    await tab('movie');
+    const initial=calls.length;
+    // 只从临时画布生成一个纯色小视频，不采集屏幕、麦克风或摄像头。
+    await js(`(async()=>{
+      const c=document.createElement('canvas'),ctx=c.getContext('2d');
+      c.width=80;c.height=48;
+      const stream=c.captureStream(10),parts=[];
+      try {
+        const rec=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8'});
+        rec.ondataavailable=e=>parts.push(e.data);
+        const finished=new Promise((resolve,reject)=>{rec.onstop=resolve;rec.onerror=reject;});
+        rec.start();
+        for(const color of ['#fb3','#8ad','#fff']){
+          ctx.fillStyle=color;ctx.fillRect(0,0,c.width,c.height);
+          await new Promise(resolve=>setTimeout(resolve,140));
+        }
+        rec.stop();await finished;
+        const dt=new DataTransfer();
+        dt.items.add(new File(parts,'test.webm',{type:'video/webm'}));
+        const file=$('room-atelier').querySelector('input');
+        file.files=dt.files;file.dispatchEvent(new Event('change'));
+        const video=$('room-atelier').querySelector('video');
+        video.muted=true;await video.play();
+      } finally {for(const track of stream.getTracks())track.stop();}
+      return true;
+    })()`);
+    await hit('截取这一帧');
+    await wait(()=>js("document.querySelector('#room-atelier img')?.naturalWidth===80"));
+    await hit('清除画面');
+    assert.ok(await js("!document.querySelector('#room-atelier video').src && !document.querySelector('#room-atelier img').src"));
+    assert.equal(calls.length,initial);
+    await js("(async()=>{const c=document.createElement('canvas');c.width=80;c.height=50;const bytes=await new Promise(r=>c.toBlob(r));const dt=new DataTransfer();dt.items.add(new File([bytes],'frame.png',{type:'image/png'}));const pick=$('room-atelier').querySelector('input');pick.files=dt.files;pick.dispatchEvent(new Event('change'));return true})()");
+    await wait(()=>js("!!document.querySelector('#room-atelier img')?.naturalWidth"));
+    const before=calls.length;
+    approved=false;await hit('请它看这一帧');assert.equal(calls.length,before);
+    approved=true;await hit('请它看这一帧');
+    assert.equal(calls.length,before+1);assert.ok(calls.at(-1).image);
+    assert.match(await content(),/窗里有束光/);assert.doesNotMatch(JSON.stringify(lastRequest),/石桥|私密书页|昨天聊过/);
+    assert.doesNotMatch(JSON.stringify(read('atelier.json')),/data:image|窗里有束光/);
+    await js("$('workshop-close').click();true");
+    assert.equal(await content(),'');
+    report.atelier=true;server.close();return finish();
+  }
   if(auditMode==='review-162') {
     w.showInactive();
     const ask=payload=>js('window.child.sendMessage('+JSON.stringify(payload)+')');

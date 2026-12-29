@@ -61,6 +61,7 @@ contextBridge.exposeInMainWorld('child', {
   pickImage: () => ipcRenderer.invoke('pick-image'),
   readImage: (rel, opts) => ipcRenderer.invoke('read-image', rel, opts),
   workshop: {
+    atelier: (action,value,token) => ipcRenderer.invoke('workshop-atelier',action,value,token),
     skills: (action,value) => ipcRenderer.invoke('workshop-skills',action,value),
     story: (action,value) => ipcRenderer.invoke('workshop-story',action,value),
     living: () => ipcRenderer.invoke('workshop-living'),

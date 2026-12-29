@@ -2,12 +2,13 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src 'self' blob:; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
   <title>AI 孩子</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="workshop.css">
   <link rel="stylesheet" href="notebook.css">
   <link rel="stylesheet" href="house.css">
+  <link rel="stylesheet" href="atelier.css">
 </head>
 <body>
   <header>
@@ -69,9 +70,11 @@
         <button type="button" class="mini" data-room="topics" aria-pressed="false">续聊便签</button>
         <button type="button" class="mini" data-room="home" aria-pressed="false">房间</button>
         <button type="button" class="mini" data-room="living" aria-pressed="false">生活手记</button>
+        <button type="button" class="mini" data-room="atelier" aria-pressed="false">创作间</button>
         <button type="button" class="mini" data-room="skills" aria-pressed="false">技能本</button>
       </nav>
       <p id="workshop-status" role="status" aria-live="polite"></p>
+      <section id="room-atelier" class="hidden" aria-label="创作间"></section>
       <section id="room-story" class="hidden" aria-label="我们的故事"></section>
       <section id="room-skills" class="hidden" aria-label="技能本"></section>
       <section id="room-living" class="hidden">
@@ -828,6 +831,8 @@
   <script src="skills.js"></script>
   <script src="house-games.js"></script>
   <script src="house-ui.js"></script>
+  <script src="atelier-media.js"></script>
+  <script src="atelier.js"></script>
   <script src="workshop.js"></script>
 </body>
 </html>

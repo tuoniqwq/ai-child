@@ -100,7 +100,7 @@ function interpret(store,options,result,changes,now,finished=now) {
   }
   if(fields.focus && enabled(store,'room') && typeof result.focus==='string' && Object.hasOwn(activities,result.focus)) {
     changes.focus={id:result.focus,time:now.toISOString()};
-    if(enabled(store,'growth') && FURNITURE.some(f=>f.id===result.focus)) {
+    if(enabled(store,'growth') && (FURNITURE.some(f=>f.id===result.focus) || ['walk','bird','save'].includes(result.focus))) {
       const previous=store.emotion.life?.roomChoices;
       changes.roomChoices=[...(Array.isArray(previous)?previous.slice(-23):[]),{...changes.focus}];
     }

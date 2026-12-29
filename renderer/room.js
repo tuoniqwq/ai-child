@@ -60,6 +60,16 @@ function drawRoom(items, now = new Date(), weather='clear', art, view={}) {
   };
   weather=roomWeather(now,weather);
   houseArt.base(ctx,rect,space,decor,light,now,weather);
+  if(outside && Number.isInteger(view.plantStage)) {
+    const stage=view.plantStage,y=58-stage*3;
+    rect('#824850',90,60,13,8);rect('#ed996b',88,58,17,3);
+    if(stage>0){
+      rect('#447452',96,y-4,2,62-y);
+      rect('#9ccd72',91,y,6,3);rect('#6ca267',98,y-2,5,3);
+      if(stage>=3)rect(stage===4?'#ff9c9e':'#ffca73',94,y-7,6,6);
+      if(stage===4)rect('#ffe5a6',96,y-5,2,2);
+    }
+  }
   if(!outside){
   rect('#513e55',170,24,24,21);
   rect('#c89975',172,26,20,17);

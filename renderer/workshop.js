@@ -18,6 +18,7 @@
   }
 
   async function show(name, original) {
+    if(activeTab==='atelier')atelier.leave();
     clearTimeout(roomTimer);
     house.stop();
     const wasOpen = visible();
@@ -31,6 +32,9 @@
     modal.querySelector('.workshop-tabs').classList.toggle('hidden',story);
     modal.querySelector('[data-room=story]').classList.toggle('hidden',story);
     if(story) $('story-back').focus();
+    if(!story && name!=='atelier') api.atelier('notice').then(unread=>{
+      if(turn===revision) modal.querySelector('[data-room=atelier]').textContent=unread?'创作间 · 有礼物':'创作间';
+    }).catch(()=>{});
     if(!story) api.story('notice').then(text=>{
       if(turn===revision) modal.querySelector('[data-room=story]').textContent=text?'故事 · '+text:'我们的故事';
     }).catch(()=>{});
@@ -43,6 +47,7 @@
     try {
       if (name === 'wishes') await refreshWishes(turn);
       if (name === 'living') await journal.showLife(()=>currentTab(turn,name));
+      if (name === 'atelier') await atelier.enter(()=>currentTab(turn,name));
       if (name === 'skills') await skillDesk.open(()=>currentTab(turn,name));
       if (name === 'story') await storyDesk.open(()=>currentTab(turn,name),original,rel=>show('paint',rel));
       if (name === 'plant') {
@@ -59,6 +64,7 @@
   }
 
   function hide() {
+    if(activeTab==='atelier')atelier.leave();
     clearTimeout(roomTimer);
     house.stop();
     revision++;
@@ -445,7 +451,7 @@
   const originalSelect = $('paint-source');
   const editionSelect = $('paint-edition');
   const note = $('paint-note');
-  window.workshopIdle = () => !dirty && !loading && !saving && !handBusy && !drawing && !selectionDrag &&
+  window.workshopIdle = () => atelier.idle() && !dirty && !loading && !saving && !handBusy && !drawing && !selectionDrag &&
     !undo.length && !$('topic-text').value && !$('paint-idea').value && $('plant-name').value === $('plant-name').defaultValue;
   window.currentSketch=()=>original && pixelsChanged && !loading ? canvas : null;
   function markCanvasSaved() {

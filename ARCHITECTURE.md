@@ -13,6 +13,7 @@
 | 旧聊天不见了、回忆不相关 | [归档格式](core/archive-text.js) → [历史检索](core/historyview.js) → [增强请求](ipc/chat-request.js) 或 [历史界面](renderer/history.js) | [索引](tests/review-056.test.cjs)、[月档](tests/migration-intent.test.cjs) |
 | 不主动、只画画、反复提同一件事 | [主动调度](core/proactive.js) → [独处记录](core/life.js) → [活动选择](core/agency.js) → [预算](core/comfort.js) | [自主选择](tests/agency.test.cjs)、[小屋生活](tests/living.test.cjs) |
 | 问题、未来信、性格变化与留画 | [反思](core/reflect.js) / [独处](core/life.js) → [成长记录](core/growth.js) → [手记和相册](core/keepsakes.js) → [展示](renderer/journal.js) | [多日模拟](tests/growth.test.cjs)、[桌面 growth 场景](tests/desktop-review.cjs) |
+| 创作间、礼物、书稿、选展、看电影或小调 | [状态和创作选择](core/atelier.js) → [确认和请求](ipc/atelier.js) → [界面](renderer/atelier.js) / [媒体](renderer/atelier-media.js) | [创作间](tests/atelier.test.cjs)、桌面场景 `atelier` |
 | 房间、兴趣、技能状态异常 | [小屋](core/workshop.js) → [布置](core/room.js) / [故事](core/story.js) / [技能](core/skills.js) → [界面](renderer/workshop.js) | [小屋](tests/workshop.test.cjs)、[故事](tests/story.test.cjs)、[技能](tests/skills.test.cjs) |
 | 家具、礼物、跨房间移动、相册或小游戏 | [目录与寻路](core/house.js) → [状态与权限](core/house-state.js) → [小屋界面](renderer/house-ui.js) / [像素场景](renderer/house-art.js) / [小游戏](renderer/house-games.js) / [本机进度](core/room-games.js) | [小屋 2.0](tests/house.test.cjs)、桌面场景 `house` |
 | 电脑音量、音频确认异常 | [音量界面](renderer/sound.js) → [声音 IPC](ipc/sound.js) → [系统音频](core/system-sound.js) | 先查模拟桌面场景。真实设备另需授权 |
@@ -33,6 +34,7 @@
 `main.js` 的 `dataDir()` 优先选择可执行文件同级已存在的 `data/`，否则使用用户主目录下的 `.ai-child/`。两处是不同的数据位置。换运行目录后发现空白，先查实际选中了哪一处，避免覆盖原件。
 
 - [MemoryStore](core/memory.js) 管理近期聊天、记忆、设置、提醒、承诺和情绪等。聊天异步写临时文件再替换，近期原文逐条保存，超过约 1000 条后分批追加到月档。浏览翻页、检索和归档去重必须一同验证。
+- `atelier.json` 单独保存作品、暂停项和版本号。窗口只收到已分享的内容，收到而未拆的礼物只返回编号和时间。原画仍在图片目录。创作间随完整数据备份保留，不进入记忆包。
 - `workshop.json` 保存小屋状态，`skills.json` 保存技能和连载。`emotion.json` 包含生活记录和待交付画作等状态。图片文件和数据库记录需要对应起来。仅复制源码无法恢复这些内容。
 - [备份](core/backup.js)、[导入检查](core/import-review.js)、[记忆包](core/pack.js) 涉及多份文件。[导入门控](core/chat-queue.js) 等待未完成的聊天、提醒和写入。不要绕过锁直接覆盖运行中的文件。
 - [密钥处理](core/secure.js) 使用 Electron 提供的系统存储能力。纯 Node 环境可能退回明文。测试只能用假配置，备份也按敏感数据管理。
