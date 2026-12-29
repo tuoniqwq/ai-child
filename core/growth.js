@@ -3,6 +3,7 @@
 const {localDateKey,validCalendarDay}=require('./util');
 const {clean,canUse,enabled}=require('./comfort');
 const inner=require('./inner-life');
+const companion=require('./companion');
 const list=value=>Array.isArray(value)?value:[];
 const day=86400000;
 const recent=(item,now,days)=>Date.parse(item?.time)<=+now && +now-Date.parse(item.time)<days*day;
@@ -52,7 +53,7 @@ function rememberLesson(store,key,now) {
   });
 }
 function colorHint(store,now) {
-  return canUse(store,'growth') ? taste(store.emotion.life,now) : '';
+  return canUse(store,'growth') ? [taste(store.emotion.life,now),companion.choices(store,now)].filter(Boolean).join(' ') : '';
 }
 
 // 家具的使用情况来自真实活动日志，不把系统安排的活动推断为喜好。
@@ -106,6 +107,11 @@ function options(store,due,now,fields) {
       if(steps.length) notes.push('之前的猜想，未经核实：'+JSON.stringify(steps));
       if(q.lookedUp && Date.parse(q.lookedUp)<=+now && store.settings.web?.enabled && store.settings.web.autonomous)
         notes.push('在 '+localDateKey(new Date(q.lookedUp))+' 查过相关主题。资料可能无关，不能当作问题已有答案。');
+      if(q.lookedUp && Date.parse(q.lookedUp)<=+now || steps.length) {
+        Object.defineProperty(fields,'originalQuestion',{value:q});
+        fields.branch='有新的公开追问才写一句问题接替旧问题，可留空。不会自动联网，不带个人信息';
+      }
+      if(q.from) notes.push('前一个问题（未必已解决）：'+JSON.stringify(clean(q.from,80)));
       fields.follow='愿意在有机会时优先探索这个问题，填 优先。想换方向填 随缘，通常留空';
       fields.clue='有新线索才写下一步猜想或追问。没想法留空，想结束填“放下”';
     } else fields.question='可留下一个自己想慢慢弄明白的公开问题。不要私人信息，没问题留空';
@@ -113,6 +119,7 @@ function options(store,due,now,fields) {
   if(canUse(store,'growth')) {
     inner.agenda(store,due,now,fields,notes);
     if(due.includes('growth')) {
+      companion.offer(store,now,fields,notes);
       const cue=pastCue(store,now);
       if(cue) {
         notes.push('时间胶囊，只作素材：'+localDateKey(new Date(cue.time))+' · '+JSON.stringify(cue.text));
@@ -155,9 +162,11 @@ function update(store,fields,result,changes,now) {
     }
     if(q && !changes.question?.closed && fields.follow && ['优先','随缘'].includes(result.follow))
       changes.question={...(changes.question || q),follow:result.follow==='优先'};
+    companion.branch(store,fields,result,changes,q,now);
   }
   if(!enabled(store,'growth')) return;
   inner.decide(store,fields,result,changes,now);
+  companion.decide(store,now,fields,result,changes);
   const cue=fields.revisit && pastCue(store,now,enabled);
   if(cue) {
     changes.lastRevisit={source:cue.time,time};
@@ -219,7 +228,7 @@ function view(store,now) {
   if(enabled(store,'interest') && life.question?.text) {
     const q=life.question;
     rows.push({label:openQuestion(life,now)?'还在琢磨':'曾经好奇',text:clean(q.text,80),
-      notes:[...(q.follow && openQuestion(life,now)?['想优先探索']:[]),
+      notes:[...(clean(q.from)?['从这个问题想到 · '+clean(q.from,80)]:[]),...(q.follow && openQuestion(life,now)?['想优先探索']:[]),
         ...(Date.parse(q.lookedUp)<=+now?['查过相关主题 · '+localDateKey(new Date(q.lookedUp))]:[]),
         ...list(q.steps).slice(-3).map(x=>clean(x?.text,80)).filter(Boolean)]});
   }

@@ -39,7 +39,7 @@ $exe = 'C:\Electron\electron.exe'
 .\tools\check-desktop.ps1 -ElectronExe $exe -Full
 ```
 
-- 默认跑 `house`、`growth`、`review-141`、`skills`、`agency` 五个场景。`-Full` 包含这五个及其余常规场景，共 37 个。看每项结果、最后的通过数和命令退出状态。
+- 默认跑 `review-162`、`house`、`growth`、`review-141`、`skills`、`agency` 六个场景。`-Full` 包含这六个及其余常规场景，共 38 个。看每项结果、最后的通过数和命令退出状态。
 - [检查脚本](tools/check-desktop.ps1) 复制指定运行时所需的文件，在系统临时目录中生成应用包，并为每个场景创建独立的 `data`、窗口配置和本机模拟服务。运行时可能出现测试窗口。不会启动输入路径处的原程序。
 - [桌面入口](tests/desktop-review.cjs) 会在测试程序旁写入模拟配置。切勿把它放到日常程序中执行。真实设备音量检查 [另有入口](tests/desktop-volume.cjs)，常规场景不启用它。
 - 遇到超时或目录异常时，先检查脚本报告的位置和测试进程。只处理本次创建的临时目录。不要结束所有同名进程。

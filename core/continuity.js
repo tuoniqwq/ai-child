@@ -68,30 +68,28 @@ function topicOpen(t,now=new Date()) {
   return Number.isFinite(+created) && localDateKey(created)<localDateKey(now) && +now- +created<7*86400000;
 }
 function progress(home,now=new Date()) {
-  const store=home.store, e=store.emotion, {subjectKey}=require('./image');
+  const store=home.store;
   const {drawingSubject}=require('./proactive');
-  const queued=[e.undeliveredDrawing,...(Array.isArray(e.pausedDrawings)?e.pausedDrawings:[])];
-  function drawing(subject,time,id) {
-    if(!subject) return '';
-    const same=t=>subjectKey(t)===subjectKey(subject);
-    if(queued.some(d=>d && same(d.subject) && Date.parse(d.started)>=Date.parse(time) && (!id || !d.wishId || d.wishId===id))) return '已画好，待分享';
-    if(store.drawingNow && store.drawingNow.time===time && same(store.drawingNow.subject)) return '正在尝试';
-    if(Array.isArray(e.drawingFailures) && e.drawingFailures.some(f=>f?.time===time && f.key===subjectKey(subject))) return '上次尝试未成功';
-    return '';
-  }
+  const {drawingStatus}=require('./plan-state');
   const rows=(store.promises?.items||[]).map(p=>({text:p.text,time:p.saidAt,due:p.dueAt,
+    closed:!!(p.cancelledAt || p.done || p.expiredAt),
     type:p.by==='user'?'你的约定':'孩子的约定',status:p.cancelledAt?'已取消':p.done?'已完成':p.expiredAt?'已过期':
-      (p.by!=='user' && drawing(drawingSubject(p.text,true),p.saidAt)) || (+now>Date.parse(p.dueAt)?'到期未确认':'已约定')}));
-  const {wishes,suggestions}=home.getWishes();
+      (p.pausedUntil>+now?'已暂停':p.by!=='user' && drawingStatus(store,drawingSubject(p.text,true),p.saidAt,null,now)) || (+now>Date.parse(p.dueAt)?'到期未确认':'已约定')}));
+  for(const r of store.reminders?.items || []) {
+    if(r.cancelledAt || r.done) continue;
+    rows.push({type:r.dueAt?'提醒':'待办',time:r.createdAt || r.dueAt,due:r.dueAt,text:r.text,
+      status:r.deliveredAt?'已提醒，待完成':!r.dueAt?'未设时间':Date.parse(r.dueAt)<=+now?'已到点，等待通知':'等待提醒'});
+  }
+  const {wishes,suggestions}=home.getWishes(160);
   for(const w of [...wishes,...suggestions]) {
     const plan=store.story?.plans?.find(p=>p.id===w.id);
     rows.push({type:plan?'画画计划':wishes.includes(w)?'钉住的心愿':'曾经想过',text:w.subject,time:w.time,
-      status:w.status==='finished'?'已分享':plan?.paused || w.pausedUntil>+now?'已暂停':
-        drawing(w.subject,w.time,w.id) || (w.status==='failed'?'上次尝试未成功':wishes.includes(w)?'等待尝试':'尚未约定')});
+      closed:w.status==='finished' || !!w.cancelledAt,status:w.status==='finished'?'已分享':plan?.paused || w.pausedUntil>+now?'已暂停':
+        drawingStatus(store,w.subject,w.time,w.id,now,w.resumedAt || w.time) || (w.status==='failed'?'上次尝试未成功':wishes.includes(w)?'等待尝试':'尚未约定')});
   }
   const shown=new Set(wishes.map(w=>w.id));
   for(const p of require('./plan-state').describe(store,now)) if(!shown.has(p.id))
-    rows.push({type:'画画计划',text:p.subject,time:p.time,status:p.label});
+    rows.push({type:'画画计划',text:p.subject,time:p.time,status:p.label,closed:['cancelled','done'].includes(p.stage)});
   return rows.sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
 }
 const list=v=>Array.isArray(v)?v:[];

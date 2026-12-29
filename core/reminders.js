@@ -93,6 +93,7 @@ function startReminderLoop(store, deliver, log = console.log) {
             try { store.saveReminders(); } catch (err) { delete r.deliveredAt; throw err; }
           }
         } catch (err) {
+          require('./activity-status').record(store,'提醒','投递或保存失败，保留待重试');
           log('[提醒] 单条投递或确认失败，保留待重试：' + err.message);
         }
       }

@@ -157,11 +157,18 @@ function register({handleIPC,workshop:home,store,brain,showOpen,showSave,askBox,
     }
     if(action==='calendar') return records.calendar(home,value.day);
     if(action==='capsules') return records.capsules(home);
-    if(action==='inner') return require('../core/inner-life').view(store);
+    if(action==='inner') {
+      const companion=require('../core/companion');
+      const drafts=companion.drafts(store).slice(-12).reverse().map(d=>({
+        time:d.time,image:d.image,label:companion.draftLabel[d.draft],resume:d.draft==='resume'
+      }));
+      return {...require('../core/inner-life').view(store),drafts,shared:companion.shared(store)};
+    }
     if(action==='opinions') return require('../core/growth').opinions(store);
     if(action==='quote') return records.originalQuote(store,value);
     if(action==='facts') return records.facts(store);
     if(action==='correct') {records.correct(store,value);return records.facts(store);}
+    if(action==='health') return require('../core/activity-status').report(store,new Date(),brain);
     if(action==='progress') return records.progress(home);
     if(action==='notice') {
       const s=story.get(home);

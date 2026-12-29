@@ -226,13 +226,17 @@ function view(store,now=new Date()) {
   }
   if(enabled(store,'growth')) {
     const p=pursuit(store,now),past=list(life.pastPursuits).at(-1);
+    const companion=require('./companion');
+    const taste=companion.choices(store,now);
+    if(taste) result.ideas.push('小屋里的选择 · '+taste);
+    if(p?.resumedFrom && Date.parse(p.resumedFrom)<=+now) result.ideas.push('重新拾起 · '+clean(p.text,60));
     if(p) result.ideas.push('想慢慢做的事 · '+clean(p.text,60)+'\n缘由 · '+clean(p.why,80)+
       (clean(p.step)?'\n下一步想试试 · '+clean(p.step,60):'')+(clean(p.adjustment)?'\n调整的理由 · '+clean(p.adjustment,80):''));
     if(p) for(const r of list(p.reviews).slice(-3).reverse()) {
       if(clean(r?.text) && Date.parse(r.at)<=+now)
         result.ideas.push(localDateKey(new Date(r.at))+' · '+clean(r.kind,12)+' · 自己的体会\n'+clean(r.text,80));
     }
-    if(clean(past?.text) && Date.parse(past.ended)<=+now) result.ideas.push('已经放下 · '+clean(past.text,60)+'\n缘由 · '+clean(past.why,80));
+    if(clean(past?.text) && p?.resumedFrom!==past.ended && Date.parse(past.ended)<=+now) result.ideas.push('已经放下 · '+clean(past.text,60)+'\n缘由 · '+clean(past.why,80));
   }
   return result;
 }

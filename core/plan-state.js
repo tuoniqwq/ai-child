@@ -4,6 +4,22 @@ const open=p=>p && (p.stage==='draw' || p.stage==='research');
 const paused=(p,now)=>!!p?.paused || p?.holdUntil>+now;
 const blocked=(p,now=new Date())=>!!p && (!open(p) || paused(p,now));
 
+// 按题目、创建时间及计划编号核验，完成或取消状态由调用方优先处理。
+function drawingStatus(store,subject,time,id,now=new Date(),since=time) {
+  if(!subject) return '';
+  const {subjectKey,generatedImagePath}=require('./image'),e=store.emotion;
+  const key=subjectKey(subject),same=t=>subjectKey(t)===key;
+  const queued=[e.undeliveredDrawing,...(Array.isArray(e.pausedDrawings)?e.pausedDrawings:[])];
+  if(queued.some(d=>{
+    if(!d || !generatedImagePath(d.rel) || !same(d.subject) || (id && d.wishId && d.wishId!==id)) return false;
+    // 旧版待发图可能只有心愿编号。无编号时不能仅凭同名认领。
+    if(id && d.wishId===id) return d.started==null || (Date.parse(d.started)<=+now && Date.parse(d.started)>=Date.parse(time));
+    return Date.parse(d.started)<=+now && Date.parse(d.started)>=Date.parse(since);
+  })) return '已画好，待分享';
+  if(store.drawingNow?.time===time && same(store.drawingNow?.subject)) return '正在尝试';
+  if(Array.isArray(e.drawingFailures) && e.drawingFailures.some(f=>f?.time===time && f.key===key)) return '上次尝试未成功';
+  return '';
+}
 function status(p,w,now=new Date()) {
   if(p.stage==='cancelled' || w?.cancelledAt) return '已取消';
   if(p.stage==='done' || w?.status==='finished') return '已分享';
@@ -15,11 +31,10 @@ function status(p,w,now=new Date()) {
   return w?'排队等画':'未找到心愿记录';
 }
 function describe(store,now=new Date()) {
-  const queue=[store.emotion.undeliveredDrawing,...(Array.isArray(store.emotion.pausedDrawings)?store.emotion.pausedDrawings:[])];
   const wishes=new Map((store.workshopWishes||[]).map(w=>[w.id,w]));
   return (store.story?.plans||[]).map(p=>{
     const w=wishes.get(p.id);
-    const waiting=queue.some(d=>d?.wishId===p.id);
+    const waiting=drawingStatus(store,p.subject,w?.time || p.time,p.id,now,w?.resumedAt || w?.time || p.time)==='已画好，待分享';
     return {...p,wish:w?.status,waiting,label:status(p,w && {...w,awaitingDelivery:waiting},now)};
   });
 }
@@ -55,4 +70,4 @@ function stop(state,key,before,until) {
   });
   return changed?{...state,wishes,...(plans?{story:{...state.story,plans}}:{})}:state;
 }
-module.exports={open,paused,blocked,describe,settle,stop,FOREVER};
+module.exports={drawingStatus,open,paused,blocked,describe,settle,stop,FOREVER};

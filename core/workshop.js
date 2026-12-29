@@ -150,6 +150,11 @@ class Workshop {
     this.store.workshopPlant=this.state.plant;
     this.store.workshopWishes=this.state.wishes;
     this.store.lastSharedArt=this.state.editions?.at(-1)?.time;
+    if(this.publishedEditions!==this.state.editions) {
+      this.publishedEditions=this.state.editions;
+      this.store.sharedOriginals=new Set(this.state.editions.map(e=>e.original));
+      this.store.sharedArtDays=this.state.editions.slice(-12).map(e=>e.time);
+    }
     this.store.autoWater=this.state.autoWater===true;
   }
 
@@ -301,11 +306,9 @@ class Workshop {
       const pause = pauses.findLast(s => s?.until > now.getTime() && s.before >= Date.parse(w.time) && s.key === subjectKey(w.subject));
       return pause ? {...w,pausedUntil:Math.max(w.pausedUntil||0,pause.until)} : w;
     };
-    const queued=[this.store.emotion.undeliveredDrawing,...(Array.isArray(this.store.emotion.pausedDrawings)?this.store.emotion.pausedDrawings:[])];
     const wishes=this.state.wishes.filter(w=>w.status==='finished' || visible(w)).map(withPause).map(w=>({
       ...w,...(this.state.story?.plans.some(p=>p.id===w.id && p.stage==='draw')?{planActive:true}:{}),
-      awaitingDelivery:w.status!=='finished' && queued.some(d=>d && validDrawing(d.rel) &&
-        (d.wishId===w.id || (Date.parse(d.started)>=Date.parse(w.resumedAt || w.time) && subjectKey(d.subject)===subjectKey(w.subject))))
+      awaitingDelivery:w.status!=='finished' && plans.drawingStatus(this.store,w.subject,w.time,w.id,now,w.resumedAt || w.time)==='已画好，待分享'
     }));
     return { wishes,
       suggestions:candidateWishes(this.store.history.messages).filter(w => !pinned.has(w.id) && visible(w) &&

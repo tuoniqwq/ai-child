@@ -11,7 +11,7 @@ const kit=require('./house');
 const fileContext = require('./file-context');
 
 const groups = {
-  reminder: ['remind','change','cancel','todos'],
+  reminder: ['remind','change','cancel','todos','clarifyTime','clarifyTasks'],
   drawing: ['draw','edit','progress'],
   web: ['search'],
   file: ['file'],
@@ -32,7 +32,7 @@ const tones = {
   happy:'对方可能在分享开心的事，可以一起高兴。'
 };
 const rules = {
-  reminder:'remind新增待办，change改时间，cancel取消，todos列出。text写事项，修改或取消用原事项名称。没说具体时间不要猜。',
+  reminder:'remind新增待办，change改时间，cancel取消，todos列出。text写事项，修改或取消用原事项名称。没说具体时间不要猜。区分提醒时间、背景时间、截止时间和后续更正。明确要提醒但日期或时段有歧义选clarifyTime，多件事无法安全拆开或指代不清选clarifyTasks。明确撤回不新增。',
   drawing:'progress查画画进度，包括问以前的画有没有下文，text只摘原句中的主体，不带“让我画”等动词。只有明确要求现在出新图、兑现或重画才选draw，text写完整画题。edit在已有画上续画，text写修改要求。评价、转述、假设、询问能力或画法选chat。无法区分查进度和新画时选chat。',
   web:'search明确需要查询外部资料，text提炼公开搜索词，禁含隐私、网址。',
   file:'file阅读文件，text只取本句原样文件名；指刚才的附件则留空。',
@@ -146,6 +146,8 @@ function propose(store,p,source,route,now=new Date()) {
         r.text+'（'+(r.dueAt?localMinute(new Date(r.dueAt)):'未设时间')+'）');
       return {reply:lines.length ? '还有 '+items.length+' 件：\n'+lines.join('\n') : '没有查到还没完成的记录。'};
     }
+    case 'clarifyTime': return {reply:'还没有保存。你希望哪一天、几点提醒？可以说“明天下午四点半提醒我出门”。'};
+    case 'clarifyTasks': return {reply:'还没有保存。你想设一条还是几条提醒？请把每件事和对应的提醒时间放在一起说。'};
     case 'remind':
       if (declinesNewReminder(source)) return {reply:'这次没有新增提醒。'};
       if (!text) return missing;

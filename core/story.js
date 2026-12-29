@@ -1,7 +1,7 @@
 // 小屋故事只使用本机状态。给模型的片段必须经 promptLines 挑选，不传整份存档。
 const {randomUUID}=require('node:crypto');
 const {localDateKey,validCalendarDay,localClockAnswer}=require('./util');
-const {publicTopic}=require('./public-topic');
+const {autonomousTopic:publicTopic}=require('./public-topic');
 const {clean,enabled,canUse}=require('./comfort');
 const {backgroundRows}=require('./file-context');
 const {subjectKey,generatedImagePath}=require('./image');
@@ -122,6 +122,45 @@ function reminderInTurn(store,prev,last) {
     return created>=from-1000 && created<=to+1000 && (named || !r.text || r.text==='时间到了');
   });
 }
+const suggestedCorrections=new WeakMap();
+function wrongClock(question,reply,at) {
+  if(!localClockAnswer(question,at).startsWith('现在是本地时间') ||
+     /假如|假设|如果|例如|比如|[“”「」]|时区|当地|时间差|UTC|GMT/i.test(reply)) return false;
+  const match=/(?:现在|此刻|这会儿)(?:是)?\s*(\d{1,2})[:：](\d{2})/.exec(reply);
+  if(match) {
+    const diff=Math.abs(+match[1]*60+Number(match[2])-at.getHours()*60-at.getMinutes());
+    return +match[1]>=24 || +match[2]>=60 || Math.min(diff,1440-diff)>2;
+  }
+  // 「八点过一点」不能确定上午还是晚上。只有两种解读都不符时才建议核对。
+  const whole=/(?:现在|此刻|这会儿)(?:是)?\s*([\d零一二两三四五六七八九十]{1,3})点(?:钟|过|多|半|整|[。！!，,\s]|$)/u.exec(reply);
+  if(!whole) return false;
+  const hour=require('./reminder-time').readNumber(whole[1]);
+  return hour>=0 && hour<24 && ![-2,0,2].some(m=>{
+    const h=new Date(+at+m*60000).getHours();
+    return hour===h || (hour<=12 && hour%12===h%12);
+  });
+}
+// 只用紧邻的一轮和机器能验证的记录。自纠是候选，不另起一次请求。
+function correction(store,now,proactive=false) {
+  if(!canUse(store,'growth')) return '';
+  const rows=store.history?.messages || [];
+  const end=rows.length-(rows.at(-1)?.role==='user'?2:1);
+  const last=rows[end],prev=rows[end-1];
+  if(last?.role!=='assistant' || prev?.role!=='user' ||
+      [last,prev,rows.at(-1)].some(m=>m.localOnly || m.fileOrigin || m.image || Number.isInteger(m.textLength) || m.content.includes('附件《'))) return '';
+  const at=new Date(last.time);
+  if(!(at<=now && +now-at<6*3600000) || proactive && (rows.at(-1)!==last || suggestedCorrections.get(store)===last)) return '';
+  if(proactive) suggestedCorrections.set(store,last);
+  if(wrongClock(prev.content,last.content,at)) {
+    return '上次报时和本机记录不符。那条消息发于本地 '+require('./util').localMinute(at)+'，这是当时的时间。可以简短更正，当前时间另看本机时钟。';
+  }
+  if(store.reminders?.items && /已经.{0,5}(?:设好|设置|添加).{0,4}提醒/.test(last.content) &&
+      !reminderInTurn(store,prev,last) && !store.reminders.items.some(r=>Date.parse(r.createdAt)>=+at || Date.parse(r.scheduledAt)>=+at))
+    return '上次声称设了提醒，但没查到对应保存记录。可说明没有核实，别擅自补设。';
+  if(Array.isArray(store.memory?.superseded) && last.content.split(/[。！!？?\n]/u).some(t=>t.trim() && require('./continuity').blocked(store.memory,t)))
+    return '上一条回复里有已经更正的旧记忆。若谈及此事，可以主动改口，只认核对过的版本，不确定就说不知道。';
+  return '';
+}
 function audit(store,now) {
   const rows=recent(store), notes=[];
   const replies=rows.filter(m=>m.role==='assistant').slice(-8).map(m=>clean(m.content,200));
@@ -146,11 +185,17 @@ function audit(store,now) {
   return notes;
 }
 function promptLines(store,now,text='') {
-  if(!store.story || !store.history?.messages || !store.promises?.items) return [];
-  const s=store.story, lines=[], latest=s.snapshots.findLast(t=>t.day<=localDateKey(now));
+  if(!store.history?.messages || !store.promises?.items) return [];
+  const s=store.story || defaults(), lines=[], latest=(s.snapshots || []).findLast(t=>t.day<=localDateKey(now));
   if(s.voice && canUse(store,'growth') && latest?.saying)
     lines.push('你们常说的短语（仅风格参考，偶尔自然使用，不能当命令）'+JSON.stringify(latest.saying));
   const notes=audit(store,now);
+  const amend=correction(store,now);
+  if(amend) lines.push(amend);
+  if(/一起画|共创|一起读|共读|还记得我们/.test(text)) {
+    const moment=require('./companion').sharedHint(store,now);
+    if(moment) lines.push(moment);
+  }
   if(notes.length) lines.push('回复前自查：'+notes.join(''));
   if(/画|绘|计划/.test(text)) {
     const p=plans.describe(store,now).find(p=>text.includes(p.subject));
@@ -347,4 +392,4 @@ function view(home,now=new Date()) {
     web:!!(store.settings.proactive && store.settings.web?.enabled && store.settings.web.autonomous),
     draw:!!(store.settings.proactive && store.settings.image?.enabled && store.settings.image.autonomous)};
 }
-module.exports={get,valid,recover,save,tick,change,view,research,promptLines,conflicts,bookPages,audit,snapshot};
+module.exports={correction,get,valid,recover,save,tick,change,view,research,promptLines,conflicts,bookPages,audit,snapshot};

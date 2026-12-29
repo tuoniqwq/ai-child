@@ -6,7 +6,7 @@ const { decrypt } = require('../core/secure');
 const { localDateKey } = require('../core/diary');
 const intent = require('../core/intent');
 const life = require('../core/life');
-const {publicTopic,autonomousTopic}=require('../core/public-topic');
+const {autonomousTopic}=require('../core/public-topic');
 const {
   cfgOf: webCfgOf, WEB_CAPS, normalizeUrl, isDomainAllowed, hostOf, searchWeb, readPage, buildWebSection,
   capWebItems, looksLikeWebAsk, deniesWeb
@@ -255,7 +255,7 @@ function createWeb({ store, brain, askBox, notifyNote }) {
       catch(err) { Object.assign(e,previous);throw err; }
       counted=true;
     }
-    if(planned) return {query:publicTopic(planned.query),recordAttempt};
+    if(planned) return {query:autonomousTopic(planned.query),recordAttempt};
 
     let idea = null, truncated=false;
     try {
@@ -292,7 +292,7 @@ function createWeb({ store, brain, askBox, notifyNote }) {
     const options = { ...cfg, signal: request.signal };
     let attempted=false;
     try {
-      if(planned && !publicTopic(planned.query)) {
+      if(planned && !autonomousTopic(planned.query)) {
         if(canContinue()) {
           planned.finish(null);
           notifyNote?.('这个画题不适合自主联网，已跳过。请换个公开话题再试。');
@@ -307,9 +307,10 @@ function createWeb({ store, brain, askBox, notifyNote }) {
       attempted=true;
       const s = await searchWeb(query, options, console.log);
       if (!canContinue()) return null;
-      if (!s.ok) { notifyNote('它想上网看看，但没查成：' + s.reason); return null; }
+      if (!s.ok) { require('../core/activity-status').record(store,'自主联网','搜索失败，检查网络或搜索服务'); notifyNote('它想上网看看，但没查成：' + s.reason); return null; }
       const pages = await readTopResults(s.items, options, false, canContinue);
       if (!canContinue()) return null;
+      require('../core/activity-status').record(store,'自主联网','已取回搜索结果');
       store.addEvent('web', '自己上网查了：' + query);
       notifyNote('它自己上网查了「' + query + '」' + (pages.length ? '，看了 ' + pages.length + ' 篇' : '，只看摘要'));
       const sec = buildWebSection({ query, items: s.items, pages });

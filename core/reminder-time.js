@@ -42,9 +42,13 @@ function localReminder(text,now=new Date()) {
 }
 
 // 先看整句，再拆多个时间。改口和撤回都不能作为最后一项的正文保存。
+function plainEnding(q) {
+  return String(q).replace(/\s+/g,'').replace(/[。！!，,～~]*$/u,'')
+    .replace(/[，,]?(?:谢谢你?|麻烦了)[呀啊哦哈啦]*$/u,'').replace(/[哈哦呀啊呢啦～~]+$/u,'');
+}
 function changedMind(q) {
   if(!/(?:提醒(?:一下)?我|叫我|喊我)/.test(q)) return false;
-  const line=q.replace(/\s+/g,'');
+  const line=plainEnding(q);
   if(/[，,。；;！!](?:那就|还是)?(?:先|暂时|现在)?(?:别|不|不用|不要)(?:再)?(?:设(?:置)?|提醒|加待办)(?:我)?(?:了|吧|啦)*$/u.test(line)) return true;
   const edit=/[，,。；;！!](?:算了|不对|说错了|改(?:成|为|到)|换(?:成|到)|还是改|不用了|取消吧|别(?:再)?(?:设|提醒)|不(?:用|要)(?:再)?(?:设|提醒))|算了(?:别设了|不设了)?$|(?:改成|改到|改为)(?=(?:明天|后天|早上|晚上|上午|下午)?[\d零一二两三四五六七八九十]+[点时:：])/u.exec(line);
   if(!edit) return false;
@@ -113,6 +117,10 @@ function scheduleClauses(parsed,what,prefix,now,pending) {
     if(tomorrow && (!next || next.rel || next.times[0][1])) return {error:'提醒没有保存，请说清第二天的时间，比如“次日早上七点起床”。'};
     if(!next) { groups.at(-1).what+=parts[i]+parts[i+1]; continue; }
     const repeat=order.exec(next.rest);
+    if(!repeat && !beforeTime && !tomorrow && !next.rel && /^(?:之?前|以前|之前|为止)/u.test(next.rest)) {
+      groups.at(-1).what+=parts[i]+parts[i+1];
+      continue;
+    }
     if(!prefix && !repeat && !beforeTime && !tomorrow && !next.rel) return null;
     const task=next.rest.slice(repeat?.[0].length || 0).trim();
     if(!task || /^的/.test(task)) return null;
@@ -163,8 +171,9 @@ function inheritTime(time,previous,sameTask=false) {
     (/早上|上午/.test(time[2]) || (!time[2] && (time[4] || number(previous[3])>number(time[3])))));
   if(evening && (early || (!time[2] && number(time[3])===12))) time.ambiguousDay=true;
   // 跨事项的 4:30 可能沿用下午，也可能是清晨。带前导零的 04:30 保持独立。
+  const hour=number(previous[3]);
   if(!sameTask && !time[2] && time[4] && !time[3].startsWith('0') &&
-     /下午/.test(previous[2]) && number(time[3])>=number(previous[3]) && number(time[3])<=6)
+     (previous[2]==='下午' || hour>=13 && hour<=17) && number(time[3])<=6)
     time.ambiguousPeriod=true;
   time[1]=previous[1];
   // “下午3:00和4:00喝水”共享下午。04:00、跨事项的钟点和明确时段独立解释。
@@ -295,4 +304,4 @@ function reminderReply(item) {
   return '记下了，'+stamp+' 提醒你'+(item.text==='时间到了'?'':'「'+item.text+'」')+'。';
 }
 
-module.exports={localReminder,chatReminder,reminderReply,declinesNewReminder};
+module.exports={readNumber:number,plainEnding,localReminder,chatReminder,reminderReply,declinesNewReminder};

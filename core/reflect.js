@@ -231,11 +231,13 @@ function createReflectLoop(store,brain,log=console.log) {
     try {
       const result=await reflect(store,brain,log);
       if(paused(store) || settings!==store.settings) return;
+      require('./activity-status').record(store,'反思',result?'已整理':'结果未采用，至少 5 分钟后再试');
       failures=0;
       retryAt=result?0:Date.now()+5*60000;
     } catch(e) {
       if(paused(store) || settings!==store.settings) return;
       retryAt=Date.now()+Math.min(60,5*2**Math.min(failures++,4))*60000;
+      require('./activity-status').record(store,'反思','失败，最早 '+require('./util').localMinute(new Date(retryAt))+' 再试');
       log('[反思] 本轮进度保留，稍后重试：'+e.message);
     } finally {
       busy=false;

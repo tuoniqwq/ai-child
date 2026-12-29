@@ -369,6 +369,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
   async function runDrawing(now,subject,wishTime,promised,keep,attempt) {
     const cfg = imageCfg();
     const initial=store.settings;
+    if(keep==='draft' && cfg.drawMode!=='pixel') return null;
     if(keep && (subject || promised || wishTime || !comfort.canUse(store,'growth'))) return null;
     if (!cfg.enabled || !cfg.autonomous || cfg.maxPerDay <= 0) return null;
     if (inQuietHours(store.settings.quiet, now)) return null;
@@ -402,14 +403,21 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
           if(drawn.palette) life.colors=[...(Array.isArray(life.colors)?life.colors.slice(-11):[]),{time,key:drawn.palette}];
           if(drawn.shape || drawn.theme) life.styles=[...(Array.isArray(life.styles)?life.styles.slice(-11):[]),
             {time,shape:drawn.shape,theme:drawn.theme}];
-          if(keep) life.sketches=[...(Array.isArray(life.sketches)?life.sketches.slice(-399):[]),{time,image:drawn.rel}];
+          if(keep) life.sketches=[...(Array.isArray(life.sketches)?life.sketches.slice(-399):[]),{time,image:drawn.rel,...(keep==='draft'?{draft:'rest'}:{})}];
           store.emotion.life=life;
           store.saveEmotion();
         });
         if(keep) sendWindow('child-living-changed');
       }
-      if(keep) return stillWanted()?{type:'kept'}:null;
-      return keepDrawingForDelivery(drawn,subject,now,wishId);
+      const activity=require('../core/activity-status');
+      if(keep) {
+        if(!stillWanted()) return null;
+        activity.record(store,'自主绘画',keep==='draft'?'草稿已保存在本机':'作品已留在本机相册');
+        return {type:'kept'};
+      }
+      const result=keepDrawingForDelivery(drawn,subject,now,wishId);
+      activity.record(store,'自主绘画',store.emotion.undeliveredDrawing?.rel===drawn.rel?'画好了，等待分享':'画好后计划已变动');
+      return result;
     }
     let attempted=false;
     const countAttempt = () => {
@@ -467,6 +475,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
         return finish(drawn);
       } catch (e) {
         console.log('[画图] 自画像素画失败：' + e.message);
+        require('../core/activity-status').record(store,'自主绘画','像素画未完成，检查模型或画稿格式');
         rememberFailure(e);
         return null;
       }
@@ -494,6 +503,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
       const drawn = await drawImage({ provider, prompt: String(idea.prompt).trim().slice(0, 200), caption, show: false, onAttempt: countAttempt });
       return finish(drawn);
     } catch (e) {
+      require('../core/activity-status').record(store,'自主绘画','请求失败，检查绘图服务');
       console.log('[画图] 自己画失败：' + e.message);
       rememberFailure(e);
       return null;

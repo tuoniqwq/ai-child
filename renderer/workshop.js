@@ -44,7 +44,7 @@
       if (name === 'wishes') await refreshWishes(turn);
       if (name === 'living') await journal.showLife(()=>currentTab(turn,name));
       if (name === 'skills') await skillDesk.open(()=>currentTab(turn,name));
-      if (name === 'story') await storyDesk.open(()=>currentTab(turn,name),original);
+      if (name === 'story') await storyDesk.open(()=>currentTab(turn,name),original,rel=>show('paint',rel));
       if (name === 'plant') {
         const plant = await api.plant();
         if (turn === revision && visible()) renderPlant(plant);
@@ -511,6 +511,10 @@
     const result = await api.gallery();
     if (!currentTab(turn,'paint')) return;
     gallery = result;
+    if(preferred && preferred!==original && !result.originals.some(item=>item.rel===preferred)) {
+      tell('原画已移动或不支持编辑，没有换成其他画。');
+      return;
+    }
     $('paint-empty').classList.toggle('hidden',!!result.originals.length);
     $('paint-controls').classList.toggle('hidden',!result.originals.length);
     if (!result.originals.length) return;

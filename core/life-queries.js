@@ -73,16 +73,15 @@ function progress(store,workshop,topic,now) {
        (!['cancelled','failed'].includes(w.status) || Date.parse(w.time)>=Date.parse(row.time)) &&
        (w.status!=='finished' || Date.parse(w.finishedAt || w.time)>=Date.parse(row.time)))) wishes.push(row);
   }
-  const waiting=[store.emotion.undeliveredDrawing,...(Array.isArray(store.emotion.pausedDrawings)?store.emotion.pausedDrawings:[])];
-  const queued=w=>waiting.some(item=>item && generatedImagePath(item.rel) &&
-    subjectKey(item.subject)===subjectKey(w.subject) && Date.parse(item.started)>=Date.parse(w.resumedAt || w.time) &&
-    Date.parse(item.started)<=+now);
+  const {drawingStatus}=require('./plan-state');
   function status(w) {
     if(w.status==='cancelled') return '已取消';
     if(w.status==='expired') return '已过期';
     if(w.status==='finished') return '已画好';
     if(w.pausedUntil>+now) return '暂停中';
-    if(w.awaitingDelivery || ((!w.status || w.promise && w.status==='waiting') && queued(w))) return '已画好，等着发送';
+    const stage=drawingStatus(store,w.subject,w.time,w.id,now,w.resumedAt || w.time);
+    if(w.awaitingDelivery || stage==='已画好，待分享') return '已画好，等着发送';
+    if(stage) return stage;
     if(w.status==='failed') return '上次没画成，可以在「想做的事」点「画这张」';
     return w.status==='waiting'?'等着画':'只是想过，还没查到后来画好的记录';
   }
@@ -109,6 +108,7 @@ function progress(store,workshop,topic,now) {
   if((wish?.promise || wish?.planLabel) && ['cancelled','expired'].includes(wish.status)) return describe(wish)+'。';
   if(matching.filter(w=>w.status && !['finished','cancelled','expired','failed'].includes(w.status)).length>1) return '有好几条同名心愿，在「小屋 → 想做的事」里可以分别看进度。';
   const work=works.findLast(m=>subjectKey(m.drawingSubject)===hits[0] && (!wish || Date.parse(m.time)>=Date.parse(wish.resumedAt || wish.time)));
+  if(wish?.stage==='research') return describe(wish)+'。';
   if(work && !(wish?.pausedUntil>Date.parse(work.time))) return '「'+clean(work.drawingSubject,100)+'」已经画好发过了，记录是 '+localMinute(new Date(work.time))+'。';
   if(!wish) return '这幅画的进度暂时没核对上。';
   return describe(wish)+'。';

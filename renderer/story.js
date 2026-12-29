@@ -1,6 +1,7 @@
 // 故事页不把信件、读物和暗号写入 DOM 属性或浏览器存储。
 const storyDesk=(()=>{
   const api=window.child.workshop, root=$('room-story');
+  let continueDrawing;
   let section='计划', data, active, revision=0, dirty=false, draft=null;
   const pending=new Set();
   root.addEventListener('input',()=>{dirty=true;});
@@ -179,6 +180,22 @@ const storyDesk=(()=>{
         diary.append(list);
       }
       for(const idea of info.ideas) diary.append(note(idea));
+      if(info.shared?.length) {
+        const moments=node('details');
+        moments.append(node('summary','一起留下的记录'));
+        for(const item of info.shared) moments.append(note(item));
+        diary.append(moments);
+      }
+      if(info.drafts?.length) {
+        const drafts=node('div',undefined,'wish-card');
+        drafts.append(node('strong','还没画完的画'),note('先留在本机。接着画会打开原画，不会自动上传、改图或发消息。'));
+        for(const d of info.drafts) {
+          const item=row(photo(d.image,'未完成的像素画'),note(new Date(d.time).toLocaleDateString()+' · '+d.label));
+          if(d.resume && continueDrawing) item.append(button('打开一起画',()=>continueDrawing(d.image)));
+          drafts.append(item);
+        }
+        diary.append(drafts);
+      }
       diary.append(note('打算可以改变，也可以放下。这里的想法不会变成提醒或约定。'));
     }).catch(e=>{if(active() && token===revision) error(e);});
     const views=card('慢慢形成的看法','只有它自己愿意写下理由时，才会留在这里。');
@@ -510,11 +527,19 @@ const storyDesk=(()=>{
     const token=revision;
     card('说过的事，后来呢','心愿可以放下。只有记录到完成或分享，才会显示对应状态。')
       .append(button('刷新进度',()=>{revision++;render();}));
-    const rows=await api.story('progress');
+    const [rows,health]=await Promise.all([api.story('progress'),api.story('health')]);
     if(!active() || token!==revision) return;
-    if(!rows.length) return card('还没有约定或画画心愿');
+    const status=card('后台状态',health.rows.map(r=>r.join(' · ')).join('\n'));
+    const details=node('details');
+    details.append(node('summary','本次运行的后台记录（最近 24 组）'));
+    if(!health.events.length) details.append(note('暂无记录。检查状态不会发起模型请求。'));
+    for(const e of health.events) details.append(note(new Date(e.time).toLocaleString()+' · '+e.kind+' · '+e.result+
+      (e.count>1?' × '+e.count:'')));
+    status.append(details);
+    if(!rows.length) return card('还没有待办、约定或画画心愿');
     for(const t of rows) {
-      const item=card(t.text,t.type+' · '+new Date(t.time).toLocaleDateString()+(t.due?' · 约在 '+new Date(t.due).toLocaleString():''));
+      const day=Number.isFinite(Date.parse(t.time))?new Date(t.time).toLocaleDateString():'日期未记录';
+      const item=card(t.text,t.type+' · '+day+(t.due?' · 约在 '+new Date(t.due).toLocaleString():''));
       item.append(node('span',t.status,'wish-status'));
     }
   }
@@ -543,7 +568,8 @@ const storyDesk=(()=>{
     if(!idle() || JSON.stringify(data)===JSON.stringify(result)) return;
     data=result;revision++;render();
   }
-  return {refresh,async open(current,target) {
+  return {refresh,async open(current,target,openDraft) {
+    continueDrawing=openDraft;
     if(names.includes(target)) section=target;
     active=current;
     const token=++revision;

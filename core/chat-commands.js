@@ -1,7 +1,7 @@
 // 只解析用户原话和本地状态，不写盘、不请求模型。
 const path = require('path');
 const fileContext = require('./file-context');
-const { drawingSubject } = require('./proactive');
+const { acceptedDrawing } = require('./proactive');
 const { localClockAnswer } = require('./util');
 const { looksLikeDrawAsk } = require('./image');
 const comfort = require('./comfort');
@@ -42,6 +42,20 @@ function createChatCommands(store, attachmentCharCap, workshop) {
   function localAnswer(clean, fileReply, hasMedia, capabilityQuestion = false, lifeQuery) {
     if (fileReply) return { localReply:fileReply, localProvider:'本机文件' };
     if (hasMedia) return {};
+    const status=require('./activity-status').lookup(clean);
+    if(status==='health') {
+      const {rows}=require('./activity-status').report(store);
+      return {localProvider:'本机自检',localReply:rows.map(row=>row.join(' · ')).join('\n')};
+    }
+    if(status==='tasks' && workshop?.getWishes) {
+      const jobs=require('./continuity').progress(workshop).filter(t=>!t.closed && t.type!=='曾经想过');
+      const more=jobs.length>12?'\n共 '+jobs.length+' 项，全部可在小屋的「进度」里查看。':'';
+      return {localProvider:'本机进度',localReply:jobs.length?jobs.slice(0,12).map(t=>t.type+'「'+t.text+'」 · '+t.status).join('\n')+more:'目前没有查到待办、约定或画画心愿。'};
+    }
+    if(status==='shared') {
+      const moments=require('./companion').shared(store);
+      return {localProvider:'本机小屋',localReply:moments.length?moments.join('\n'):'近三个月没有找到可用的共创或共读记录。'};
+    }
     const ownPlan=()=>require('./inner-life').planAnswer(store,new Date());
     if(/^(?:你|你的|咱们的|我们的)?长期目标(?:是什么|有哪些|怎么样了|进度)?[呀呢？?。]*$/u.test(clean)) {
       const personal=ownPlan();
@@ -102,8 +116,8 @@ function createChatCommands(store, attachmentCharCap, workshop) {
       const last = fileContext.backgroundRows(store.history.messages,1)[0];
       // 本轮明确说“画吧”只满足紧邻的同意条件，撤回和其他前提仍然有效。
       const offered=last?.role==='assistant' && !last.image && !last.drawingCancelledAt &&
-        last.content.replace(/[，,。！!；;]\s*(?:等你(?:同意|确认|点头|说开始)(?:再(?:开始|画))?|如果你同意(?:的话)?|你同意吗|可以吗|好不好)[。！？!?]*$/u,'');
-      const subject=offered && drawingSubject(offered);
+        last.content;
+      const subject=offered && acceptedDrawing(offered);
       if (!subject) throw new Error('想让我画什么？可以说“画图：一只小鸟”。');
       clean = '画图：' + subject;
     }

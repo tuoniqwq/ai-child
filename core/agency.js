@@ -50,10 +50,12 @@ function questions(store,due,now) {
     for(const key of ['draw','web','file']) if(available[key]) choices.push(key);
     if(available.generate && canUse(store,'growth') && +now-Date.parse(store.emotion.lastInteraction)>=3*3600000)
       choices.push('sketch');
+    if(choices.includes('sketch') && imageConfig(settings.image).drawMode==='pixel') choices.push('draft');
     if(store.skills?.invitation(now)) choices.push('bedtime');
     fields.next='只为这一次选一项 '+choices.join('/')+'，结合你自己的念头。'+
       (choices.includes('quiet')?'quiet 表示想独处。':'')+
       (choices.includes('sketch')?'sketch 表示自由画留在本机相册，不发聊天。':'')+
+      (choices.includes('draft')?'draft 表示在相同额度内留一幅未完成的像素画，隔天再决定，不会自动续画。':'')+
       (choices.includes('bedtime')?'bedtime 表示邀请听连载。':'')+'不确定就留空。';
   }
   if(enabled(store,'room')) {
@@ -86,14 +88,21 @@ function interpret(store,options,result,changes,now,finished=now) {
   // 梦境、空结果和资料中的单独指令不能充当新经历。
   const grounded=['thought','interest','growth','mood'].some(k=>changes[k]?.text) ||
     (enabled(store,'growth') && Object.hasOwn(changes,'pursuit'));
-  if(!grounded) return next==='quiet' || next==='sketch'?'quiet':undefined;
-  if(fields.focus && enabled(store,'room') && result.focus==='release') changes.focus=null;
+  if(!grounded) return next==='quiet' || next==='sketch' || next==='draft'?'quiet':undefined;
+  if(fields.focus && enabled(store,'room') && result.focus==='release') {
+    changes.focus=null;
+    if(store.emotion.life?.roomChoices?.length) changes.roomChoices=[];
+  }
   // 翻一页不会改变已有家具偏好，也不把这本纪念册当作用户导入的书。
   if(options.notebookOffered && result.focus==='notebook' && enabled(store,'room') && !roomSleeping(now) && !roomSleeping(finished)) {
     changes.notebook={page:notebook.next(store.emotion.life?.notebook),time:finished.toISOString()};
   }
   if(fields.focus && enabled(store,'room') && typeof result.focus==='string' && Object.hasOwn(activities,result.focus)) {
     changes.focus={id:result.focus,time:now.toISOString()};
+    if(enabled(store,'growth') && FURNITURE.some(f=>f.id===result.focus)) {
+      const previous=store.emotion.life?.roomChoices;
+      changes.roomChoices=[...(Array.isArray(previous)?previous.slice(-23):[]),{...changes.focus}];
+    }
     if(fields.putAway && store.workshopRoom?.house?.projects && result.putAway!==result.focus &&
       FURNITURE.some(f=>f.group===3 && f.id===result.putAway)) changes.focus.putAway=result.putAway;
     if(fields.place && store.story?.arrange && SLOTS.includes(result.place))

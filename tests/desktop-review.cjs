@@ -116,7 +116,7 @@ const server=http.createServer((req,res)=>{
         return;
       }
       if(auditMode==='growth') {
-        const content=JSON.stringify(pixel?pixelPlan:{thought:'想试试自由画',next:'sketch',question:'纸飞机是怎么转弯的？',letter:'七天后再看看这张画',after:'7'});
+        const content=JSON.stringify(pixel?pixelPlan:{thought:'想试试自由画',next:'draft',sketchChoice:'接着画',question:'纸飞机是怎么转弯的？',letter:'七天后再看看这张画',after:'7'});
         res.writeHead(200,{'Content-Type':'application/json'});
         res.end(JSON.stringify({choices:[{message:{content}}],usage:{prompt_tokens:100,completion_tokens:50}}));return;
       }
@@ -418,6 +418,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
   if(auditMode==='growth') {
     settings.onboarded=true;
     settings.comfort={enabled:true,flags:{thought:true,interest:true,growth:true,outreach:true}};
+    save('emotion.json',{...read('emotion.json'),life:{sketches:[{image:oldPixel,time:yesterday.toISOString(),draft:'rest'}]}});
     Object.assign(settings.image,{drawMode:'pixel',maxPerDay:1,autonomous:true});
     save('chat-history.json',{messages:[{role:'user',content:'看看纸飞机',time:pixelAgo}]});
   }
@@ -612,7 +613,9 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.equal(calls.length,2);
     assert.equal(state.drawAutonomous.count,1);
     assert.equal(state.undeliveredDrawing,undefined);
-    const rel=state.life.sketches[0].image;
+    assert.equal(state.life.sketches[0].draft,'resume');
+    assert.equal(state.life.sketches.at(-1).draft,'rest');
+    const rel=state.life.sketches.at(-1).image;
     assert.ok(!nativeImage.createFromPath(path.join(data,rel)).isEmpty());
     assert.deepEqual(read('chat-history.json').messages,before);
     const album=await js('window.child.growthAlbum()');
@@ -624,6 +627,13 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await js("window.child.proactiveNow()");
     assert.equal(calls.length,2);
     assert.deepEqual(read('chat-history.json').messages,before);
+    await js("document.querySelector('[data-room=story]').click();true");
+    const storyButton=name=>"Array.from($('room-story').querySelectorAll('button')).find(b=>b.textContent==="+JSON.stringify(name)+")";
+    for(const name of ['成长','打开一起画']) {
+      await wait(()=>js('!!'+storyButton(name)));await js(storyButton(name)+'.click();true');
+    }
+    await wait(()=>js("$('paint-source').value==="+JSON.stringify(oldPixel)+" && !$('paint-save').disabled"));
+    assert.equal(calls.length,2);
     report.growth=true;server.close();return finish();
   }
   if(auditMode==='review-141') {
@@ -948,6 +958,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await storyPage('成长');await storyHas('回复自查');await storyHas('慢慢形成的看法');await storyHas('打算可以改变');
     const localBefore=calls.length;
     await storyPage('进度');await storyHas('刷新进度');
+    await storyHas('后台状态');await storyHas('自主绘画');await storyHas('本次运行的后台记录');
     await storyPage('日历');await storyHas('窗边的常客');
     await storyHas('聊天节选');
     assert.ok(await js("!!$('room-story').querySelector('canvas.day-room')"));

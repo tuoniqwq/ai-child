@@ -94,9 +94,15 @@ function recentMessages(store) {
 // 旧版本只把「我想画一只鸟」存作普通消息。只追认孩子自己的明确想法，
 // 避开引述、向用户提问和已经画好的配文，不再用模型猜一遍主题。
 // 约定和自发心愿都要尊重后续的条件与撤回。只否定背景或配色时保留主体。
+const awaitsConsent=/[，,。！!；;]\s*(?:等你(?:同意|确认|点头|答应|说(?:可以|开始))(?:了)?(?:我)?(?:再(?:开始|画|动笔))?|如果你同意(?:的话)?|你要是喜欢我就画|你(?:同意|愿意|答应)吗|可以吗|好不好)[。！？!?]*$/u;
+function acceptedDrawing(text) {
+  return drawingSubject(String(text || '').replace(awaitsConsent,''));
+}
 function drawingDeferred(tail) {
   const decision=tail.replace(/(?:先)?不(?:想)?画(?:背景|底色|边框|阴影)/gu,'');
-  return /算了|反悔|不(?:想|再|打算|准备)?画|没答应|取消画|改天再画|如果|要是|假如|先不急|等你(?:说|同意|答应|确认|允许|点头)|你(?:同意|答应|允许|觉得).{0,12}[？?吗呢]|好不好|行不行|可以吗|怎么样[？?]/u.test(decision);
+  if(awaitsConsent.test(decision) || /算了|反悔|不(?:想|再|打算|准备)?画|没答应|取消画|改天再画|先不急|等你(?:说|同意|答应|确认|允许|点头)|你(?:同意|愿意|答应|允许|觉得).{0,12}[？?吗呢]|好不好|行不行|可以吗|怎么样[？?]/u.test(decision)) return true;
+  const [first,...later]=decision.split(/[。！？!?；;\n]/u);
+  return /如果|要是|假如/u.test(first) || later.some(s=>/(?:如果|要是|假如).{0,30}(?:画|动笔|同意|允许|点头)/u.test(s));
 }
 function drawingSubject(text, promise = false) {
   const full=String(text || '').slice(0,2400);
@@ -407,7 +413,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
       log('[冒泡] 消息已发送，状态暂未保存：' + err.message);
     }
   }
-  const tick = async () => {
+  const evaluate = async () => {
     if (stopped) return '主动消息循环已停止';
     if (store.locked) return '正在切换记忆';
     if (running) return '已经在评估了';
@@ -439,7 +445,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
       let next;
       if (hooks.live) {
         try { next=await hooks.live(now,()=>!unavailable()); }
-        catch (err) { log('[生活] 本轮未记录：'+err.message); }
+        catch (err) { require('./activity-status').record(store,'独处','未能记录，等待下一次机会'); log('[生活] 本轮未记录：'+err.message); }
         const after=unavailable();
         if(after) return after;
         now=new Date();
@@ -450,11 +456,11 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
       const wantsQuiet=sulkPlan(store,now,next);
       // 暂停或被占用的旧图由绘画轮次重试，不能一直抢走下一次说话机会。
       if(pending?.promise) next='draw';
-      else if(next==='sketch') {
+      else if(next==='sketch' || next==='draft') {
         // 画给自己时，就算没有画成也不改为发送一条闲聊。
         recordAttempt(store,now,null,priorTries);
         if(!drawing || !generate) return '这次留给自己';
-        const saved=await hooks.tryDrawCue(now,'',undefined,false,true);
+        const saved=await hooks.tryDrawCue(now,'',undefined,false,next==='draft'?'draft':true);
         return saved?.type==='kept'?'画留在成长相册了':'这次留给自己';
       }
       else if(wantsQuiet) {
@@ -541,6 +547,12 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
     }
   };
 
+  async function tick() {
+    const result=await evaluate();
+    if(!stopped && !store.locked) require('./activity-status').record(store,'主动联系',result || '已发送');
+    return result;
+  }
+
   const fixedMs = Number(process.env.AI_CHILD_PROACTIVE_MS) || 0;
   let timer;
   const schedule = () => {
@@ -555,4 +567,4 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
   };
 }
 
-module.exports = { drawingDeferred, stopDrawingWish, startProactive, proactiveGate, inQuietHours, driftPlan, sulkPlan, sharedDrawings, drawingReceipt, drawingSubject, looseWish, released };
+module.exports = { acceptedDrawing, drawingDeferred, stopDrawingWish, startProactive, proactiveGate, inQuietHours, driftPlan, sulkPlan, sharedDrawings, drawingReceipt, drawingSubject, looseWish, released };

@@ -21,7 +21,10 @@ function publicTopic(value,limit=40) {
 function autonomousTopic(value,limit=40) {
   const safe=publicTopic(value,limit);
   if(!safe) return '';
-  return /[我你他她您]|家人|亲戚|同事|同学|朋友|爷爷|奶奶|爸爸|妈妈|哥哥|姐姐|弟弟|妹妹|老师|\b(?:my|our|his|her)\b/iu.test(safe)
+  const compact=safe.replace(/\s/g,'');
+  // 把带有叙述者或同行者的句子收窄到本地预设主题，不截取其中的姓名。
+  return /[我你他她您]|家人|亲戚|同事|同学|朋友|爷爷|奶奶|爸爸|妈妈|哥哥|姐姐|弟弟|妹妹|老师|外婆|外公|伴侣|室友|同桌|邻居|同伴|孩子|女儿|儿子|(?:和|跟|陪|带).{1,12}(?:一起|去了|去看|参观|看了)|(?:上周|昨天|今天).{1,15}(?:去了|去了趟|见到|带着)/u.test(compact) ||
+    /\b(?:my|our|his|her|their|we|family|daughter|son|colleague|classmate)\b/iu.test(safe)
     ? require('./life-links').themeOf(safe) : safe;
 }
 module.exports={publicTopic,autonomousTopic};

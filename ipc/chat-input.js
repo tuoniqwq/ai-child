@@ -13,7 +13,7 @@ const {
 } = require('../core/image');
 const intent = require('../core/intent');
 const { looksLikeReminder, parseReminder } = require('../core/reminders');
-const { reminderReply, declinesNewReminder } = require('../core/reminder-time');
+const { reminderReply, declinesNewReminder, plainEnding } = require('../core/reminder-time');
 const { looksLikeWebAsk } = require('../core/web');
 const { createChatCommands } = require('../core/chat-commands');
 const { isCapabilityQuestion } = require('../core/capabilities');
@@ -39,7 +39,7 @@ function createChatInput({
   const pendingReminders=new Set();
   function withdrawPending(text) {
     if(!pendingReminders.size) return;
-    const line=text.replace(/\s+/g,'').replace(/[。！!]+$/,'');
+    const line=plainEnding(text);
     const m=/^(?:算了[，,]?|先|暂时|还是)?(?:取消|不用|不要|不必|别|不)(?:再)?(?:提醒(?:我)?|设(?:置)?(?:提醒)?)(.*?)$/.exec(line);
     if(!m) return;
     const topic=m[1].replace(/[了吧啦]+$/,'');
@@ -182,7 +182,8 @@ function createChatInput({
   async function prepareMedia(payload, { original, clean, withImage, code }) {
     const imgCfg = imageCfg();
     if(code) return {localOnly:true,fileReply:code.reply,imgCfg};
-    const localOnly = localOnlyRequest(original);
+    const localOnly = localOnlyRequest(original) || (!withImage && !payload?.file && !payload?.artworkRef &&
+      !!require('../core/activity-status').lookup(original));
     if(!withImage && !payload?.file && !payload?.artworkRef) {
       // 在查找附件、提取画题和读取往期作品之前区分例句。只在本机的要求仍优先。
       if(payload?.listening===true) {
