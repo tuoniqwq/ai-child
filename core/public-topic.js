@@ -4,9 +4,12 @@
 function publicTopic(value,limit=40) {
   if(typeof value!=='string') return '';
   const text=value.normalize('NFKC').trim();
-  if(!text || !/\p{L}/u.test(text) || text.length>limit || !/^[\p{L}\p{M}\p{N} ，。、？?·“”‘’()《》\-]+$/u.test(text)) return '';
+  if(!text || !/\p{L}/u.test(text) || text.length>limit || !/^[\p{L}\p{M}\p{N} ,。、？?·“”‘’()《》\-]+$/u.test(text)) return '';
   if(/(?:\d[ \-]*){6}|[零〇一二三四五六七八九幺]{7}|[a-z0-9]{22}|(?:sk|ghp|key|token|bearer|password|api[- ]?key)[ -]/i.test(text)) return '';
   if(/电话|手机号|验证码|密码|密钥|口令|身份证|银行卡|账号|帐号|用户名|网名|昵称|姓名|地址|住址|我家|我叫|真名|家庭地址|微信|邮箱|经纬度|附近|收件人|联系人|(?:路|街|巷|弄|小区|公寓).{0,12}(?:号|栋|室|单元)/u.test(text)) return '';
+  const compact=text.replace(/ +/g,'');
+  if(/病历|病史|诊断书|体检报告|就诊|住院号|处方单|学号|工号|车牌|护照|联系我|住在|住哪|家庭住|(?:我|你|他|她|爸|妈|朋友|同学|家人|老师|哥哥|姐姐|弟弟|妹妹)(?:的)?(?:名字|叫|住|患|得了|确诊)|(?:QQ|Q号|微信号|邮箱|手机号|电邮|wechat|email|passport)/i.test(compact) ||
+     /medical record|my name is|\b(?:phone|address|mobile number|live at|contact me)\b/i.test(text)) return '';
   return text;
 }
 module.exports={publicTopic};

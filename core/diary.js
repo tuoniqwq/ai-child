@@ -197,12 +197,14 @@ async function generateDiary(store, brain, now, log, opts) {
     content,
     mood,
     messageCount,
+    automatic:!opts.force,
     innerVoice
   };
   // 自动开关只控制下一次启动。已经发出的请求允许保存，手动请求仍可单独发起。
   store._withRollback(['diary','monologue'], () => {
-    if (manualAppend) store.appendDiaryEntry(entry);
-    else store.upsertDiaryEntry(entry);
+    // 只更新明确标记为自动生成的篇目。旧版本无法区分来源，按手写保护。
+    if(entry.automatic && store.getDiary(key)?.automatic===true) store.upsertDiaryEntry(entry);
+    else store.appendDiaryEntry(entry);
     if (innerVoice) store.addMonologue(innerVoice, key);
   });
   try { writeMarkdown(store, entry); } catch (e) { log('[日记] Markdown 存档失败（不影响记录）：' + e.message); }

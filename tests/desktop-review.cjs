@@ -1700,7 +1700,13 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await ask('明天十点提醒我散步，明天十点提醒我散步');
     assert.deepEqual(reminders().slice(10).map(i=>i.text),['散步']);
     assert.match((await ask('明天八点和九点分别提醒我喝水、吃饭、吃药')).content,/没有保存/);
+    for(const q of ['明早八点和九点分别提醒我给小明和小红打电话','明晚十点和凌晨一点分别提醒我出门和回家'])
+      assert.match((await ask(q)).content,/没有保存/);
     assert.equal(reminders().length,11);
+    await ask('提醒我明晚十点出门，次日凌晨一点回家');
+    const [depart,back]=reminders().slice(11);
+    assert.deepEqual([depart.text,back.text],['出门','回家']);
+    assert.equal(Date.parse(back.dueAt)-Date.parse(depart.dueAt),3*3600000);
     report.independentReminders=true;
     server.close();return finish();
   }

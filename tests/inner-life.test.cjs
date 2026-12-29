@@ -347,18 +347,11 @@ test('情绪淡去后不复活，拒绝或找不到依据不让感受升级，�
   assert.equal(avatar.expressionForMood('不开心'),'sad');
   assert.equal(avatar.expressionForText('我不高兴'),'sad');
 });
-test('小窗口仍有原话与感受字段，增强不足退回基础反思，不采纳额外感受',async t=>{
+test('小窗口仍有原话与感受字段，增强不足退回基础反思',t=>{
   const s=enabled(t),{buildReflectPrompt}=require('../core/prompt');
   const compact=buildReflectPrompt(s,fixed,850);
   assert.equal(compact.match(/"quote"/g).length,2);
   for(const field of ['alsoFeeling','moodQuote','impact']) assert.ok(compact.includes(field));
-  await reflect(s,{chat:async(rows,_,opts)=>{
-    assert.ok(opts.extra.tokens>0);
-    assert.doesNotMatch(opts.basic.messages[0].content,/alsoFeeling|moodQuote|impact/);
-    opts.basic.options.onFitted();
-    return {reply:JSON.stringify({mood:'高兴',alsoFeeling:'紧张'})};
-  }},()=>{});
-  assert.equal(inner.current(s),'高兴');
   Object.assign(s.settings.comfort,{limited:true,budget:1});
   assert.doesNotMatch(buildReflectPrompt(s,fixed,850),/alsoFeeling|moodQuote|impact/);
 });

@@ -4,7 +4,7 @@ const {backgroundRows} = require('./file-context');
 const {reminisce}=require('./life-links');
 const {canUse}=require('./comfort');
 const agency=require('./agency');
-const { subjectKey, drawingStopped, mayScheduleDrawing } = require('./image');
+const { subjectKey, drawingStopped, mayScheduleDrawing, generatedImagePath } = require('./image');
 const { Brain } = require('./brain');
 const { buildProactivePrompt, collectCues } = require('./prompt');
 const { inQuietHours, proactiveInterval } = require('./util');
@@ -106,6 +106,25 @@ function drawingSubject(text, promise = false) {
     if (subject && !/^(?:画|图|一?幅画|一?张图|些什么|什么|了|过|完|好)/u.test(subject)) return subject;
   }
   return '';
+}
+
+// 只认确实分享的同题新图。发图、迟到的反思和启动补记都走同一套判断。
+function drawingReceipt(store,rows) {
+  const latest=new Map();
+  const now=Date.now();
+  for(const m of rows) {
+    if(m?.role!=='assistant' || m.fileOrigin || m.localOnly || !generatedImagePath(m.image) ||
+       !m.drawingSubject || !(Date.parse(m.time)<=now)) continue;
+    const key=subjectKey(m.drawingSubject);
+    if(!latest.has(key) || Date.parse(latest.get(key))<Date.parse(m.time)) latest.set(key,m.time);
+  }
+  return p=>{
+    if(!latest.size || !p || p.by==='user' || p.done || p.cancelledAt || p.expiredAt) return;
+    const subject=drawingSubject(p.text,true);
+    const time=subject && latest.get(subjectKey(subject));
+    if(time && Date.parse(time)>=Date.parse(p.saidAt) && !(p.pausedUntil>Date.parse(time)) &&
+       !drawingStopped(store,subject,p.saidAt,new Date(time))) return time;
+  };
 }
 
 function released(store,subject,time) {
@@ -324,7 +343,7 @@ function rememberDelivery(store, cue, wish, recent, keyOf, message, reason, save
     time:new Date().toISOString(), message:cue?.type === 'file' ? '（已分享文件）' : message.slice(0,240), cue:cue ? keyOf(cue) : ''
   }].slice(-8);
   if (cue?.type === 'file') save('saveEmotion', () => markSharedFile(store, cue.key));
-  if (cue?.type === 'draw' && wish?.promise && subjectKey(cue.drawn?.subject) === subjectKey(wish.subject)) {
+  if (cue?.type === 'draw' && wish?.promise && !wish.promise.done && subjectKey(cue.drawn?.subject) === subjectKey(wish.subject)) {
     wish.promise.done = true;
     wish.promise.finishedAt=new Date().toISOString();
     save('savePromises');
@@ -506,4 +525,4 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
   };
 }
 
-module.exports = { stopDrawingWish, startProactive, proactiveGate, inQuietHours, driftPlan, sulkPlan, drawingSubject, looseWish, released };
+module.exports = { stopDrawingWish, startProactive, proactiveGate, inQuietHours, driftPlan, sulkPlan, drawingReceipt, drawingSubject, looseWish, released };

@@ -456,6 +456,7 @@ class Brain {
         if (outputLimit) opts.reportRequest?.({ outputLimit:true });
         recordUsage(usage, content.length);
         if (!content) throw new Error('响应中没有可用的 content 字段');
+        opts.onFitted?.(fitted);
         return content;
       }
 

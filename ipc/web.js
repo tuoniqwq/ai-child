@@ -281,6 +281,13 @@ function createWeb({ store, brain, askBox, notifyNote }) {
     const options = { ...cfg, signal: request.signal };
     let attempted=false;
     try {
+      if(planned && !publicTopic(planned.query)) {
+        if(canContinue()) {
+          planned.finish(null);
+          notifyNote?.('这个画题不适合自主联网，已跳过。请换个公开话题再试。');
+        }
+        return null;
+      }
       const query = await askWebTopic(now, canContinue,planned);
       if (!canContinue()) return null;
       if (!query) { console.log('[联网] 自己上网跳过：今天次数用完，或模型这次没有想到要查什么'); return null; }

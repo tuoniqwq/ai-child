@@ -83,9 +83,9 @@ function opinions(store) {
     .map(x=>({time:x.time,text:clean(x.text,80),why:clean(x.why,80),before:clean(x.before,80)}));
 }
 // 只有单独允许时，原有独处轮次才会带上一条旧线索。绝不读取图片、信件或日记正文。
-function pastCue(store,now) {
+function pastCue(store,now,allowed=canUse) {
   const life=store.emotion.life || {};
-  if(store.story?.revisit!==true || !canUse(store,'growth') || recent(life.lastRevisit,now,7)) return;
+  if(store.story?.revisit!==true || !allowed(store,'growth') || recent(life.lastRevisit,now,7)) return;
   const candidates=[
     ...opinions(store).map(t=>({time:t.time,text:'曾经的看法：'+t.text})),
     ...list(life.colors).slice(-120).filter(t=>Object.hasOwn(palettes,t?.key)).map(t=>({time:t.time,text:'那天的自由画用过'+palettes[t.key]+'背景'})),
@@ -142,7 +142,7 @@ function update(store,fields,result,changes,now) {
   const life=store.emotion.life || {};
   const time=now.toISOString();
   const q=openQuestion(life,now);
-  if(canUse(store,'interest')) {
+  if(enabled(store,'interest')) {
     const question=fields.question && clean(result?.question,80);
     const clue=fields.clue && clean(result?.clue,80);
     if(q && (clue==='放下' || changes.interest===null)) {
@@ -156,9 +156,9 @@ function update(store,fields,result,changes,now) {
     if(q && !changes.question?.closed && fields.follow && ['优先','随缘'].includes(result.follow))
       changes.question={...(changes.question || q),follow:result.follow==='优先'};
   }
-  if(!canUse(store,'growth')) return;
+  if(!enabled(store,'growth')) return;
   inner.decide(store,fields,result,changes,now);
-  const cue=fields.revisit && pastCue(store,now);
+  const cue=fields.revisit && pastCue(store,now,enabled);
   if(cue) {
     changes.lastRevisit={source:cue.time,time};
     const text=clean(result?.revisit,100);

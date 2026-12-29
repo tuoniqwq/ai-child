@@ -13,7 +13,8 @@ function span(level) {
 function detail(result,rows,now) {
   const at=require('./continuity').evidence(rows,result.moodQuote)?.at;
   const verified=Date.parse(at)<=+now && +now-Date.parse(at)<48*hour;
-  const refusal=/拒绝|不想|不愿|不陪|没来|离开|不回|别再|不方便|不需要|不用了/.test(result.moodQuote);
+  const original=verified && rows.find(m=>m.time===at && m.content.includes(result.moodQuote.trim()));
+  const refusal=/拒绝|不想|不愿|不陪|没来|离开|不回|别再|不方便|不需要|不用了/.test(original?.content);
   const level=result.impact==='短暂'?'短暂':verified && !refusal && result.impact==='较深'?'较深':'普通';
   return {level,alsoFeeling:label(result.alsoFeeling),...(verified?{proof:{at}}:{})};
 }
@@ -146,7 +147,7 @@ function planAnswer(store,now) {
 }
 
 // 只传活动类别和日期，不读书的正文、笔记、图片、文件名或搜索词。
-function milestones(store,item,now) {
+function milestones(store,item,now,allowed=canUse) {
   const life=store.emotion.life || {};
   const since=Math.max(Date.parse(item.time),Date.parse(list(item.reviews).at(-1)?.time)||0);
   const events=[];
@@ -161,7 +162,7 @@ function milestones(store,item,now) {
   for(const x of list(life.sketches).slice(-20)) if(x?.image) add('自由留画',x.time);
   add('保存共创',store.lastSharedArt);
   add('共读笔记',store.story?.book?.lastNoteAt);
-  if(canUse(store,'interest') && store.settings.web?.enabled && store.settings.web.autonomous)
+  if(allowed(store,'interest') && store.settings.web?.enabled && store.settings.web.autonomous)
     for(const x of list(life.collection).slice(-12)) add('查阅公开资料',x?.time);
   const unique=new Map();
   for(const e of events.sort((a,b)=>Date.parse(b.time)-Date.parse(a.time))) {
@@ -195,12 +196,12 @@ function agenda(store,due,now,fields,notes) {
   fields.step='可写一个下一步的小尝试，只是打算，不要声称完成';
 }
 function decide(store,fields,result,changes,now) {
-  if(!fields.direction || !canUse(store,'growth')) return;
+  if(!fields.direction || !enabled(store,'growth')) return;
   const prev=pursuit(store,now),action=result.direction;
   const text=clean(result.aim,60),why=clean(result.motive,80),step=clean(result.step,60);
   if(prev && fields.review && typeof result.event==='string' && /^[1-5]$/.test(result.event) && clean(result.review)) {
     const event=fields.reviewEvents?.[Number(result.event)-1];
-    if(event && milestones(store,prev,now).some(e=>e.kind===event.kind && e.time===event.time)) {
+    if(event && milestones(store,prev,now,enabled).some(e=>e.kind===event.kind && e.time===event.time)) {
       const note={time:now.toISOString(),kind:event.kind,at:event.time,text:clean(result.review,80)};
       changes.pursuit={...prev,reviews:[...list(prev.reviews).slice(-11),note]};
     }
@@ -235,4 +236,4 @@ function view(store,now=new Date()) {
   }
   return result;
 }
-module.exports={impact,detail,span,label,planAnswer,hasFreshDialogue,current,observe,reviewVoice,pendingVoice,second,source,relationship,context,agenda,decide,view,currentPlan:pursuit};
+module.exports={milestones,impact,detail,span,label,planAnswer,hasFreshDialogue,current,observe,reviewVoice,pendingVoice,second,source,relationship,context,agenda,decide,view,currentPlan:pursuit};

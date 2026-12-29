@@ -41,6 +41,7 @@ function questions(store,due,now) {
   const {settings}=store;
   const fields={};
   const choices=[];
+  let notebookOffered=false;
   if(!due.some(k=>k!=='dream')) return {fields,choices};
   if(canUse(store,'outreach')) {
     choices.push('chat');
@@ -64,6 +65,7 @@ function questions(store,due,now) {
       (roomNote(store,now)||'')+
       '可以继续原来的活动、改选、为未买的家具攒钱、bird 看鸟、walk 散步、save 攒钱或 release 放下打算。没想法留空。';
     if(canOpenNotebook(store,now)) {
+      notebookOffered=true;
       fields.focus+=' 也可填 notebook 翻一页《'+notebook.title+'》（小屋的来历），不感兴趣就跳过。';
     }
     if(store.story?.arrange) fields.place='想搬动 focus 对应的家具时，填'+SLOTS.join('、')+'之一，不想搬就留空。';
@@ -75,7 +77,7 @@ function questions(store,due,now) {
   }
   if(due.includes('mood') && settings.moodDrift?.enabled!==false)
     fields.feeling='若本次 mood 有具体经历支持，用两到六个字描述现在的感受，否则留空。不要因对方没来而预设感受。';
-  return {fields,choices};
+  return {fields,choices,notebookOffered};
 }
 
 function interpret(store,options,result,changes,now,finished=now) {
@@ -83,11 +85,11 @@ function interpret(store,options,result,changes,now,finished=now) {
   const next=enabled(store,'outreach') && choices.includes(result?.next) ? result.next : undefined;
   // 梦境、空结果和资料中的单独指令不能充当新经历。
   const grounded=['thought','interest','growth','mood'].some(k=>changes[k]?.text) ||
-    (canUse(store,'growth') && Object.hasOwn(changes,'pursuit'));
+    (enabled(store,'growth') && Object.hasOwn(changes,'pursuit'));
   if(!grounded) return next==='quiet' || next==='sketch'?'quiet':undefined;
   if(fields.focus && enabled(store,'room') && result.focus==='release') changes.focus=null;
   // 翻一页不会改变已有家具偏好，也不把这本纪念册当作用户导入的书。
-  if(fields.focus && result.focus==='notebook' && canOpenNotebook(store,now) && canOpenNotebook(store,finished)) {
+  if(options.notebookOffered && result.focus==='notebook' && enabled(store,'room') && !roomSleeping(now) && !roomSleeping(finished)) {
     changes.notebook={page:notebook.next(store.emotion.life?.notebook),time:finished.toISOString()};
   }
   if(fields.focus && enabled(store,'room') && typeof result.focus==='string' && Object.hasOwn(activities,result.focus)) {

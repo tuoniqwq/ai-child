@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
 const { digest } = require('./archive-text');
-const { drawingSubject,released } = require('./proactive');
+const { drawingSubject,drawingReceipt,released } = require('./proactive');
 const { localDateKey, validCalendarDay } = require('./util');
 const { subjectKey, drawingStopped, mayScheduleDrawing, generatedImagePath, saveImage, toDataUrl, IMAGE_DIR_NAME, EDITABLE_PIXEL_SIZES, storedImageRoot } = require('./image');
 const { storedImagePath } = require('./imagefs');
@@ -113,6 +113,21 @@ class Workshop {
     this.dir = path.join(store.dir, IMAGE_DIR_NAME);
     // 作品已落到聊天、但更新心愿时中断的情况，只补状态，不再生成图片。
     this.needsReconcile=true;
+    store.onGoalActivity=(kind,time)=>{
+      try {
+        const story=require('./story'), current=story.get(this);
+        const next=require('./goals').advance(current,kind,new Date(time));
+        if(next!==current) story.save(this,next);
+      } catch(err) { console.log('[小屋] 目标进度稍后补记：'+err.message); }
+    };
+    store.onSharedDrawing=m=>{
+      store.onGoalActivity('drawing',m.time);
+      try { this.settlePromises([m]); }
+      catch(err) {
+        this.needsReconcile=true;
+        console.log('[小屋] 画作约定稍后补记：'+err.message);
+      }
+    };
     this.syncDelivery();
   }
 
@@ -138,7 +153,29 @@ class Workshop {
     this.store.autoWater=this.state.autoWater===true;
   }
 
+  // 约定的完成状态要比近期聊天保留得更久。重启时也可补记已落盘的旧画。
+  settlePromises(rows) {
+    const pending=(this.store.promises?.items || []).filter(p=>p && p.by!=='user' && !p.done && !p.cancelledAt && !p.expiredAt);
+    if(!pending.length) return;
+    const receipt=drawingReceipt(this.store,rows);
+    const changed=[];
+    for(const p of pending) {
+      const time=receipt(p);
+      if(!time) continue;
+      changed.push(p);
+      p.done=true;
+      p.finishedAt=time;
+    }
+    if(!changed.length) return;
+    try { this.store.savePromises(); }
+    catch(err) {
+      for(const p of changed) { p.done=false;delete p.finishedAt; }
+      throw err;
+    }
+  }
+
   reconcileWishes() {
+    this.settlePromises(backgroundRows(this.store.history?.messages || []));
     if(!this.state.wishes.some(w=>w.status!=='finished' && !w.cancelledAt)) return;
     const completed=new Set(this.state.wishes.map(w=>w.image).filter(Boolean));
     const latest=new Map();

@@ -12,7 +12,7 @@ const { artworkIndex } = require('./core/artwork-index');
 const { pathToFileURL } = require('url');
 const { MemoryStore, contextTokensOf } = require('./core/memory');
 const { Brain } = require('./core/brain');
-const { reflect } = require('./core/reflect');
+const { createReflectLoop } = require('./core/reflect');
 const { startProactive, inQuietHours } = require('./core/proactive');
 const { decrypt, UNCHANGED } = require('./core/secure');
 const { PRESETS, isAllowedExternal } = require('./core/providers');
@@ -59,9 +59,6 @@ let proactiveLoop = null; // startProactive 返回的句柄：托盘/脚本可�
 let pendingProactive = []; // 窗口关着时它说的话，攒着等下次打开
 let reminderLoop = null;
 const shownReminderBalloons = new WeakSet();
-let reflecting = false;    // 反思互斥锁：防止连发消息触发并发反思
-let reflectFails = 0;      // 反思连续失败次数
-let reflectRetryAt = 0;
 
 const gotLock = app.requestSingleInstanceLock();
 app.isQuitting = false; // 自定义标记：区分"关窗只是藏起来"与"真的要退出"（close 处理里用它判断）
@@ -465,35 +462,6 @@ function destroyTray() {
   }
 }
 
-// 反思：单飞执行，重复触发直接跳过
-async function maybeReflect() {
-  if (store.locked || reflecting || Date.now() < reflectRetryAt || !store.needsReflect()) return;
-  reflecting = true;
-  const messageCount = store.emotion.totalMessages;
-  try {
-    const result = await reflect(store, brain, console.log);
-    if (result) {
-      reflectFails = 0;
-      reflectRetryAt = 0;
-    } else {
-      reflectRetryAt = Date.now() + 5 * 60000;
-    }
-  } catch (e) {
-    if (store.locked) return;
-    if (e.saveFailed) {
-      reflectRetryAt = Date.now() + 5 * 60000;
-      console.log('[反思] 保存未完成，保留这轮进度：' + e.message);
-      return;
-    }
-    reflectFails++;
-    console.log('[反思] 失败：' + e.message);
-    // 连续失败 2 次就跳过这一轮，不然之后每条消息都要白发一次请求
-    if (reflectFails >= 2) { store.markReflected(messageCount); reflectFails = 0; }
-  } finally {
-    reflecting = false;
-  }
-}
-
 function backgroundFileJob(script, label, payload) {
   return new Promise((resolve,reject) => {
     const child = utilityProcess.fork(path.join(__dirname,'core',script),[],{serviceName:'AI 孩子'+label});
@@ -692,7 +660,7 @@ function setupIPC() {
   const requests = createChatRequest({ store, recipients, notifyNote, getWin:() => win });
   const chat = createChat({
     store, brain, input, requests, recipients, drawing, collectWebSections:web.collectWebSections,
-    broadcastExpression, emitExpression, notifyNote, maybeReflect
+    broadcastExpression, emitExpression, notifyNote, maybeReflect:createReflectLoop(store,brain)
   });
   registerChatIPC(chat.sendMessageFlow, settings.publicSettings);
   registerProviderIPC();

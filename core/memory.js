@@ -505,13 +505,14 @@ class MemoryStore {
     }
     const previous = {...item};
     item.dueAt = dueAt;
+    item.scheduledAt=new Date().toISOString();
     delete item.untimed;
     delete item.targetDate;
     // 第一个时刻沿用原待办，其余时刻和这次修改一起落盘。容量和回滚沿用批量新增逻辑。
     try {
       if (others.length) this._addReminders(others);
       else this.saveReminders();
-    } catch (err) { Object.assign(item,previous); throw err; }
+    } catch (err) { delete item.scheduledAt; Object.assign(item,previous); throw err; }
   }
 
   markReminderDelivered(id, now = new Date(), expectedDue) {
@@ -566,6 +567,7 @@ class MemoryStore {
   addPromises(list, now = new Date(), opts = {}) {
     const previous=this.promises.items;
     const items=previous.slice();
+    let receipt;
     let changed = false;
     for (const raw of (Array.isArray(list) ? list : [])) {
       if (!raw || typeof raw !== 'object') continue;
@@ -591,7 +593,13 @@ class MemoryStore {
         items.splice(closed,1);
       }
       const saidAt=opts.fixPast && Date.parse(raw.sourceTime)<=+now?raw.sourceTime:now.toISOString();
-      items.push({ text, by, dueAt: due.toISOString(), saidAt, done: false });
+      const item={ text, by, dueAt: due.toISOString(), saidAt, done: false };
+      if(opts.fixPast && raw.sourceTime && by==='child') {
+        receipt ||= require('./proactive').drawingReceipt(this,require('./file-context').backgroundRows(this.history.messages));
+        const finishedAt=receipt(item);
+        if(finishedAt) Object.assign(item,{done:true,finishedAt});
+      }
+      items.push(item);
       changed = true;
     }
     if (changed) {
@@ -753,7 +761,7 @@ class MemoryStore {
       this._undoChatAppend(item, before);
       throw err;
     }
-    this._saveChatEmotion(role);
+    this._afterChatCommit(item);
     return item;
   }
 
@@ -775,7 +783,7 @@ class MemoryStore {
       this._undoChatAppend(item, before);
       throw err;
     }
-    this._saveChatEmotion(role);
+    this._afterChatCommit(item);
     return item;
   }
 
@@ -846,6 +854,12 @@ class MemoryStore {
       if (before.sulkSince) this.emotion.sulkSince = before.sulkSince;
       else delete this.emotion.sulkSince;
     }
+  }
+
+  _afterChatCommit(item) {
+    this._saveChatEmotion(item.role);
+    if(item.role==='assistant' && !item.fileOrigin && !item.localOnly && generatedImagePath(item.image))
+      this.onSharedDrawing?.(item);
   }
 
   _saveChatEmotion(role) {

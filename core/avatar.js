@@ -47,7 +47,8 @@ const MOOD_RULES = [
 ];
 
 function normalizeFeeling(value) {
-  return String(value || '').replace(/(?:不再|没有|没那么|并不|不太|不)(?:难过|伤心|失落|不安|困|累|疲倦|惊讶|害羞)/g,'')
+  return String(value || '').replace(/(?:不再|没有|并非|不是)不(?:开心|高兴|愉快|满足)/g,'')
+    .replace(/(?:不再|没有|没那么|并不|不太|不)(?:喜欢|想睡|想哭|疲惫|脸红|难过|伤心|失落|不安|困|累|疲倦|惊讶|害羞)/g,'')
     .replace(/(?:并不|不太|不)(?:开心|高兴|愉快|满足)/g,'失落');
 }
 
@@ -87,7 +88,8 @@ const TOKEN_RULES = Object.entries(TOKEN_MAP).sort((a, b) => b[0].length - a[0].
 function expressionFromToken(text) {
   // 先把空白归一、弯引号变直引号：模型常回 "is  not happy" / "isn’t happy"，
   // 不归一的话前者匹配不到 "not happy"，后者匹配不到 "isn't happy"，都会判成开心
-  const raw = String(text || '').toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ').trim();
+  const raw = normalizeFeeling(text).replace(/失落/g,'sad').toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ')
+    .replace(/\b(?:not|isn't|wasn't) (?:shy|sleepy|tired|surprised|surprise|shocked|embarrassed|sad|unhappy)\b/g,'').trim();
   if (!raw) return null;
   // 模型可能多回一点（"happy." 或 "情绪是 happy"），按词扫描而不是全等
   for (const [word, key] of TOKEN_RULES) {

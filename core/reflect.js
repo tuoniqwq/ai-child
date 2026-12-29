@@ -24,6 +24,15 @@ async function completeSummary(brain, content, canContinue) {
   return reply;
 }
 
+// 要检查引用所在的原句，否则截取“我没答应”里的“答应”也会通过。
+function uncertain(content,quote) {
+  const start=content.indexOf(quote);
+  if(start!==content.lastIndexOf(quote)) return true;
+  const before=content.slice(0,start).split(/[。！？!?；;\n]/u).at(-1);
+  const after=content.slice(start+quote.length).match(/^[^。！？!?；;\n]*[？?]?/u)[0];
+  return /没(?:有)?|并非|不是|不(?:再|想|会|能|答应|保证|承诺|一定|算)|取消|算了|假如|假设|如果|要是|比如|例如|例子|转述|[“”「」『』"？?]|(?:他说|她说|你说|说过)/u.test(before+quote+after);
+}
+
 // 关闭过的约定不能凭旧摘要复活。再次约定时要能定位到关闭之后的新原话。
 function reflectedPromises(store,items,rows,now) {
   const {subjectKey}=require('./image');
@@ -43,6 +52,7 @@ function reflectedPromises(store,items,rows,now) {
       typeof m.content==='string' && !m.fileOrigin && !m.image && !Number.isInteger(m.textLength) && !m.content.includes('附件《') &&
       m.content.includes(quote) && Date.parse(m.time)<=+now) : [];
     const source=matches.length===1?matches[0]:null;
+    if(matches.some(m=>uncertain(m.content,quote))) return [];
     if(stop || closed.length) {
       const cutoff=Math.max(Number(stop?.before)||0,...closed.map(p=>Date.parse(p.cancelledAt || p.expiredAt || p.finishedAt || p.saidAt)||0));
       if(!source || Date.parse(source.time)<=cutoff || !store.emotion.totalMessages ||
@@ -196,4 +206,24 @@ async function reflect(store, brain, log = console.log) {
   return r;
 }
 
-module.exports = { reflect };
+// 失败只影响下一次尝试的时间，反思成功落盘才推进进度。
+function createReflectLoop(store,brain,log=console.log) {
+  let busy=false, retryAt=0, failures=0;
+  return async function maybeReflect() {
+    if(busy || store.locked || store.settings.routes?.memory?.length===0 ||
+       Date.now()<retryAt || !store.needsReflect()) return;
+    busy=true;
+    try {
+      const result=await reflect(store,brain,log);
+      failures=0;
+      retryAt=result?0:Date.now()+5*60000;
+    } catch(e) {
+      if(store.locked) return;
+      retryAt=Date.now()+Math.min(60,5*2**Math.min(failures++,4))*60000;
+      log('[反思] 本轮进度保留，稍后重试：'+e.message);
+    } finally {
+      busy=false;
+    }
+  };
+}
+module.exports = { reflect,createReflectLoop };

@@ -63,9 +63,15 @@ function parseTimedRequest(text,now,pending) {
   what=what.replace(/^(?:一下)?[，,、\s]*/,'');
   if (times.length>1) what=what.replace(/^(?:都|分别)\s*/,'');
   if (!what) what='时间到了';
-  const tasks=pair && what.split(/以及|(?<=.)和(?!平)|、|(?<=.)跟(?!进)|[，,；;]/u).map(t=>t.trim());
+  // 有明确标点时保留“和家人”“跟朋友”等开头，不再拆里面的连词。
+  const separated=/[、，,；;]/u.test(what);
+  const tasks=pair && what.split(separated?/[、，,；;]/u:/以及|(?<=.)和(?!平)|(?<=.)跟(?!进)/u).map(t=>t.trim());
   if(tasks && tasks.length>1) {
     const unclear={error:'没有保存，请按时间逐条说清事项，例如“明早八点喝水，九点吃饭”。'};
+    if(times.some(t=>t.ambiguousDay)) return clarifyDay();
+    const personAction=/^(?:给|帮|替|联系|通知|叫|找|问|接|邀请|向|让|跟|和)/;
+    if(tasks.some((part,i)=>i>0 && personAction.test(tasks[i-1]) &&
+       !personAction.test(part) && !/^(?:去|吃|喝|做|开|写|看|买|整理)/.test(part))) return unclear;
     if(tasks.length!==times.length || tasks.some(t=>!t || readTimes(t))) return unclear;
     const items=times.map((time,i)=>timedItem({times:[time]},tasks[i],now,null));
     if(items.some(item=>!item || item.error)) return unclear;
@@ -134,8 +140,15 @@ function timedItem(parsed,what,now,pending,targetDate) {
   return same ? {...scheduled,updateId:pending.id} : scheduled;
 }
 
+function clarifyDay() {
+  return {error:'提醒没有保存，凌晨是哪一天？请写清日期，例如“明晚十点出门，次日凌晨一点回家”。'};
+}
 function inheritTime(time,previous,sameTask=false) {
   if(time[1]) return;
+  const evening=/晚/.test(previous[2] || previous[1]) || number(previous[3])>=18;
+  const early=time[2]==='凌晨' || (number(time[3])<=6 &&
+    (/早上|上午/.test(time[2]) || (!time[2] && (time[4] || number(previous[3])>number(time[3])))));
+  if(evening && early) time.ambiguousDay=true;
   time[1]=previous[1];
   // “下午3:00和4:00喝水”共享下午。04:00、跨事项的钟点和明确时段独立解释。
   const explicitClock=time[4] && (!sameTask || time[3].startsWith('0'));
@@ -164,6 +177,7 @@ function readTimes(q,after=false) {
 
 function scheduleTimes({rel,times},what,now,targetDate) {
   if (rel) return scheduleAt(rel,null,what,now);
+  if(times.some(t=>t.ambiguousDay)) return clarifyDay();
   const items=times.map(time=>scheduleAt(null,time,what,now,targetDate));
   const invalid=items.find(item=>item.error);
   if (invalid) return invalid;

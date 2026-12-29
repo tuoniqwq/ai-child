@@ -30,6 +30,7 @@ function patch(s,changes,now=new Date()) {
     if(drift) inner.observe(s,drift.mood,now,changes.mood);
     s.saveEmotion();
   });
+  if(changes.interest?.text) s.onGoalActivity?.('interest',changes.interest.time);
 }
 function dueJobs(s,now) {
   const state=lifeOf(s);
@@ -40,7 +41,11 @@ function dueJobs(s,now) {
     const stamp=Date.parse(previous?.time);
     const age=Number.isFinite(stamp) && stamp<=+now ? (+now-stamp)/minute : Infinity;
     const checked = state.emptyChecks?.[key];
-    if (checked && checked.count === s.emotion.totalMessages && checked.at<=+now &&
+    // 没有新聊天也可能有新作品或共读笔记。空回顾也记下检查时间，避免反复付费。
+    const since=key==='growth'?Math.max(stamp<=+now?stamp:0,checked?.at<=+now?checked.at:0):0;
+    const activity=key==='growth' && since>0 && +now-since>=720*minute &&
+      inner.milestones(s,{time:new Date(since).toISOString()},now).length>0;
+    if (!activity && checked && checked.count === s.emotion.totalMessages && checked.at<=+now &&
         key!=='dream' && key!=='thought') continue;
     const changed=previous?.count!==s.emotion.totalMessages;
     if (key==='dream') {
@@ -50,7 +55,7 @@ function dueJobs(s,now) {
       if (previous?.night===localDateKey(night) || checked?.night===localDateKey(night)) continue;
     } else if(key==='thought') {
       if (age<profile(s).interval || (checked?.at<=+now && +now-checked.at<profile(s).interval*minute)) continue;
-    } else if (!changed || age<({interest:360,mood:60,growth:720})[key]) continue;
+    } else if ((!activity && !changed) || age<({interest:360,mood:60,growth:720})[key]) continue;
     due.push(key);
   }
   return due;
@@ -112,7 +117,7 @@ async function reflectLife(s,brain,now=new Date(),stillIdle=()=>true) {
       text='';
     }
     if(!text) {
-      if (typeof result?.[key] === 'string') {
+      if (key==='growth' || typeof result?.[key] === 'string') {
         emptyChecks[key]={count:s.emotion.totalMessages,at:+now};
         if (key==='dream') emptyChecks[key].night=localDateKey(night);
         changes.emptyChecks=emptyChecks;
@@ -133,7 +138,7 @@ async function reflectLife(s,brain,now=new Date(),stillIdle=()=>true) {
     changes[key]=item;
   }
   growth.update(s,fields,result,changes,now);
-  if(wish && result.wish==='放下' && canUse(s,'growth')) {
+  if(wish && result.wish==='放下' && enabled(s,'growth')) {
     const current=looseWish(s,new Date());
     if(current?.key===wish.key && current.source===wish.source) {
       const records=Array.isArray(previous.releases)?previous.releases:[];

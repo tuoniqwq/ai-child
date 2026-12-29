@@ -37,6 +37,11 @@ function facts(store) {
     return [{index,text:f.content,time:f.time,source:f.source,at:proof?.at,excerpt,correctedAt:f.correctedAt}];
   }).reverse();
 }
+function supersede(memory,removed,kept) {
+  const hashes=Array.isArray(memory.superseded)?memory.superseded:[];
+  const keep=digest(key(kept));
+  memory.superseded=[...new Set([...hashes,digest(key(removed))])].filter(h=>h!==keep).slice(-300);
+}
 function correct(store,v) {
   const f=store.memory.facts[v.index], text=typeof v.text==='string'?v.text.trim():'';
   if(!Number.isInteger(v.index) || !f || f.source==='self-name' || f.content!==v.old || f.time!==v.time)
@@ -45,8 +50,7 @@ function correct(store,v) {
   if(store.memory.facts.some(t=>t!==f && key(t.content)===key(text))) throw Error('已有同样的记录，请核对后再改');
   store._withRollback(['memory','profile'],()=>{
     const memory=store.memory, old=key(f.content);
-    const removed=Array.isArray(memory.superseded)?memory.superseded:[];
-    memory.superseded=[...new Set([...removed,digest(old)])].filter(h=>h!==digest(key(text))).slice(-300);
+    supersede(memory,f.content,text);
     memory.facts=memory.facts.map(t=>t===f?{content:text,time:f.time,correctedAt:new Date().toISOString(),
       importance:Math.max(Number(f.importance)||2,4),source:'confirmed'}:t);
     store.profile.notes=store.profile.notes.filter(n=>key(n)!==old);
@@ -138,4 +142,4 @@ async function capsules(home) {
     .map(r=>({day:dateOf(r.time),past:dateOf(r.source),text:require('./comfort').clean(r.text,100)}));
   return {items,warning,revisits};
 }
-module.exports={originalQuote,calendar,capsules,evidenceRows,evidence,facts,correct,blocked,topicOpen,progress};
+module.exports={originalQuote,calendar,capsules,evidenceRows,evidence,facts,correct,blocked,supersede,topicOpen,progress};
