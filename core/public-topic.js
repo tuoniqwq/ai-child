@@ -13,6 +13,15 @@ function publicTopic(value,limit=40) {
      /\b(?:my (?:birthday|school|father|mother)|diagnosed with|born on|date of birth)\b/i.test(text)) return '';
   if(/病历|病史|诊断书|体检报告|就诊|住院号|处方单|学号|工号|车牌|护照|联系我|住在|住哪|家庭住|(?:我|你|他|她|爸|妈|朋友|同学|家人|老师|哥哥|姐姐|弟弟|妹妹)(?:的)?(?:名字|叫|住|患|得了|确诊)|(?:QQ|Q号|微信号|邮箱|手机号|电邮|wechat|email|passport)/i.test(compact) ||
      /medical record|my name is|\b(?:phone|address|mobile number|live at|contact me)\b/i.test(text)) return '';
+  // 自主探索只接受公共话题。私人叙述即使不含完整姓名、地址或具体病名也不交给选题服务。
+  if(/(?:我|你|他|她)(?:们|家|的)?(?:家人|女儿|儿子|孩子|亲戚|爱人|老公|老婆|丈夫|妻子|同事|朋友)|(?:爷爷|奶奶|姥姥|姥爷|外公|外婆|爸爸|妈妈|姐姐|哥哥|弟弟|妹妹|叔叔|阿姨|女儿|儿子|老公|老婆)(?:叫|姓|在|是|住|有|得|患)|(?:得了|罹患|被诊断为|患上|生了病)|在.{1,20}(?:工作|任职|打工)|(?:我|你|他|她)(?:在|是|姓|住|的家)/u.test(compact)) return '';
   return text;
 }
-module.exports={publicTopic};
+// 自主选题和搜索共用同一条边界。私人口吻的句子仅在本机归类，不直接发送。
+function autonomousTopic(value,limit=40) {
+  const safe=publicTopic(value,limit);
+  if(!safe) return '';
+  return /[我你他她您]|家人|亲戚|同事|同学|朋友|爷爷|奶奶|爸爸|妈妈|哥哥|姐姐|弟弟|妹妹|老师|\b(?:my|our|his|her)\b/iu.test(safe)
+    ? require('./life-links').themeOf(safe) : safe;
+}
+module.exports={publicTopic,autonomousTopic};

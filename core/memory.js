@@ -582,7 +582,9 @@ class MemoryStore {
       if (opts.fixPast && due.getTime() < now.getTime() - 3600 * 1000) {
         due = new Date(now.getTime() + 24 * 3600 * 1000);
       }
-      if (items.some(p => p.text === text && (p.by || 'child') === by && !p.done && !p.expiredAt && !p.cancelledAt)) continue;
+      const sourceKey=opts.fixPast && raw.sourceKey;
+      if (items.some(p => (p.by || 'child') === by && ((sourceKey && p.sourceKey===sourceKey) ||
+          (p.text===text && !p.done && !p.expiredAt && !p.cancelledAt)))) continue;
       if (items.length>=100) {
         const closed=items.findIndex(p=>p.done || p.expiredAt || p.cancelledAt);
         if (closed<0) {
@@ -594,6 +596,7 @@ class MemoryStore {
       }
       const saidAt=opts.fixPast && Date.parse(raw.sourceTime)<=+now?raw.sourceTime:now.toISOString();
       const item={ text, by, dueAt: due.toISOString(), saidAt, done: false };
+      if(sourceKey) item.sourceKey=sourceKey;
       if(opts.fixPast && raw.sourceTime && by==='child') {
         receipt ||= require('./proactive').drawingReceipt(this,require('./file-context').backgroundRows(this.history.messages));
         const finishedAt=receipt(item);
@@ -898,10 +901,14 @@ class MemoryStore {
       const date = localDateKey(new Date(item.time));
       let daily = this.history.dailyUsers;
       if (!daily || daily.date !== date || !Number.isSafeInteger(daily.count) || daily.count < 0) {
-        const count = this.history.messages.filter(m => m && m.role === 'user' && localDateKey(new Date(m.time)) === date).length;
-        daily = this.history.dailyUsers = { date, count };
+        const today=this.history.messages.filter(m=>m?.role==='user' && localDateKey(new Date(m.time))===date);
+        daily=this.history.dailyUsers={date,count:today.length};
+        daily.localOnly=today.filter(m=>m.localOnly).length;
+      } else if(!Number.isSafeInteger(daily.localOnly)) {
+        daily.localOnly=this.history.messages.filter(m=>m?.role==='user' && m.localOnly && localDateKey(new Date(m.time))===date).length;
       }
       daily.count++;
+      if(item.localOnly) daily.localOnly++;
     }
     // 图片只存相对路径（'图片/xxx.png'），绝不把 base64 写进聊天记录
     if (meta && meta.image) {
@@ -995,7 +1002,10 @@ class MemoryStore {
 
   // 需要反思吗
   needsReflect() {
-    return this.userMessagesSinceReflect() >= this.settings.reflectEvery;
+    const count=this.userMessagesSinceReflect();
+    if(count<this.settings.reflectEvery) return false;
+    const recent=this.history.messages.filter(m=>m.role==='user').slice(-count);
+    return !recent.length || recent.some(m=>!m.localOnly);
   }
 
   markReflected(messageCount = this.emotion.totalMessages) {

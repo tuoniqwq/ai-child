@@ -102,6 +102,9 @@ function register(ctx) {
         if (!applied?.ok && !applied?.partial) store.locked = false;
       }
       if (!applied.ok) return applied;
+      if (applied.diaryCopies) await askBox({type:'info',title:'已保留手写日记',
+        message:'已在「日记」文件夹另存 '+applied.diaryCopies+' 份手写原件，文件名含「手动编辑」。',
+        buttons:['知道了，重新启动']}).catch(err=>console.log('[导入] 无法显示手写日记提示：'+err.message));
       setTimeout(() => {
         app.relaunch();
         // 走正常退出流程，不要用 app.exit() 强退：后者跳过 will-quit，

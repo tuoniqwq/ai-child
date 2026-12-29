@@ -108,6 +108,7 @@ function runImportJob({file,digest,store,disableTopics},deps = {}) {
   if (!b.ok) return {ok:false,reason:'备份失败，为了安全没有导入：' + (b.reason || '未知')};
   if (b.dest) {
     store.importBackup = b.dest;
+    if (checked.files.includes('emotion.json')) store.emotion = snapshot(b.dest,'emotion.json');
     if (checked.files.includes('chat-history.json')) store.history = snapshot(b.dest,'chat-history.json');
     if (checked.files.includes('diary.json')) {
       store.diary = snapshot(b.dest,'diary.json');

@@ -6,7 +6,7 @@ const { decrypt } = require('../core/secure');
 const { localDateKey } = require('../core/diary');
 const intent = require('../core/intent');
 const life = require('../core/life');
-const {publicTopic}=require('../core/public-topic');
+const {publicTopic,autonomousTopic}=require('../core/public-topic');
 const {
   cfgOf: webCfgOf, WEB_CAPS, normalizeUrl, isDomainAllowed, hostOf, searchWeb, readPage, buildWebSection,
   capWebItems, looksLikeWebAsk, deniesWeb
@@ -266,7 +266,7 @@ function createWeb({ store, brain, askBox, notifyNote }) {
       console.log('[联网] 选题失败：' + e.message);
       return null;
     }
-    return !truncated && idea?.need===true ? {query:publicTopic(idea.query),recordAttempt} : null;
+    return !truncated && idea?.need===true ? {query:autonomousTopic(idea.query),recordAttempt} : null;
   }
 
   let autonomousWebRequest = null;

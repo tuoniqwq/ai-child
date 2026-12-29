@@ -203,7 +203,7 @@ class Workshop {
     let changed=false;
     const wishes=this.state.wishes.map(w=>{
       const key=subjectKey(w.subject), pic=latest.get(key);
-      if(w.status==='finished' || w.cancelledAt || !pic || !(Date.parse(pic.time)>=Date.parse(w.time)) ||
+      if(w.status==='finished' || w.cancelledAt || !pic || !(Date.parse(pic.time)>=Date.parse(w.resumedAt || w.time)) ||
           w.pausedUntil>Date.parse(pic.time) || drawingStopped(this.store,w.subject,w.time,new Date(pic.time))) return w;
       changed=true;
       latest.delete(key);
@@ -305,7 +305,7 @@ class Workshop {
     const wishes=this.state.wishes.filter(w=>w.status==='finished' || visible(w)).map(withPause).map(w=>({
       ...w,...(this.state.story?.plans.some(p=>p.id===w.id && p.stage==='draw')?{planActive:true}:{}),
       awaitingDelivery:w.status!=='finished' && queued.some(d=>d && validDrawing(d.rel) &&
-        (d.wishId===w.id || (Date.parse(d.started)>=Date.parse(w.time) && subjectKey(d.subject)===subjectKey(w.subject))))
+        (d.wishId===w.id || (Date.parse(d.started)>=Date.parse(w.resumedAt || w.time) && subjectKey(d.subject)===subjectKey(w.subject))))
     }));
     return { wishes,
       suggestions:candidateWishes(this.store.history.messages).filter(w => !pinned.has(w.id) && visible(w) &&

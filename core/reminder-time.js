@@ -34,7 +34,7 @@ function declinesNewReminder(text) {
   const line=String(text).replace(/\s+/g,'').replace(/(?:别|不要)忘(?:了|记)?/g,'记得');
   const refusal=/(?:取消|不必|不要|不用|无需|不需要|不想|不许|不允许|禁止|请勿|(?<![分特])别)[^，,。；;！？]{0,24}(?:提醒|叫我|喊我)/;
   const withdrawal=/(?:提醒|待办)(?:我)?(?:就|也|先|都|请|帮我|可以)*(?:取消掉?了?|不用了|不要了)[吧啦。！!]*$/;
-  return refusal.test(line) || withdrawal.test(line);
+  return refusal.test(line) || withdrawal.test(line) || changedMind(line);
 }
 
 function localReminder(text,now=new Date()) {
@@ -43,8 +43,9 @@ function localReminder(text,now=new Date()) {
 
 // 先看整句，再拆多个时间。改口和撤回都不能作为最后一项的正文保存。
 function changedMind(q) {
-  if(q.length>160 || !/(?:提醒(?:一下)?我|叫我|喊我)/.test(q)) return false;
+  if(!/(?:提醒(?:一下)?我|叫我|喊我)/.test(q)) return false;
   const line=q.replace(/\s+/g,'');
+  if(/[，,。；;！!](?:那就|还是)?(?:先|暂时|现在)?(?:别|不|不用|不要)(?:再)?(?:设(?:置)?|提醒|加待办)(?:我)?(?:了|吧|啦)*$/u.test(line)) return true;
   const edit=/[，,。；;！!](?:算了|不对|说错了|改(?:成|为|到)|换(?:成|到)|还是改|不用了|取消吧|别(?:再)?(?:设|提醒)|不(?:用|要)(?:再)?(?:设|提醒))|算了(?:别设了|不设了)?$|(?:改成|改到|改为)(?=(?:明天|后天|早上|晚上|上午|下午)?[\d零一二两三四五六七八九十]+[点时:：])/u.exec(line);
   if(!edit) return false;
   const head=line.slice(0,edit.index);
@@ -53,7 +54,7 @@ function changedMind(q) {
 
 function parseTimedRequest(text,now,pending) {
   let q=String(text).trim().replace(/[。！!，,]+$/,'');
-  if (changedMind(q)) return {error:'这句里有改口或撤回，提醒没有保存。需要的话，请把最终时间和事项再说一遍。'};
+  if(changedMind(q)) return {error:'这句里有改口或撤回，提醒没有保存。需要的话，请把最终时间和事项再说一遍。'};
   if (declinesNewReminder(q)) return null;
   if (!q || q.length>160 || /[?？]|不要|不用|取消|(?<!分)别提醒|每天|每周|每隔|能不能|如果|还是|或者/.test(q)) return null;
   q=q.replace(/^(?:麻烦你|请你|请|你|帮我|记得)[，,、\s]*/,'')
@@ -79,7 +80,7 @@ function parseTimedRequest(text,now,pending) {
   const tasks=pair && what.split(separated?/[、，,；;]/u:/以及|(?<=.)和(?!平)|(?<=.)跟(?!进)/u).map(t=>t.trim());
   if(tasks && tasks.length>1) {
     const unclear={error:'没有保存，请按时间逐条说清事项，例如“明早八点喝水，九点吃饭”。'};
-    if(times.some(t=>t.ambiguousDay)) return clarifyDay();
+    if(times.some(t=>t.ambiguousDay || t.ambiguousPeriod)) return clarifyDay(times);
     const personAction=/^(?:给|帮|替|联系|通知|叫|找|问|接|邀请|向|让|跟|和)/;
     if(tasks.some((part,i)=>i>0 && personAction.test(tasks[i-1]) &&
        !personAction.test(part) && !/^(?:去|吃|喝|做|开|写|看|买|整理|送|遛|洗|取|背|复习|读|跑|打|还|交|收|上|下|睡|起床|散步|浇|喂|换|带|学|办|准备|检查|预约|出门|回家)/.test(part))) return unclear;
@@ -151,7 +152,8 @@ function timedItem(parsed,what,now,pending,targetDate) {
   return same ? {...scheduled,updateId:pending.id} : scheduled;
 }
 
-function clarifyDay() {
+function clarifyDay(times) {
+  if(times.some(t=>t.ambiguousPeriod)) return {error:'提醒没有保存，请写清第二个时间是上午还是下午，例如“下午四点半”或“04:30”。'};
   return {error:'提醒没有保存，凌晨是哪一天？请写清日期，例如“明晚十点出门，次日凌晨一点回家”。'};
 }
 function inheritTime(time,previous,sameTask=false) {
@@ -159,7 +161,11 @@ function inheritTime(time,previous,sameTask=false) {
   const evening=/晚/.test(previous[2] || previous[1]) || number(previous[3])>=18;
   const early=time[2]==='凌晨' || (number(time[3])<=6 &&
     (/早上|上午/.test(time[2]) || (!time[2] && (time[4] || number(previous[3])>number(time[3])))));
-  if(evening && early) time.ambiguousDay=true;
+  if(evening && (early || (!time[2] && number(time[3])===12))) time.ambiguousDay=true;
+  // 跨事项的 4:30 可能沿用下午，也可能是清晨。带前导零的 04:30 保持独立。
+  if(!sameTask && !time[2] && time[4] && !time[3].startsWith('0') &&
+     /下午/.test(previous[2]) && number(time[3])>=number(previous[3]) && number(time[3])<=6)
+    time.ambiguousPeriod=true;
   time[1]=previous[1];
   // “下午3:00和4:00喝水”共享下午。04:00、跨事项的钟点和明确时段独立解释。
   const explicitClock=time[4] && (!sameTask || time[3].startsWith('0'));
@@ -188,7 +194,7 @@ function readTimes(q,after=false) {
 
 function scheduleTimes({rel,times},what,now,targetDate) {
   if (rel) return scheduleAt(rel,null,what,now);
-  if(times.some(t=>t.ambiguousDay)) return clarifyDay();
+  if(times.some(t=>t.ambiguousDay || t.ambiguousPeriod)) return clarifyDay(times);
   const items=times.map(time=>scheduleAt(null,time,what,now,targetDate));
   const invalid=items.find(item=>item.error);
   if (invalid) return invalid;

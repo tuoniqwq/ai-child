@@ -113,6 +113,8 @@ const stamp=d=>localMinute(d)+':'+d.toTimeString().slice(6,8);
 const open=r=>!r.done && !r.cancelledAt && !r.expiredAt;
 function unique(items,text) {
   const matches=items.filter(r=>open(r) && text && r.text.includes(text));
+  const exact=matches.filter(r=>r.text===text);
+  if(exact.length===1) return exact[0];
   return matches.length===1 ? matches[0] : null;
 }
 function lastAttachment(store,route) {

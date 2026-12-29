@@ -20,7 +20,7 @@ const PACK_VERSION = 2;
 const MAX_PACK_BYTES = 50 * 1024 * 1024;
 const supported = n => PACK_FILES.includes(n) || archiveName(n);
 // 日记文本只由已校验的条目生成，不接受记忆包直接指定写入路径。
-const diaryName = n => typeof n === 'string' && /^日记\/\d{4}-\d{2}-\d{2}\.md$/.test(n) && validCalendarDay(n.slice(3,-3));
+const diaryName = n => typeof n === 'string' && /^日记\/\d{4}-\d{2}-\d{2}(?:-手动编辑-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?\.md$/.test(n) && validCalendarDay(n.slice(3,13));
 
 function dataFolder(dir, subdir, create) {
   const folder = path.join(dir, subdir);
@@ -201,6 +201,7 @@ function entryError(name, data) {
   if (name !== 'reminders.json' && name !== 'promises.json') return;
   const ids = new Set();
   for (const item of data.items) {
+    if (item.done!==undefined && typeof item.done!=='boolean') return '完成标记无效';
     const due = item.dueAt.trim();
     const untimed = name === 'reminders.json' && item.untimed === true && item.dueAt === '';
     if (untimed && item.targetDate !== undefined && !validCalendarDay(item.targetDate)) return '含有无效日期';
@@ -337,6 +338,7 @@ function preparePack(store, obj) {
     if (fs.existsSync(journal)) throw new Error('已有一次导入等待重启恢复');
     work = fs.mkdtempSync(path.join(store.dir, '.import-work-'));
     const files = [];
+    let diaryCopies=0;
     const writes = new Map(checked.files.map(n => [n, obj.files[n]]));
     if(writes.has(WORKSHOP_FILE)) {
       const home=readPackEntry(obj,WORKSHOP_FILE);
@@ -356,9 +358,24 @@ function preparePack(store, obj) {
     }
     if (writes.has('diary.json')) {
       const voices = writes.has('monologue.json') ? readPackEntry(obj,'monologue.json') : store.monologue;
-      for (const [name,text] of diaryFiles(readPackEntry(obj,'diary.json'),voices)) writes.set(name,text);
+      const previous=diaryFiles(store.diary || {},store.monologue);
+      for (const [name,text] of diaryFiles(readPackEntry(obj,'diary.json'),voices)) {
+        const target=targetPath(store.dir,name);
+        if(fs.existsSync(target)) {
+          const bytes=fs.readFileSync(target);
+          const current=bytes.toString('utf8');
+          if(current!==previous.get(name) && current!==text) {
+            // 先提交同目录副本。恢复日志会随原文件一起回滚它。
+            const copy=name.slice(0,-3)+'-手动编辑-'+require('node:crypto').randomUUID()+'.md';
+            if(fs.existsSync(targetPath(store.dir,copy))) throw Error('日记副本已存在');
+            writes.set(copy,bytes);
+            diaryCopies++;
+          }
+        }
+        writes.set(name,text);
+      }
       // 只清理已备份且与旧日记完全一致的自动生成文件，保留用户手改或另建的文件。
-      if (store.importBackup) for (const [name,text] of diaryFiles(store.diary,store.monologue)) {
+      if (store.importBackup) for (const [name,text] of previous) {
         if (writes.has(name)) continue;
         const old = path.join(store.importBackup,name);
         if (fs.existsSync(old) && fs.readFileSync(old,'utf8') === text &&
@@ -366,12 +383,26 @@ function preparePack(store, obj) {
       }
     }
     if (writes.has('emotion.json')) {
-      const emotion = readPackEntry(obj,'emotion.json');
+      const emotion = {...readPackEntry(obj,'emotion.json')};
       if (emotion.life?.room && typeof emotion.life.room.text !== 'string') {
         const life = {...emotion.life};
         delete life.room;
-        writes.set('emotion.json',JSON.stringify({...emotion,life}));
+        emotion.life=life;
       }
+      // 本机的尝试次数、冷却和仍生效的免打扰不能被旧快照倒退。
+      const local=store.emotion || {}, now=new Date(),today=localDateKey(now);
+      for(const k of ['webAutonomous','drawAutonomous']) {
+        if(local[k]?.date===today) emotion[k]=local[k];
+        else delete emotion[k];
+      }
+      for(const k of ['lastWebTry','lastDrawTry']) {
+        if(Number.isFinite(Date.parse(local[k]))) emotion[k]=local[k];
+        else delete emotion[k];
+      }
+      const pause=Date.parse(local.contactPausedUntil);
+      if(pause>+now && !(Date.parse(emotion.contactPausedUntil)>=pause))
+        emotion.contactPausedUntil=local.contactPausedUntil;
+      writes.set('emotion.json',JSON.stringify(emotion));
     }
     if (writes.has('usage.json')) {
       const usage = readPackEntry(obj, 'usage.json');
@@ -430,7 +461,7 @@ function preparePack(store, obj) {
     }
     const recordPath = path.join(work, 'journal.tmp');
     fs.writeFileSync(recordPath, JSON.stringify({ folder: path.basename(work), files }), 'utf8');
-    return {ok:true, work, files, written:checked.files};
+    return {ok:true, work, files, written:checked.files,diaryCopies};
   } catch (err) {
     if (work) cleanWorkDir(work);
     return {ok:false,reason:'导入未完成，原数据已保留：' + err.message};
@@ -462,7 +493,7 @@ function commitPack(store, prepared) {
     return { ok: false, reason: '导入未完成，原数据已保留：' + err.message };
   }
   cleanWorkDir(work);
-  return { ok: true, written };
+  return { ok: true, written, ...(prepared.diaryCopies?{diaryCopies:prepared.diaryCopies}:{}) };
 }
 
 function applyPack(store, obj) {

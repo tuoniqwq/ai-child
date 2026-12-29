@@ -93,6 +93,11 @@ function recentMessages(store) {
 
 // 旧版本只把「我想画一只鸟」存作普通消息。只追认孩子自己的明确想法，
 // 避开引述、向用户提问和已经画好的配文，不再用模型猜一遍主题。
+// 约定和自发心愿都要尊重后续的条件与撤回。只否定背景或配色时保留主体。
+function drawingDeferred(tail) {
+  const decision=tail.replace(/(?:先)?不(?:想)?画(?:背景|底色|边框|阴影)/gu,'');
+  return /算了|反悔|不(?:想|再|打算|准备)?画|没答应|取消画|改天再画|如果|要是|假如|先不急|等你(?:说|同意|答应|确认|允许|点头)|你(?:同意|答应|允许|觉得).{0,12}[？?吗呢]|好不好|行不行|可以吗|怎么样[？?]/u.test(decision);
+}
 function drawingSubject(text, promise = false) {
   const full=String(text || '').slice(0,2400);
   const clauses=full.split(/[。！；，,;!\n]/u);
@@ -110,7 +115,7 @@ function drawingSubject(text, promise = false) {
       const lead=full.slice(0,start).split(/[。！？!?；;\n]/u).at(-1);
       const tail=full.slice(start);
       if(/如果|要是|假如|也许|或许|可能|有空的话|等有空/u.test(lead) ||
-         /算了|不画|先不画|没答应|不想画|取消画|改天再画|你觉得.{0,12}[？?吗呢]|好不好|行不行|可以吗|怎么样[？?]/u.test(tail)) continue;
+         drawingDeferred(tail)) continue;
     }
     const subject = named[1].replace(/^(?:一?[张幅只个条朵棵]|一下)/u, '')
       .replace(/(?:给你看|送给你|给你|给他看)?[啦吧呀呢啊哦～~]*$/u, '').trim().slice(0, 100);
@@ -550,4 +555,4 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
   };
 }
 
-module.exports = { stopDrawingWish, startProactive, proactiveGate, inQuietHours, driftPlan, sulkPlan, sharedDrawings, drawingReceipt, drawingSubject, looseWish, released };
+module.exports = { drawingDeferred, stopDrawingWish, startProactive, proactiveGate, inQuietHours, driftPlan, sulkPlan, sharedDrawings, drawingReceipt, drawingSubject, looseWish, released };

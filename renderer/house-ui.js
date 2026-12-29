@@ -339,7 +339,9 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     const gift=tab==='礼物';
     if(gift) {
       note('送一件还没拥有的家具，不花零钱。它可以摆出来，也可以先收好。');
-      for(const g of h.gifts.slice(0,5)) {
+      const pending=h.gifts.filter(g=>g.state==='pending');
+      const opened=h.gifts.filter(g=>g.state!=='pending').slice(0,5);
+      for(const g of [...pending,...opened]) {
         const r=row(kit.find(g.id).name+' · '+({pending:'等它拆开',use:'已摆出来',keep:'先珍藏'})[g.state]);
         if(g.state==='pending')r.append(btn('请它拆开',()=>send({op:'unwrap',id:g.id})));
       }

@@ -675,9 +675,9 @@ function buildWebIntentPrompt(text) {
 // 它自己上网之前先选题：没有具体想知道的事，就不该出去逛
 function buildWebTopicPrompt(store, now = new Date(), budget = backgroundPromptBudget(store)) {
   const question=comfort.canUse(store,'interest') && require('./growth').openQuestion(store.emotion.life,now);
-  const {publicTopic}=require('./public-topic');
-  const safeQuestion=publicTopic(question?.text,80);
-  const interest=publicTopic(store.emotion.life?.interest?.text,80);
+  const {autonomousTopic}=require('./public-topic');
+  const safeQuestion=autonomousTopic(question?.text,80);
+  const interest=autonomousTopic(store.emotion.life?.interest?.text,80);
   const opening = [
     '你是那个正在成长的孩子。现在没人跟你说话，你有点闲。',
     inspiration(store,now),

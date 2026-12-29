@@ -35,6 +35,18 @@ function createChatInput({
   const { fileRoute, imageCfg, visionScope, currentVisionRoute } = recipients;
   const { pairedTasks, localAnswer, parseTurnInput, attachmentExcerpt, findCode } = createChatCommands(store, attachmentCharCap, workshop);
 
+  // 只撤回仍在解析的请求。已保存的提醒继续走原有的确认流程。
+  const pendingReminders=new Set();
+  function withdrawPending(text) {
+    if(!pendingReminders.size) return;
+    const line=text.replace(/\s+/g,'').replace(/[。！!]+$/,'');
+    const m=/^(?:算了[，,]?|先|暂时|还是)?(?:取消|不用|不要|不必|别|不)(?:再)?(?:提醒(?:我)?|设(?:置)?(?:提醒)?)(.*?)$/.exec(line);
+    if(!m) return;
+    const topic=m[1].replace(/[了吧啦]+$/,'');
+    const matching=[...pendingReminders].filter(r=>!topic || r.source.endsWith(topic));
+    if(matching.length===1) pendingReminders.delete(matching[0]);
+  }
+
   // 仅在统一意图判断未接管提醒时使用旧解析流程。
   // 先并行解析，等聊天回复保存成功再提交。失败或重试不会挤掉旧待办。
   function maybeParseReminder(clean) {
@@ -47,8 +59,10 @@ function createChatInput({
     return () => {
       if (committed) return;
       committed = true;
+      const job={source:clean.replace(/[\s。！!]+/g,'')};
+      pendingReminders.add(job);
       const task = parsed.then(r => {
-        if (store.locked) return;
+        if (!pendingReminders.delete(job) || store.locked) return;
         if (!r) {
           if ((/提醒我/.test(clean) || (/叫我|喊我/.test(clean) && /分钟|[点时秒]|明天|一会儿/.test(clean))) &&
               !/取消|不用|不要|别再|功能|坏了/.test(clean)) {
@@ -294,6 +308,8 @@ function createChatInput({
   async function openUserTurn(payload) {
     const input = parseTurnInput(payload);
     const media = await prepareMedia(payload,input);
+    if(!media.discussion && !media.attachment && !input.withImage && !input.code && !media.fileReply)
+      withdrawPending(input.clean);
     const route = await routeTurn(payload,input,media);
     const saved = await recordInput(input,media,route.attachmentText);
     // 用户原话写盘成功后才允许建立草稿，避免发送失败时留下幽灵技能。

@@ -288,7 +288,7 @@ function change(home,action,v={},now=new Date()) {
     const paused=action==='pause',cancel=action==='cancel';
     if(!paused && !cancel && action!=='resume') throw Error('操作无效');
     const wishes=home.state.wishes.map(w=>w.id!==p.id || w.status==='finished'?w:
-      {...w,pausedUntil:paused?plans.FOREVER:p.holdUntil||0,...(cancel?{cancelledAt:time}:{})});
+      {...w,...(action==='resume' && p.paused?{resumedAt:time}:{}),pausedUntil:paused?plans.FOREVER:p.holdUntil||0,...(cancel?{cancelledAt:time}:{})});
     return save(home,update(s,p.id,{paused,...(cancel?{stage:'cancelled'}:{})}),{wishes});
   }
   if(action==='settings') {

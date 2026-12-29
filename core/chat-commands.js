@@ -100,7 +100,10 @@ function createChatCommands(store, attachmentCharCap, workshop) {
     }
     if (!payload?.listening && !payload?.file && /^(?:(?:好[的呀啊]?|行|那|那你|你|现在|就)[，,\s]*)*(?:画吧|画一下吧|开始画吧|画给我看)[啦呀啊！!。\s]*$/.test(original)) {
       const last = fileContext.backgroundRows(store.history.messages,1)[0];
-      const subject = last?.role === 'assistant' && !last.image && drawingSubject(last.content);
+      // 本轮明确说“画吧”只满足紧邻的同意条件，撤回和其他前提仍然有效。
+      const offered=last?.role==='assistant' && !last.image && !last.drawingCancelledAt &&
+        last.content.replace(/[，,。！!；;]\s*(?:等你(?:同意|确认|点头|说开始)(?:再(?:开始|画))?|如果你同意(?:的话)?|你同意吗|可以吗|好不好)[。！？!?]*$/u,'');
+      const subject=offered && drawingSubject(offered);
       if (!subject) throw new Error('想让我画什么？可以说“画图：一只小鸟”。');
       clean = '画图：' + subject;
     }

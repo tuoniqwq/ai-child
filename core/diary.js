@@ -11,12 +11,16 @@ const { archiveActivityDays } = require('./historyview');
 const DEFAULT_DIARY_CFG = { enabled: true, hour: 22, minMessages: 70 };
 const MISSING_NOTE = '（这一天没有留下日记。）';
 
-// 今天（本地 0 点起）用户说了多少句
+// 仅本机的消息仍记入互动总数，不用于触发自动日记。
 function todayUserMessages(store, now = new Date()) {
   const daily = store.history.dailyUsers;
-  if (daily && daily.date === localDateKey(now) && Number.isSafeInteger(daily.count) && daily.count >= 0) return daily.count;
+  if (daily && daily.date === localDateKey(now) && Number.isSafeInteger(daily.count) && daily.count >= 0) {
+    const hidden=Number.isSafeInteger(daily.localOnly)?daily.localOnly:
+      store.history.messages.filter(m=>m?.role==='user' && m.localOnly && localDateKey(new Date(m.time))===daily.date).length;
+    return Math.max(0,daily.count-Math.max(0,hidden));
+  }
   const day = localDateKey(now);
-  return store.history.messages.filter(m => m && m.role === 'user' && localDateKey(new Date(m.time)) === day).length;
+  return store.history.messages.filter(m => m && m.role === 'user' && !m.localOnly && localDateKey(new Date(m.time)) === day).length;
 }
 
 // 现在该不该写日记：{ write: 'first' | 'update' | null, reason }

@@ -156,7 +156,7 @@ const server=http.createServer((req,res)=>{
       const reply=pixel ? (pixelReplies.length ? pixelReplies.shift() : JSON.stringify(pixelPrompts.at(-1).includes('小鸟') ? bird : pixelPlan)) :
         auditMode === 'web-cancel' && typeof lastUserText === 'string' && lastUserText.includes('你现在可以上网查一件事') ?
           '{"need":true,"query":"仅供本机验证","why":"测试"}' :
-        lastUserText==='测试询问画题' ? '我想画一只小鸟给你看。' :
+        lastUserText==='测试询问画题' ? '我想画一只小鸟给你看，等你同意再开始。' :
         lastUserText==='测试想做的事' ? '我想给你画一只三花猫。' : '本机配文';
       res.end(JSON.stringify(draw?{data:[{b64_json:fs.readFileSync(file).toString('base64')}]}:{choices:[{message:{content:reply}}]}));
     };
@@ -586,6 +586,21 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.ok(await js("!!document.querySelector('.house-photo').title && $('room-home').scrollWidth<=$('room-home').clientWidth+1"));
     await tool('互动');await press('一起读');
     await wait(()=>js("$('room-story').textContent.includes('一起读一本书')"));
+    assert.equal(calls.length,count);
+    // 已拆历史不能占掉未拆礼物的入口。连续拆到最后一份，检查持久状态。
+    const gifts=['pillow','lamp','nightlight','cup','stool','rocker'];
+    for(const id of gifts)
+      await js("window.child.workshop.room('house',"+JSON.stringify({op:'gift',id,space:'bedroom'})+")");
+    await click('#workshop-close');await click('#btn-workshop');await click('[data-room=home]');
+    await wait(()=>js("!!$('room-scene').title && !$('room-auto').disabled"));
+    await tool('礼物');
+    const countButtons=()=>js("Array.from($('house-panel').querySelectorAll('button')).filter(b=>b.textContent==='请它拆开').length");
+    await wait(async()=>await countButtons()===gifts.length);
+    for(let n=gifts.length;n>0;n--){
+      await press('请它拆开');
+      await wait(async()=>await countButtons()===n-1);
+    }
+    assert.equal(read('workshop.json').room.house.gifts.some(g=>g.state==='pending'),false);
     assert.equal(calls.length,count);
     report.house=true;server.close();return finish();
   }
