@@ -172,19 +172,27 @@
     }
     ctx.restore();headX=px;headY=floor-72;headRadius=37;
   }
+  // 闭合快于睁开，完全合眼保留至少一个近景动画帧。
+  function blinkAt(offset){
+    if(offset>=-.026 && offset<=.026)return 1;
+    const phase=clamp(offset<0?(offset+.116)/.09:(.177-offset)/.151,0,1);
+    return phase*phase*(3-2*phase);
+  }
   function draw(){
     if(!w||!h||!loaded)return;
     ctx.clearRect(0,0,w,h);dust();
-    const blink=Math.max(0,1-Math.abs(clock%4.35-2.37)*9,1-Math.abs(clock%9.4-6.02)*10);
+    const blink=small
+      ? Math.max(0,1-Math.abs(clock%4.35-2.37)*9,1-Math.abs(clock%9.4-6.02)*10)
+      : Math.max(blinkAt(clock%4.35-2.37),blinkAt(clock%9.4-6.02));
     const elapsed=clock-start;
     const speaking=!!speech && elapsed<1.65 && ['wave','show'].includes(action);
     const p={...state,time:clock,step,scarf,lookX:gazeX,lookY:gazeY,blink,
       talk:speaking?Math.abs(Math.sin(elapsed*13)*Math.cos(elapsed*4.1)):0};
     if(small){sprite(p);return;}
     const full=wide || w/h<.88;
-    const zoom=Math.min(h/(full?1850:954),w/(670+200*p.show+116*p.wave));
-    const origin=full?h*.385:h*.59;
-    headX=w*.5+zoom*(p.show*88+p.wave*43);headY=origin-zoom*225;headRadius=zoom*275;
+    const zoom=Math.min(h/(full?1850:982),w/(670+200*p.show+116*p.wave));
+    const origin=full?h*.39:h*.613;
+    headX=w*.5+zoom*(p.show*88+p.wave*43);headY=origin-zoom*255;headRadius=zoom*275;
     ctx.save();ctx.translate(headX,origin);ctx.scale(zoom,zoom);
     if(full){
       ctx.fillStyle='#69362055';ctx.beginPath();ctx.ellipse(0,807,199,25,0,0,Math.PI*2);ctx.fill();

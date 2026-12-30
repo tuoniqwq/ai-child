@@ -11,7 +11,7 @@ const character = (() => {
   const base = new Path2D(face);
   base.addPath(sprout);
   const torso = new Path2D('M880 10H1440V510L1337 514L1336 482Q1300 492 1256 484L1211 478L1201 463L1004 465L995 510H880Z');
-  const raised = new Path2D('M1073 33L1090 116Q1069 142 1050 184L1028 304L1017 361L1007 385L1015 445L1013 513H1435V0H1073Z');
+  const raised = new Path2D('M985 8V151Q1008 190 1037 222L1028 304L1017 361L1007 385L1015 445L1013 513H1435V0H985Z');
   const eyes = [
     {x:350,y:666, area:new Path2D('M265 668Q282 602 351 607Q386 609 401 653L396 692Q384 708 336 712Q289 721 267 688Z')},
     {x:572,y:660, area:new Path2D('M524 650Q539 601 578 601Q630 598 655 654L651 676Q638 707 599 706Q542 701 532 691Z')}
@@ -23,39 +23,78 @@ const character = (() => {
     if (fill){c.fillStyle=fill;c.fill(d);}
     if (edge){c.strokeStyle=edge;c.lineWidth=width;c.stroke(d);}
   }
-  // 眼白上的瞳孔只在眼睑内移动。眨眼用上下眼皮遮挡，保持瞳孔原有的圆度。
+  // 左右眼的局部坐标从内眼角指向外眼角，两边避开刘海的形状不同。
+  const socket=[
+    new Path2D('M262 658Q272 630 301 619Q328 600 363 604Q387 611 399 647L402 689Q395 711 343 717Q285 724 265 685Z'),
+    new Path2D('M520 648Q526 598 579 596Q601 598 607 609L633 615L652 644Q660 679 622 706Q593 714 547 700Q521 695 520 648Z')
+  ];
+  function gaze(c,eye,p){
+    const dx=p.lookX*7,dy=p.lookY*3;
+    if(Math.abs(dx)+Math.abs(dy)<=.7)return;
+    const {x,y,area}=eye;
+    c.save();c.clip(area);c.beginPath();c.ellipse(x,y,46,44,0,0,Math.PI*2);c.clip();
+    c.fillStyle='#ffede4';c.fillRect(x-50,y-50,100,100);
+    c.drawImage(parts,x-45,y-45,90,90,x-45+dx,y-45+dy,90,90);
+    c.restore();
+  }
+
+  function lids(c,index,amount,p){
+    const smile=p.pat;
+    const ox=index?589:334,oy=index?658:665;
+    const side=index?1:-1;
+    const mix=(open,closed)=>open+(closed-open)*amount;
+    const inner=mix(-15,10+3*smile),outer=mix(7,6-3*smile);
+    const innerX=mix(-59,-49),outerX=mix(61,53);
+    const y1=mix(-80,28-46*smile),y2=mix(-64,31-49*smile);
+    const line=new Path2D();
+    line.moveTo(innerX,inner);
+    line.bezierCurveTo(mix(-47,-24),y1,mix(66,24),y2,outerX,outer);
+    const reveal=new Path2D(line);
+    reveal.bezierCurveTo(mix(54,24),mix(56,31-49*smile),mix(-74,-24),mix(66,28-46*smile),innerX,inner);
+    reveal.closePath();
+
+    // 眼眶底色延续脸颊的渐变；沿同一条睑缘收起眼白与虹膜。
+    c.save();c.clip(socket[index]);c.translate(ox,oy);c.scale(side,1);
+    const skin=c.createLinearGradient(0,-62,0,48);
+    skin.addColorStop(0,'#fac5a4');skin.addColorStop(.28,'#ffccab');
+    skin.addColorStop(.67,'#feccab');skin.addColorStop(1,'#fec19e');
+    c.fillStyle=skin;c.fillRect(-80,-76,160,140);
+    const glow=c.createRadialGradient(-13,-7,1,-13,-7,63);
+    glow.addColorStop(0,'#ffebcc38');glow.addColorStop(1,'#ffebcf00');
+    c.fillStyle=glow;c.fillRect(-80,-76,160,140);
+    const cheek=c.createRadialGradient(0,61,0,0,61,60);
+    cheek.addColorStop(0,'#ff9162d9');cheek.addColorStop(1,'#ff985f00');
+    c.fillStyle=cheek;c.fillRect(-76,0,152,64);
+    if(amount<.992){
+      c.clip(reveal);c.scale(side,1);c.translate(-ox,-oy);
+      c.drawImage(parts,ox-76,oy-70,152,132,ox-76,oy-70,152,132);
+      gaze(c,eyes[index],p);
+    }
+    c.restore();
+
+    joint(c,ox,oy,0,1,()=>{
+      c.scale(side,1);
+      const weight=mix(11,5.4);
+      const lash=new Path2D(line);
+      lash.quadraticCurveTo(outerX+6,outer+1,outerX+11,outer-5);
+      lash.quadraticCurveTo(outerX+5,outer+weight+2,outerX-3,outer+weight*.68);
+      lash.bezierCurveTo(mix(61,25),y2+weight*1.65,mix(-41,-20),y1+weight,innerX,inner);
+      const ink=c.createLinearGradient(-55,0,65,0);
+      ink.addColorStop(0,'#9b4934');ink.addColorStop(.38,'#4c211f');
+      ink.addColorStop(.79,'#401c1e');ink.addColorStop(1,'#6d3426');
+      c.save();c.translate(0,3);stroke(c,lash,'#c0603e52');c.restore();
+      stroke(c,lash,ink);
+      c.globalAlpha*=amount;
+      stroke(c,new Path2D('M-36 36Q-11 43 10 39Q-6 45 -36 36Z'),'#cc6b4933');
+      stroke(c,new Path2D('M-27 -22Q-8 -35 14 -28Q-10 -32 -27 -22Z'),'#bc5e474d');
+    });
+  }
+
   function eyelids(c,p) {
     const closed=max(p.blink,p.pat);
-    const dx=p.lookX*9,dy=p.lookY*4;
-    for(const eye of eyes){
-      const {x,y,area}=eye;
-      c.save();c.clip(area);
-      if(Math.abs(dx)+Math.abs(dy)>.7){
-        c.save();c.beginPath();c.ellipse(x,y,47,44,0,0,Math.PI*2);c.clip();
-        c.fillStyle='#fff5ee';c.fillRect(x-50,y-50,100,100);
-        c.drawImage(parts,x-45,y-45,90,90,x-45+dx,y-45+dy,90,90);
-        c.restore();
-      }
-      if(closed>.04){
-        const tone=c.createLinearGradient(0,y-63,0,y+51);
-        tone.addColorStop(0,'#ffc09f');tone.addColorStop(.48,'#ffdbba');tone.addColorStop(1,'#ffbd9e');
-        const top=y-55+closed*72;
-        const line=new Path2D();
-        line.moveTo(x-97,y-90);line.lineTo(x+97,y-90);line.lineTo(x+93,top+12);
-        line.quadraticCurveTo(x,top-46*closed,x-94,top+12);line.closePath();
-        stroke(c,line,tone,'#552723',6);
-        if(closed>.72)c.fillRect(x-98,y-72,196,139);
-      }
-      c.restore();
-      if(closed>.72){
-        const side=x<450?-1:1;
-        joint(c,x,y,0,1,()=>{
-          c.scale(side,1);
-          const d=new Path2D(p.pat>.5?'M-40 16Q-1 -25 51 9L61 4Q48 20 32 10Q-5 -7 -40 16Z':
-            'M-40 5Q4 29 51 4L61 0Q57 8 49 13Q-3 40 -40 5Z');
-          stroke(c,d,'#52251e','#49201e',2);
-        });
-      }
+    for(const [index,eye] of eyes.entries()){
+      if(closed<=.01)gaze(c,eye,p);
+      else lids(c,index,closed,p);
     }
   }
   function head(c,p){
@@ -75,6 +114,18 @@ const character = (() => {
       stroke(c,new Path2D('M-42 1Q-3 13 43 -2Q37 45 2 47Q-28 47 -42 1Z'),'#8f3e37','#77291e',3);
       stroke(c,new Path2D('M-27 29Q-5 15 27 31Q3 60 -27 29Z'),'#ff9b85');
     });
+  }
+  // 后领在颈后，前领压住颈根。下颌阴影随头部高度与倾斜变化。
+  const neck=new Path2D('M-34 -81L-35 -24Q-36 -14 -47 -11Q-20 1 3 20Q26 2 50 -11Q36 -14 36 -25L34 -81Z');
+  function neckline(c,chin,tilt){
+    const tone=c.createLinearGradient(-8,-25,4,19);
+    tone.addColorStop(0,'#bd664a');tone.addColorStop(.46,'#f6aa7d');
+    tone.addColorStop(.77,'#ffcea2');tone.addColorStop(1,'#ffdaa9');
+    stroke(c,neck,tone,'#89472c',1.7);
+    c.save();c.clip(neck);c.translate(0,chin);c.rotate(tilt);
+    const shade=c.createLinearGradient(0,-4,0,23);
+    shade.addColorStop(0,'#833925ab');shade.addColorStop(.65,'#ab442549');shade.addColorStop(1,'#de734100');
+    c.fillStyle=shade;c.fillRect(-56,-12,112,40);c.restore();
   }
   function portrait(c,p){
     const t=p.time,breathe=sin(t*2.2);
@@ -98,11 +149,13 @@ const character = (() => {
           });
         }
       }
-      if(p.scarf)joint(c,0,-60,.025*sin(2.3*t),.434,()=>{
+      const tilt=-.055-.16*p.show-.14*p.pat+.065*p.lookX+.019*sin(t*1.32);
+      const chin=-28+p.lookY*4+6*p.pat+2*sin(2.2*t-.48);
+      neckline(c,chin,tilt);
+      if(p.scarf)joint(c,0,-69,.025*sin(2.3*t),.434,()=>{
         c.drawImage(extras,792,167,663,652,-370,-30,663,652);
       });
-      const tilt=-.055-.16*p.show-.14*p.pat+.065*p.lookX+.019*sin(t*1.32);
-      joint(c,6*p.lookX,11+p.lookY*4+6*p.pat+2*sin(2.2*t-.48),tilt,.65,()=>{
+      joint(c,6*p.lookX,chin,tilt,.65,()=>{
         c.translate(-458,-853);head(c,p);
       });
     });
