@@ -3,13 +3,26 @@ const fs = require('fs');
 const path = require('path');
 const { localDateKey } = require('./util');
 
+// 统一脚底位置和画幅，切换表情时不会让聊天内容左右跳动。
+function face(key,cn,cell,files=[cn,key],sheet='pixel-faces'){
+  const col=cell%3,row=Math.floor(cell/3);
+  const center=sheet==='pixel-child'?[235,627,1036][col]:[232,623,1017][col];
+  const pixel={sheet,x:center-140,y:[0,415,837][row],width:280,height:414};
+  return {key,cn,files,pixel};
+}
 const EXPRESSIONS = [
-  { key: 'idle', cn: '平静', files: ['平静', 'idle', 'default', 'normal'] },
-  { key: 'happy', cn: '开心', files: ['开心', '高兴', 'happy'] },
-  { key: 'sad', cn: '难过', files: ['难过', '伤心', 'sad'] },
-  { key: 'shy', cn: '害羞', files: ['害羞', 'shy'] },
-  { key: 'sleepy', cn: '困', files: ['困', 'sleepy', 'tired'] },
-  { key: 'surprised', cn: '惊讶', files: ['惊讶', '吃惊', 'surprised'] }
+  face('idle','平静',0,['平静','idle','default','normal'],'pixel-child'),
+  face('happy','开心',1,['开心','高兴','happy'],'pixel-child'),
+  face('sad','难过',0,['难过','伤心','sad']),
+  face('shy','害羞',1),
+  face('sleepy','困',8,['困','sleepy','tired'],'pixel-child'),
+  face('surprised','惊讶',2,['惊讶','吃惊','surprised']),
+  face('curious','好奇',3),
+  face('thinking','思考',4),
+  face('proud','得意',5,['得意','自豪','proud']),
+  face('angry','生气',6),
+  face('worried','担心',7),
+  face('love','捧心',8,['捧心','喜欢','love'])
 ];
 
 // 顺序即优先级：同名时优先用前面的格式（静图比动图轻，所以 gif 放最后）
@@ -38,7 +51,16 @@ function normalizePetSize(v, fallback = 160) {
 }
 
 // 心情是模型自由写的字，这里按关键词归到有限几种表情
+const EXTRA_RULES = [
+  {key:'angry',re:/生气|气鼓鼓|气死我了|气呼呼|恼火|愤怒/},
+  {key:'worried',re:/担心|紧张|忐忑|担忧|有点慌/},
+  {key:'curious',re:/好奇|想知道为什么|想弄明白/},
+  {key:'thinking',re:/思考|让我想想|我想一想|我在想|琢磨|沉思/},
+  {key:'proud',re:/得意|自豪|我做到了|我成功了|我厉害吧/},
+  {key:'love',re:/捧心|喜欢你|爱你|抱抱|好想你|比心|心里暖暖/}
+];
 const MOOD_RULES = [
+  ...EXTRA_RULES,
   { key: 'surprised', re: /惊|意外|没想到|震/ },
   { key: 'shy', re: /害羞|脸红|羞|不好意思/ },
   { key: 'sad', re: /难过|失落|低落|委屈|伤心|沮丧|孤单|想他|不安/ },
@@ -47,7 +69,10 @@ const MOOD_RULES = [
 ];
 
 function normalizeFeeling(value) {
-  return String(value || '').replace(/(?:不再|没有|并非|不是)不(?:开心|高兴|愉快|满足)/g,'')
+  return String(value || '')
+    .replace(/没什么好得意|不想抱抱|不想你担心|别让你担心/g,'')
+    .replace(/(?:不再|没有|没那么|并不|不太|不必|不用|不要|别|没|不|你是不是|你)(?:再|太|很|那么|有点|为我)?(?:生气|恼火|担心|紧张|担忧|好奇|得意|自豪|爱你|抱抱|思考|琢磨)/g,'')
+    .replace(/(?:不再|没有|并非|不是)不(?:开心|高兴|愉快|满足)/g,'')
     .replace(/(?:不再|没有|没那么|并不|不太|不)(?:喜欢|想睡|想哭|疲惫|脸红|难过|伤心|失落|不安|困|累|疲倦|惊讶|害羞)/g,'')
     .replace(/(?:并不|不太|不)(?:开心|高兴|愉快|满足)/g,'失落');
 }
@@ -61,8 +86,9 @@ function expressionForMood(mood) {
 
 // 一句回复里的情绪 → 表情（让它"说到哪变到哪"）
 // 返回 null 表示这句话没有明显情绪，保持当前表情不变
-// 顺序即优先级：惊讶 > 害羞 > 难过 > 困 > 开心（一句话里同时出现时，取更强烈的）
+// 优先匹配具体情绪，再看泛用语气词（例如“嘿嘿，我做到了”）。
 const TEXT_RULES = [
+  ...EXTRA_RULES,
   { key: 'surprised', re: /惊|居然|没想到|天哪|天啊|真的假的|欸\?|咦/ },
   { key: 'shy', re: /害羞|脸红|不好意思|别这样|羞/ },
   { key: 'sad', re: /难过|伤心|失落|委屈|想哭|呜呜|孤单|不开心/ },
@@ -79,21 +105,23 @@ const TOKEN_MAP = {
   shy: 'shy', embarrassed: 'shy', 害羞: 'shy',
   surprised: 'surprised', surprise: 'surprised', shocked: 'surprised', 惊讶: 'surprised',
   sleepy: 'sleepy', tired: 'sleepy', 困: 'sleepy', 疲惫: 'sleepy',
+  ...Object.fromEntries(EXPRESSIONS.filter(e=>EXTRA_RULES.some(r=>r.key===e.key)).flatMap(e=>e.files.map(name=>[name,e.key]))),
   neutral: null, calm: null, 平静: null, 中性: null
 };
 
 // 长词优先匹配：按对象键序扫，"unhappy" 会先命中 "happy" → 判成开心（老 bug）
-const TOKEN_RULES = Object.entries(TOKEN_MAP).sort((a, b) => b[0].length - a[0].length);
+const TOKEN_RULES = Object.entries(TOKEN_MAP).sort((a, b) => b[0].length - a[0].length)
+  .map(([word,key])=>[new RegExp(/^[a-z]/.test(word)?'\\b'+word+'\\b':word),key]);
 
 function expressionFromToken(text) {
   // 先把空白归一、弯引号变直引号：模型常回 "is  not happy" / "isn’t happy"，
   // 不归一的话前者匹配不到 "not happy"，后者匹配不到 "isn't happy"，都会判成开心
   const raw = normalizeFeeling(text).replace(/失落/g,'sad').toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, ' ')
-    .replace(/\b(?:not|isn't|wasn't) (?:shy|sleepy|tired|surprised|surprise|shocked|embarrassed|sad|unhappy)\b/g,'').trim();
+    .replace(/\b(?:not|isn't|wasn't) (?:shy|sleepy|tired|surprised|surprise|shocked|embarrassed|sad|unhappy|angry|worried|love|curious|thinking|proud)\b/g,'').trim();
   if (!raw) return null;
   // 模型可能多回一点（"happy." 或 "情绪是 happy"），按词扫描而不是全等
-  for (const [word, key] of TOKEN_RULES) {
-    if (raw.includes(word)) return key;
+  for (const [pattern, key] of TOKEN_RULES) {
+    if (pattern.test(raw)) return key;
   }
   return null;
 }

@@ -582,3 +582,10 @@ footer {
 #history-list .msg { flex-shrink: 0; }
 #history-status { margin: 4px 0; color: #a9b1d6; }
 .image-modal { z-index: 12; }
+
+#avatar-gallery {margin:8px 0 12px}
+#avatar-gallery summary {font-size:13px;color:#f2c98a;cursor:pointer}
+#avatar-faces {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:10px}
+#avatar-faces figure {background:#282b3f;border-radius:9px;padding:7px 2px 5px;text-align:center;font-size:12px}
+#avatar-faces img {width:100%;height:80px;object-fit:contain}
+#avatar-faces figcaption {margin-top:3px;color:#e6ddcd}

@@ -52,6 +52,7 @@ contextBridge.exposeInMainWorld('child', {
   petDrag: (phase, screenX, screenY) => ipcRenderer.invoke('pet-drag', { phase, screenX, screenY }),
   petMenu: () => ipcRenderer.invoke('pet-menu'),
   petNoteAction: (action, id) => ipcRenderer.invoke('pet-note-action', action, id),
+  onAvatarChanged: cb => ipcRenderer.on('child-avatar-changed',()=>cb()),
   onPetNote: (cb) => ipcRenderer.on('child-pet-note', (_e, note) => cb(note)),
   onPetArt: cb => ipcRenderer.on('child-pet-art',(_e,src)=>cb(src)),
   onPaperFocus: (cb) => ipcRenderer.on('child-paper-focus', (_e, note) => cb(note)),

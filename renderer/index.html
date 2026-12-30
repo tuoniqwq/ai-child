@@ -223,7 +223,7 @@
   </div>
 
   <div id="avatar-panel" class="avatar-panel right hidden">
-    <img id="avatar-img" alt="她的样子" draggable="false">
+    <img id="avatar-img" alt="孩子的样子" draggable="false">
   </div>
 
   <div class="chat-viewport">
@@ -643,6 +643,13 @@
       <details class="group">
         <summary>形象与桌面小人</summary>
       <div class="field-row">
+        <label for="set-avatar-style">形象</label>
+        <select id="set-avatar-style">
+          <option value="pixel">小屋像素小人</option>
+          <option value="auto">优先用自定义图</option>
+        </select>
+      </div>
+      <div class="field-row">
         <label>在聊天窗里显示</label>
         <input type="checkbox" id="set-avatar">
       </div>
@@ -686,7 +693,11 @@
       <div class="field-row">
         <button id="btn-refresh-avatar" class="mini">重新加载形象</button>
       </div>
-      <p class="hint">换成你自己的图：把 6 张透明背景图放进 data\形象\，文件名用 平静/开心/难过/害羞/困/惊讶（英文 idle/happy/sad/shy/sleepy/surprised 也认），png / webp / jpg / <b>gif 动图</b>都行。同名时优先用 png。放好后点上面的按钮，不用重启</p>
+      <details id="avatar-gallery">
+        <summary>查看当前表情</summary>
+        <div id="avatar-faces"></div>
+      </details>
+      <p class="hint">保存后，聊天头像和桌面小人会一起切换。选「优先用自定义图」时，把图片放入 data\形象\，按上面表情名命名。支持 PNG、WebP、JPG 和 GIF，缺少的表情用像素图补上。</p>
 
       </details>
 

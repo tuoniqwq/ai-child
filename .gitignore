@@ -43,6 +43,7 @@
 /assets/*
 !/assets/pixel-room.png
 !/assets/pixel-child.png
+!/assets/pixel-faces.png
 !/assets/icon.png
 !/assets/tray.png
 !/assets/character/

@@ -330,13 +330,13 @@ function deliverReminder(r) {
 function notifyNote(text) { pushTextOrQueue('⚠ ' + text, 'AI 孩子'); }
 
 // 让模型只回一个词，方便解析
-const EXPR_PROMPT = '读下面这句话，判断说话者的情绪。只回一个英文单词（不要标点、不要解释）：happy / sad / shy / surprised / sleepy / neutral\n\n句子：';
+const EXPR_PROMPT = '读下面这句话，判断说话者的情绪。只回一个英文单词（不要标点、不要解释）：happy / sad / shy / surprised / sleepy / curious / thinking / proud / angry / worried / love / neutral\n\n句子：';
 
 let exprSeq = 0; // 连发多条时，丢弃过期的判断结果
 
-function emitExpression(key) {
+function emitExpression(key, duration=8000) {
   if (!key) return;
-  const payload = { expression: key, until: Date.now() + 8000 };
+  const payload = { expression: key, until: Date.now() + duration };
   for (const w of [win, petWin]) {
     if (w && !w.isDestroyed()) w.webContents.send('child-expression', payload);
   }
@@ -515,18 +515,20 @@ function startBackupLoop(store) {
 // ============ 形象素材（模块级：构建 + 缓存 + 签名） ============
 
 const AVATAR_MAX_BYTES = 8 * 1024 * 1024; // 用户单张图超过 8MB 就不解码，回退内置图（防一次性吃几十 MB 内存）
-const BUILTIN_AVATARS = path.join(__dirname, 'assets', 'character');
+const BUILTIN_AVATARS = path.join(__dirname, 'assets');
+const sheetFor = expr => path.join(BUILTIN_AVATARS, expr.pixel.sheet + '.png');
 let avatarCache = { sig: '', result: null };
 
-// 每个表情实际用哪个文件：用户自己的图优先，超过体积上限就退回内置占位图
+// 选择像素形象时完全跳过用户图片。旧设置沿用自定义图优先。
 function avatarPicks() {
   return EXPRESSIONS.map(expr => {
-    const userFile = findUserImage(store.dir, expr);
-    return { expr, file:userFile || path.join(BUILTIN_AVATARS, expr.key + '.png'), fromUser:!!userFile };
+    const userFile = store.settings.avatar?.style==='pixel' ? null : findUserImage(store.dir, expr);
+    return { expr, file:userFile || sheetFor(expr), fromUser:!!userFile };
   });
 }
 
-function avatarAsset(file, cn, fromUser) {
+function avatarAsset(file, expr, fromUser, sheets) {
+  const {cn,pixel}=expr;
   let bytes;
   if (fromUser) {
     const fd = fs.openSync(file, 'r');
@@ -544,7 +546,16 @@ function avatarAsset(file, cn, fromUser) {
   if (bytes && ANIMATED_EXTS.includes(ext)) {
     return { dataUrl:'data:image/gif;base64,' + bytes.toString('base64'), cn, fromUser, animated:true };
   }
-  let img = bytes ? nativeImage.createFromBuffer(bytes) : nativeImage.createFromPath(file);
+  let img;
+  if(fromUser) img=nativeImage.createFromBuffer(bytes);
+  else {
+    // 一次构建只解码两张图集。只缓存取出的表情，不长期持有整张图集。
+    if(!sheets.has(file))sheets.set(file,nativeImage.createFromPath(file));
+    const sheet=sheets.get(file);
+    const {x,y,width,height}=pixel;
+    if(sheet.isEmpty() || sheet.getSize().width<x+width || sheet.getSize().height<y+height)throw Error('像素图集尺寸不符');
+    img=sheet.crop({x,y,width,height});
+  }
   if (img.isEmpty()) throw new Error('形象图片解码失败');
   if (img.getSize().height > 480) img = img.resize({ height:480, quality:'best' });
   return { dataUrl:'data:image/png;base64,' + img.toPNG().toString('base64'), cn, fromUser };
@@ -552,8 +563,8 @@ function avatarAsset(file, cn, fromUser) {
 
 // 缓存签名：任何一个文件变了就重建
 function avatarSig(picks) {
-  return picks.map(p => {
-    try { const st = fs.statSync(p.file); return p.file + ':' + st.mtimeMs + ':' + st.size; } catch (e) { return p.file + ':missing'; }
+  return [...new Set(picks.map(p=>p.file))].map(file => {
+    try { const st = fs.statSync(file); return file + ':' + st.mtimeMs + ':' + st.size; } catch (e) { return file + ':missing'; }
   }).join('|');
 }
 
@@ -565,15 +576,16 @@ function buildAvatarAssets() {
   if (avatarCache.sig === sig && avatarCache.result) return avatarCache.result;
 
   const out = {};
+  const sheets=new Map();
   let fromUser = 0;
   for (const { expr, file, fromUser: fromUserFlag } of picks) {
     try {
-      out[expr.key] = avatarAsset(file, expr.cn, fromUserFlag);
+      out[expr.key] = avatarAsset(file, expr, fromUserFlag, sheets);
       if (fromUserFlag) fromUser++;
     } catch (err) {
       if (!fromUserFlag) continue;
       console.log('[形象] ' + path.basename(file) + ' 暂用内置图：' + err.message);
-      try { out[expr.key] = avatarAsset(path.join(BUILTIN_AVATARS, expr.key + '.png'), expr.cn, false); }
+      try { out[expr.key] = avatarAsset(sheetFor(expr), expr, false, sheets); }
       catch { /* 当前表情缺少可用素材。 */ }
     }
   }
@@ -843,7 +855,7 @@ function registerDiaryIPC() {
 
 // 形象：素材、状态、摸头
 function registerAvatarIPC() {
-  // 形象素材：优先用户自己的图（data\形象\），没有就用内置占位图；统一缩到 480 高再发
+  // 自定义素材不可用时，回退到同表情的内置像素图。
   // 结果按“文件路径 + 修改时间 + 大小”缓存：图没变就不重复找文件、不重复编码
   handleIPC('avatar-assets', () => buildAvatarAssets());
 
@@ -874,7 +886,9 @@ function registerAvatarIPC() {
         store.addEvent('pat', '摸了摸头');
       });
     }
-    return { ok: true, allowed: plan.allowed, add: plan.add, intimacy: store.emotion.intimacy, line: patLine(), expression: expressionForMood(innerLife.current(store)) };
+    const line=patLine();
+    emitExpression(/困/.test(line)?'sleepy':/别、|眯起/.test(line)?'shy':'love',2500);
+    return { ok: true, allowed: plan.allowed, add: plan.add, intimacy: store.emotion.intimacy, line, expression: expressionForMood(innerLife.current(store)) };
   });
 }
 
@@ -1143,6 +1157,9 @@ function applySettings(incoming, settings, web) {
   if (!store.settings.pet.enabled && petState.prevPet) closePet(false);
   if (store.settings.pet.enabled && petState.prevPet && petState.petSizeChanged) resizePetWindow(petState.wantedPetSize, false);
   if (store.settings.pet.enabled) syncPetNote();
+  if(previous.avatar?.style!==store.settings.avatar.style && petWin && !petWin.isDestroyed()){
+    petWin.webContents.send('child-avatar-changed');
+  }
 
   // 常驻开关热切换：动态创建/销毁托盘
   if (store.settings.lowMemory && !previous.lowMemory) trimChatCaches();

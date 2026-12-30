@@ -762,6 +762,7 @@ $('set-web-provider').addEventListener('change', () => updateSearchKeyField(sett
 
 function fillAvatarForm(s) {
   $('set-avatar').checked = !!(s.avatar && s.avatar.enabled);
+  $('set-avatar-style').value = s.avatar?.style==='pixel'?'pixel':'auto';
   $('set-avatar-side').value = (s.avatar && s.avatar.side) || 'right';
   $('set-avatar-size').value = String((s.avatar && s.avatar.size) || 160);
   $('set-avatar-expr').value = (s.avatar && s.avatar.expressionMode) || 'keyword';
@@ -1068,6 +1069,7 @@ function renderAvatar(st) {
   // 同一个 dataUrl 不要重复赋值：重设 src 会触发"更新图像数据"，浏览器重新解码，
   // GIF 会从头播放。桌面小人（pet.js 的 show）一直有这道判等，两处口径要一致。
   if (img.getAttribute('src') !== item.dataUrl) img.src = item.dataUrl;
+  img.alt='孩子的样子 · '+item.cn;
   const h = (state.size || 160) + 'px';
   if (img.style.height !== h) img.style.height = h;
   panel.classList.remove('hidden');
@@ -1075,20 +1077,36 @@ function renderAvatar(st) {
   panel.classList.toggle('right', state.side !== 'left');
 }
 
+function showAvatarFaces(){
+  const gallery=$('avatar-gallery'),grid=$('avatar-faces');
+  grid.replaceChildren();
+  if(!gallery.open)return;
+  for(const [key,item] of Object.entries(avatarImgs)){
+    const card=document.createElement('figure'),img=document.createElement('img'),caption=document.createElement('figcaption');
+    img.alt='';img.src=item.dataUrl;caption.textContent=item.cn;
+    card.title=key+(item.fromUser?' · 自定义':' · 内置');
+    card.append(img,caption);grid.append(card);
+  }
+}
+$('avatar-gallery').addEventListener('toggle',showAvatarFaces);
+let avatarRequest=0;
 async function refreshAvatar(force) {
+  const turn=++avatarRequest;
   try {
     const st = await window.child.avatarState();
-    // 素材只在文件真的变了（或点了"重新加载形象"）时才重新拉：主进程的缓存只省解码，
-    // 六张图的 dataUrl 合计 8.24MB，每次都要过一遍 IPC
+    if(turn!==avatarRequest)return;
+    // 只在素材变动或主动刷新时传输整组图片。
     if (force || !Object.keys(avatarImgs).length || !st.assetsSig || st.assetsSig !== avatarSig) {
       const r = await window.child.avatarAssets();
+      if(turn!==avatarRequest)return;
       avatarImgs = r.expressions || {};
+      showAvatarFaces();
       avatarSig = r.sig || st.assetsSig || '';
       lastAvatarCount = { total: Object.keys(avatarImgs).length, user: r.userCount || 0 };
     }
     renderAvatar(st);
   } catch (e) {
-    $('avatar-panel').classList.add('hidden');
+    if(turn===avatarRequest)$('avatar-panel').classList.add('hidden');
   }
 }
 
@@ -1634,7 +1652,7 @@ $('banner-link').addEventListener('click', (e) => {
 $('btn-refresh-avatar').addEventListener('click', async () => {
   await refreshAvatar(true);
   const c = lastAvatarCount || { total: 0, user: 0 };
-  addBubble('note', c.total ? `形象已重新加载：共 ${c.total} 张，其中你自己的图 ${c.user} 张` : '没读到任何形象图，先用内置占位');
+  addBubble('note', c.total ? `形象已重新加载：共 ${c.total} 张，其中你自己的图 ${c.user} 张` : '没读到形象图，请检查安装文件');
 });
 
 async function addReadDir(autonomous) {
@@ -1754,7 +1772,7 @@ function collectSettings() {
       mirror: $('set-backup-mirror').checked
     },
     voice: { enabled: $('set-voice').checked, rate: Number($('set-voice-rate').value) || 1.05 },
-    avatar: { enabled: $('set-avatar').checked, side: $('set-avatar-side').value, size: Number($('set-avatar-size').value), expressionMode: $('set-avatar-expr').value },
+    avatar: { enabled: $('set-avatar').checked, style: $('set-avatar-style').value, side: $('set-avatar-side').value, size: Number($('set-avatar-size').value), expressionMode: $('set-avatar-expr').value },
     pet: {
       ...($('set-pet').checked !== petBaseline.enabled ? { enabled:$('set-pet').checked } : {}),
       ...($('set-pet-size').value !== petBaseline.size ? { size:Number($('set-pet-size').value) } : {})

@@ -159,6 +159,7 @@ function createSettings(store, recipients, petPosition) {
     const a = inc.avatar || {};
     store.settings.avatar = {
       enabled: a.enabled !== false,
+      style: (a.style ?? store.settings.avatar?.style)==='pixel'?'pixel':'auto',
       side: a.side === 'left' ? 'left' : 'right',
       size: AVATAR_SIZES.includes(Number(a.size)) ? Number(a.size) : 160,
       expressionMode: a.expressionMode === 'api' ? 'api' : 'keyword'

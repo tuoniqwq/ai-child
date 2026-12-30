@@ -302,6 +302,9 @@ server.listen(0,'127.0.0.1',async()=>{try {
   if (auditMode === 'pet-note') {
     settings.image.autonomous = false;
     settings.pet = { enabled:true, size:160 };
+    settings.avatar = {enabled:true,style:'pixel',expressionMode:'keyword'};
+    fs.mkdirSync(path.join(data,'形象'),{recursive:true});
+    fs.copyFileSync(path.join(pkg,'assets/tray.png'),path.join(data,'形象','平静.png'));
     save('workshop.json',{ plant:null,wishes:[],editions:[],topics:[
       { id:'fixture-topic', text:'下次一起认燕子', proactive:true,done:false,offered:false,created:now.toISOString() }
     ] });
@@ -2578,6 +2581,29 @@ server.listen(0,'127.0.0.1',async()=>{try {
   if (auditMode === 'pet-note') {
     const pet = await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('pet.html')&&!i.webContents.isLoading()));
     const petJs = code => pet.webContents.executeJavaScript(code);
+    await wait(async()=>await petJs("pet.naturalWidth===280") && js("$('avatar-img').naturalWidth===280"));
+    await js("$('avatar-gallery').open=true;true");
+    await wait(()=>js("document.querySelectorAll('#avatar-faces img').length===12 && Array.from(document.querySelectorAll('#avatar-faces img')).every(i=>i.naturalWidth===280 && i.naturalHeight===414)"));
+    assert.equal(await js("new Set(Object.values(avatarImgs).map(i=>i.dataUrl)).size"),12);
+    assert.equal(await js("avatarImgs.idle.fromUser"),false);
+    for(const key of ['curious','thinking','proud','angry','worried','love']){
+      for(const view of [w,pet])view.webContents.send('child-expression',{expression:key,until:ActualDate.now()+1200});
+      await wait(async()=>await js("$('avatar-img').src===avatarImgs."+key+".dataUrl") && await petJs("pet.src===images."+key+".dataUrl"));
+    }
+    await wait(async()=>await js("!exprOverride") && await petJs("!exprOverride"));
+    await js("$('avatar-img').click();true");
+    await wait(async()=>await js("['sleepy','shy','love'].includes(exprOverride)") && await petJs("!!exprOverride"));
+    assert.equal(await js("exprOverride"),await petJs("exprOverride"));
+    await js("$('avatar-gallery').open=false;true");
+    assert.equal(calls.length,0);
+    for(const style of ['auto','pixel']){
+      await js("document.getElementById('set-avatar-style').value='"+style+"';window.child.saveSettings(collectSettings()).then(()=>refreshAvatar())");
+      const user=style==='auto';
+      await wait(async()=>await petJs("images.idle.fromUser")==user && await js("avatarImgs.idle.fromUser")==user);
+      assert.equal(read('settings.json').avatar.style,style);
+    }
+    assert.deepEqual(fs.readFileSync(path.join(data,'形象','平静.png')),fs.readFileSync(path.join(pkg,'assets/tray.png')));
+    report.pixelAvatars=true;
     await js('window.child.proactiveNow()');
     assert.equal(calls.length,1);
     assert.match(lastUserText,/下次一起认燕子/);

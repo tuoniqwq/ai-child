@@ -47,14 +47,17 @@ let exprOverride = null; // 按回复内容临时切换的表情
 let exprTimer = null;
 let assetsSig = '';      // 素材签名：换了新图才重新拉
 
+let assetRequest=0;
 async function loadAssets() {
+  const turn=++assetRequest;
   try {
     const r = await window.child.avatarAssets();
-    images = r.expressions || {};
     const st = await window.child.avatarState();
+    if(turn!==assetRequest)return;
+    images = r.expressions || {};
     assetsSig = r.sig || st.assetsSig || '';
     showPaper(st.petNote);
-    show(st.expression);
+    show(exprOverride || st.expression);
   } catch (e) {
     // 拿不到素材就空着，不弹错误打扰人
   }
@@ -64,6 +67,7 @@ function show(expr) {
   delete pet.dataset.pose;
   current = expr || 'idle';
   const item = images[current] || images.idle;
+  if(item)pet.alt=item.cn;
   if (item && pet.getAttribute('src') !== item.dataUrl) pet.setAttribute('src', item.dataUrl);
   // 拖动中只换图，不弹跳：此时弹一下会盖掉 .dragging 的 animation:none，看着像"在手里自己放大"
   if (pet.classList.contains('dragging')) return;
@@ -127,7 +131,7 @@ pet.addEventListener('pointerup', async (e) => {
   if (moved) return; // 拖过就不算点
   try {
     const r = await window.child.pat();
-    show(r.expression || current);
+    if(!exprOverride)show(r.expression || current);
     if (r.line) pet.title = r.line;
   } catch (err) { /* 摸头失败不打扰 */ }
 });
@@ -157,7 +161,7 @@ window.child.onExpression((p) => {
   const ms = Math.max(800, Math.min(20000, (p.until || 0) - Date.now()));
   exprTimer = setTimeout(() => {
     exprOverride = null;
-    window.child.avatarState().then(st => { if (st.expression) show(st.expression); }).catch(() => {});
+    window.child.avatarState().then(st => { if (!exprOverride && st.expression) show(st.expression); }).catch(() => {});
   }, ms);
 });
 
@@ -179,4 +183,5 @@ setInterval(async () => {
 
 pet.addEventListener('animationend',()=>{delete pet.dataset.pose;});
 pet.addEventListener('pointerdown',()=>{delete pet.dataset.pose;});
+window.child.onAvatarChanged(loadAssets);
 loadAssets();
