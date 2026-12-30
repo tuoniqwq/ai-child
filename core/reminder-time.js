@@ -15,8 +15,14 @@ const relative = new RegExp(interval.source+'(?:之|以)?后');
 const classifier=/^(?:个|人|辆|张|只|件|份|次|趟|家|位|杯|瓶|本|组|名|天后|小时|公里|千米|千克|公斤|分之)/;
 const absolute = /^(今天|明天|后天|今晚|明晚|明早|今早)?(凌晨|早上|上午|中午|下午|傍晚|晚上)?([\d零一二两三四五六七八九十]{1,3})(?:[:：](\d{2})|[点时](?:钟|(半|[一三]刻|[\d零一二两三四五六七八九十]{1,3}分?))?)/;
 // 先读完整数字，再看量词。避免正则回退，把“三十个人”只吃掉一个“三”。
+// “8:30分开会”里的分是单位，“8:30分享照片”里的分属于事项。
+const startsWithFen=/^分(?:享|析|类|配|手|割|发|组|辨|装|拣|批|摊|散|解|别|工|段|期|开(?!会|车|始|门|窗|灯|机|庭|工|店|饭|学))/;
 function readClock(q) {
   const m=absolute.exec(q);
+  if(m?.[4]) {
+    const rest=q.slice(m[0].length);
+    if(/^分(?!之|钟)/.test(rest) && !startsWithFen.test(rest)) m[0]+='分';
+  }
   if(!m || !m[5] || m[5].endsWith('刻')) return m;
   const tail=q.slice(m[0].length);
   // “八点半小时后”与“八点半”同一时刻，保留后面的完整事项。
@@ -58,7 +64,7 @@ function changedMind(q) {
   if(!/(?:提醒(?:一下)?我|叫我|喊我)/.test(q)) return false;
   const line=plainEnding(q.replace(/\s+(?=(?:那就|还是)?(?:先|暂时|现在)?(?:别|不))/gu,'，'));
   if(/[，,。；;！!](?:那就|还是)?(?:先|暂时|现在)?(?:别|不|不用|不要)(?:再)?(?:设(?:置)?|提醒|加待办)(?:我)?(?:了|吧|啦)*$/u.test(line)) return true;
-  const edit=/[，,。；;！!](?:算了|不对|说错了|改(?:成|为|到)|换(?:成|到)|还是改|不用了|取消吧|别(?:再)?(?:设|提醒)|不(?:用|要)(?:再)?(?:设|提醒))|算了(?:别设了|不设了)?$|(?:改成|改到|改为)(?=(?:明天|后天|早上|晚上|上午|下午)?[\d零一二两三四五六七八九十]+[点时:：])/u.exec(line);
+  const edit=/[，,。；;！!](?:(?:哦|噢|啊|哎)?不(?:是|对)?(?=[，,。；;！!]|$)|算了|不对|说错了|改(?:成|为|到)|换(?:成|到)|还是改|不用了|取消吧|别(?:再)?(?:设|提醒)|不(?:用|要)(?:再)?(?:设|提醒))|算了(?:别设了|不设了)?$|(?:改成|改到|改为)(?=(?:明天|后天|早上|晚上|上午|下午)?[\d零一二两三四五六七八九十]+[点时:：])/u.exec(line);
   if(!edit) return false;
   const head=line.slice(0,edit.index);
   return /提醒(?:一下)?我|叫我|喊我/.test(head) && /[点时]|[:：]\d{2}|分钟|秒后|天后/.test(head);
@@ -161,7 +167,8 @@ function scheduleClauses(parsed,what,prefix,now,pending) {
 }
 
 function timedItem(parsed,what,now,pending,targetDate) {
-  if (!what || what.length>100 || /提醒我|再叫我|每[日月年]|^(?:半(?!杯|瓶|份|张|碗)|过|后|之前|左右|钟|分|到(?=[\d零一二两三四五六七八九十]|$)|[:：])|(?:吗|么)$/.test(what)) return null;
+  if (!what || what.length>100 || /提醒我|再叫我|每[日月年]|^(?:半(?!杯|瓶|份|张|碗)|过|后|之前|左右|钟|到(?=[\d零一二两三四五六七八九十]|$)|[:：])|(?:吗|么)$/.test(what)) return null;
+  if(what.startsWith('分') && !startsWithFen.test(what)) return null;
   if(/^\d/.test(what) && !classifier.test(what.replace(/^\d+/,''))) return null;
   const same=pending && what===pending.text;
   const scheduled=scheduleTimes(parsed,what,now,same ? pending.targetDate : targetDate);
@@ -232,11 +239,12 @@ function scheduleAt(rel,abs,what,now,targetDate) {
     const minute=({'半':30,'一刻':15,'三刻':45})[part] ?? number(mm||part?.replace(/分$/,'')||'0');
     const invalid={error:'提醒没有保存，请核对时段和时间，比如“明天上午九点”。'};
     if (!(hour>=0 && hour<24 && minute>=0 && minute<60)) return invalid;
+    if (hour===0 && /下午|晚上|傍晚/.test(period)) return invalid;
     if (period==='中午') {
       if (hour===1 || hour===2) hour+=12;
       if (hour<11 || hour>14) return invalid;
     } else if (/下午|晚上|傍晚/.test(period) && hour<12) hour+=12;
-    if (period==='晚上' && hour===12) return invalid;
+    if (/晚上|傍晚/.test(period) && hour<16) return invalid;
     if (period==='凌晨' && hour===12) hour=0;
     if (/凌晨|早上|上午/.test(period) && hour>11) return invalid;
     if (!day && targetDate) {

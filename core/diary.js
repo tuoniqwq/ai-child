@@ -3,9 +3,9 @@
 //          夜里已经有日记但后来又聊了 10 句以上，补记一次。
 const fs = require('fs');
 const path = require('path');
-const { Brain } = require('./brain');
+const { decision } = require('./model-decision');
 const { buildDiaryPrompt } = require('./prompt');
-const { localDateKey } = require('./util');
+const { localDateKey, validCalendarDay } = require('./util');
 const { archiveActivityDays } = require('./historyview');
 
 const DEFAULT_DIARY_CFG = { enabled: true, hour: 22, minMessages: 70 };
@@ -17,10 +17,13 @@ function todayUserMessages(store, now = new Date()) {
   if (daily && daily.date === localDateKey(now) && Number.isSafeInteger(daily.count) && daily.count >= 0) {
     const hidden=Number.isSafeInteger(daily.localOnly)?daily.localOnly:
       store.history.messages.filter(m=>m?.role==='user' && m.localOnly && localDateKey(new Date(m.time))===daily.date).length;
-    return Math.max(0,daily.count-Math.max(0,hidden));
+    // 计数包含已归档的聊天。只扣除能确认仍在未来的可见消息。
+    const future=store.history.messages.filter(m=>m?.role==='user' && !m.localOnly &&
+      Date.parse(m.time)>+now && localDateKey(new Date(m.time))===daily.date).length;
+    return Math.max(0,daily.count-Math.max(0,hidden)-future);
   }
   const day = localDateKey(now);
-  return store.history.messages.filter(m => m && m.role === 'user' && !m.localOnly && localDateKey(new Date(m.time)) === day).length;
+  return store.history.messages.filter(m => m && m.role === 'user' && !m.localOnly && Date.parse(m.time)<=+now && localDateKey(new Date(m.time)) === day).length;
 }
 
 // 现在该不该写日记：{ write: 'first' | 'update' | null, reason }
@@ -39,6 +42,7 @@ function diaryPlan(store, now = new Date()) {
     if (count >= Number(cfg.minMessages)) return { write: 'first', reason: '今天聊得够多，先记下来' };
     return { write: null, reason: '还没到点，也还没聊够' };
   }
+  if (Date.parse(entry.time)>+now) return {write:null,reason:'已有稍后写下的日记，暂不补记'};
   const newSince = count - (entry.messageCount || 0);
   if (lateEnough && newSince >= 10) return { write: 'update', reason: `补记后来的 ${newSince} 句` };
   return { write: null, reason: '今天已经写过了' };
@@ -106,10 +110,10 @@ function diaryMarkdown(entries, legacyVoices = []) {
 // 规则：只在已经写过至少一篇日记之后才补；最多补最近 7 天，避免关了半年一次塞满
 function missingDiaryDays(store, now, archivedDays) {
   if (store.settings?.diary?.enabled === false || store.locked) return [];
-  const entries = (store.diary.entries || []).filter(e => e && e.date);
+  const today = localDateKey(now);
+  const entries = (store.diary.entries || []).filter(e => e?.date<=today && validCalendarDay(e.date));
   if (!entries.length) return [];
   const lastDate = entries.reduce((a, e) => (String(e.date) > a ? String(e.date) : a), '');
-  const today = localDateKey(now);
   const cursor = new Date(lastDate + 'T00:00:00');
   if (isNaN(cursor.getTime())) return [];
   const activeDays = new Set(archivedDays);
@@ -169,7 +173,8 @@ function writeDiary(store, brain, now = new Date(), log = console.log, opts = {}
 }
 
 async function generateDiary(store, brain, now, log, opts) {
-  const canContinue = () => !store.locked;
+  const diary=store.diary;
+  const canContinue = () => !store.locked && store.diary===diary;
   if (!canContinue()) return { ok: false, reason: '正在加载导入的记忆' };
   const plan = opts.force ? { write: 'first', reason: '手动写一篇' } : diaryPlan(store, now);
   if (!plan.write) return { ok: false, reason: plan.reason };
@@ -186,14 +191,14 @@ async function generateDiary(store, brain, now, log, opts) {
   if (truncated) throw new Error('日记输出未完成，原日记已保留');
   if (!canContinue()) return { ok: false, reason: '正在加载导入的记忆' };
 
-  let raw;
-  try { raw = Brain.extractJSON(reply); }
-  catch {
+  let raw = decision(reply);
+  if (!raw) {
     // 允许纯文本，损坏的结构化输出不能作为正文覆盖原日记。
-    if (/^\s*(?:```(?:json)?\s*)?(?:\{|\[\s*\{)/i.test(reply)) throw new Error('日记格式不完整，原日记已保留');
+    if (/^\s*(?:```(?:json)?\s*)?(?:\{|\[\s*\{)/i.test(reply) || /"(?:skip|content)"\s*:/.test(reply)) throw new Error('日记格式不完整，原日记已保留');
     raw = {content:reply};
   }
-  if(!opts.force && raw?.skip===true && !raw.content) {
+  if(raw?.skip===true) {
+    if(opts.force) return {ok:false,reason:'这次想留白'};
     store._withRollback(['emotion'],()=>{
       store.emotion.life={...store.emotion.life,diaryRest:{date:key,count:messageCount}};
       store.saveEmotion();
@@ -222,7 +227,8 @@ async function generateDiary(store, brain, now, log, opts) {
   const previous=renderedDay(store,key);
   store._withRollback(['diary','monologue'], () => {
     // 只更新明确标记为自动生成的篇目。旧版本无法区分来源，按手写保护。
-    if(entry.automatic && store.getDiary(key)?.automatic===true) store.upsertDiaryEntry(entry);
+    const latest=store.getDiary(key);
+    if(entry.automatic && latest?.automatic===true && !(Date.parse(latest.time)>+now)) store.upsertDiaryEntry(entry);
     else store.appendDiaryEntry(entry);
     if (innerVoice) store.addMonologue(innerVoice, key);
   });

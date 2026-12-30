@@ -5,7 +5,7 @@ const {reminisce}=require('./life-links');
 const {canUse}=require('./comfort');
 const agency=require('./agency');
 const { subjectKey, drawingStopped, mayScheduleDrawing, generatedImagePath } = require('./image');
-const { Brain } = require('./brain');
+const { decision } = require('./model-decision');
 const { buildProactivePrompt, collectCues } = require('./prompt');
 const { inQuietHours, proactiveInterval } = require('./util');
 
@@ -50,7 +50,7 @@ function proactiveText(reply) {
   const text = String(reply || '').trim();
   if (!text || silentReply(text)) return '';
   if (/^[{`\[]/.test(text) || /"wantToSpeak"\s*:/.test(text)) {
-    const result = Brain.extractJSON(text);
+    const result = decision(text);
     return result?.wantToSpeak === true && typeof result.message === 'string' ? result.message.trim() : '';
   }
   return text;

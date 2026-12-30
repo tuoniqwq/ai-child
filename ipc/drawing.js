@@ -6,7 +6,7 @@ const {
   SIZE: PIXEL_SIZE, OUTPUT_LIMIT: PIXEL_OUTPUT_LIMIT, PixelPlanError, pixelPrompt, decodePixelPlan,
   renderBitmap
 } = require('../core/pixelart');
-const { Brain } = require('../core/brain');
+const { decision } = require('../core/model-decision');
 const { inQuietHours,sharedDrawings } = require('../core/proactive');
 const { buildDrawTopicPrompt } = require('../core/prompt');
 const {inspiration}=require('../core/life-links');
@@ -435,7 +435,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
       const previous={lastDrawTry:e.lastDrawTry,lastDrawSubject:e.lastDrawSubject,
         drawAutonomous:e.drawAutonomous,drawingFailures:e.drawingFailures,
         drawFormatRetry:e.drawFormatRetry,drawRetrySource:e.drawRetrySource};
-      if(current.drawMode==='pixel' && !attempted) {
+      if(!attempted) {
         e.lastDrawTry=now.toISOString();
         e.lastDrawSubject=subject;
       }
@@ -488,23 +488,42 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     const provider = imageProvider(cfg, false);
     if (!provider) return null;
 
-    store.emotion.lastDrawTry = now.toISOString();
-    store.emotion.lastDrawSubject = subject;
-    store.saveEmotion();
     let idea = { draw: true, prompt: subject, caption: '画好啦，这是我之前想画的' + subject + '。' };
     if (!subject) {
+      let recorded=false,truncated=false;
+      function canContinue() {
+        const current=imageCfg();
+        return stillWanted() && store.settings.proactive && current.enabled && current.autonomous &&
+          current.drawMode===cfg.drawMode && !inQuietHours(store.settings.quiet) && store.emotion.lastInteraction===last;
+      }
+      // 没有可用服务时不占冷却。选题发出后，即使最后决定不画，也让这次选择生效。
+      function beforeSend() {
+        if(!canContinue()) throw Error('自主选题已取消');
+        if(recorded) return;
+        const e=store.emotion;
+        if((Date.parse(e.lastDrawTry)||0)!==(lastTry||0)) throw Error('选题已更新，本轮已取消');
+        const previous={lastDrawTry:e.lastDrawTry,lastDrawSubject:e.lastDrawSubject};
+        e.lastDrawTry=now.toISOString();
+        e.lastDrawSubject='';
+        try { store.saveEmotion(); }
+        catch(err) { Object.assign(e,previous); throw err; }
+        recorded=true;
+      }
       try {
-        const { reply } = await brain.chat([{ role: 'user', content: buildDrawTopicPrompt(store, now) }],null,{task:'pixel'});
-        idea = Brain.extractJSON(reply);
+        const { reply } = await brain.chat([{ role: 'user', content: buildDrawTopicPrompt(store, now) }],null,{
+          task:'pixel',canContinue,beforeSend,reportRequest:info=>{if(info.outputLimit) truncated=true;}
+        });
+        if(truncated || !canContinue()) return null;
+        idea = decision(reply);
       } catch (e) {
         console.log('[画图] 选题失败：' + e.message);
         return null;
       }
     }
-    if (!idea || idea.draw !== true || !String(idea.prompt || '').trim()) return null;
-    const caption = String(idea.caption || '').trim().slice(0, 40);
+    if (idea?.draw !== true || typeof idea.prompt!=='string' || !idea.prompt.trim()) return null;
+    const caption = typeof idea.caption==='string' ? idea.caption.trim().slice(0, 40) : '';
     try {
-      const drawn = await drawImage({ provider, prompt: String(idea.prompt).trim().slice(0, 200), caption, show: false, onAttempt: countAttempt });
+      const drawn = await drawImage({ provider, prompt: idea.prompt.trim().slice(0, 200), caption, show: false, onAttempt: countAttempt });
       return finish(drawn);
     } catch (e) {
       require('../core/activity-status').record(store,'自主绘画','请求失败，检查绘图服务');

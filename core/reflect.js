@@ -1,7 +1,7 @@
 // reflect.js - 反思循环：孩子定期回顾对话，自己书写自我认知、抽取记忆、调整情感
 
 const {backgroundRows} = require('./file-context');
-const { Brain } = require('./brain');
+const { decision } = require('./model-decision');
 const { reflectionExtras, buildReflectPrompt, buildSummaryPrompt, backgroundPromptBudget, fitBackgroundHistory } = require('./prompt');
 const { estimateTokens } = require('./util');
 
@@ -114,15 +114,7 @@ async function reflect(store, brain, log = console.log) {
     log('[反思] 对话或档案已更新，旧结果作废，保留反思进度');
     return null;
   }
-  // 模型偶尔会完全不给 JSON（实测"今天没什么特别的。"会让 extractJSON 直接抛错）。
-  // 这里兜住：本轮跳过，不累计失败次数——否则两次跑偏就把整个反思关掉。
-  let r = null;
-  try {
-    r = Brain.extractJSON(reply);
-  } catch (e) {
-    log('[反思] 模型没按格式回 JSON，本轮跳过：' + e.message.slice(0, 60));
-    return null;
-  }
+  const r = decision(reply);
   // 旧版允许 {} 表示没有新观察，关系分字段只用于识别旧格式，不参与打分。
   if (!r || typeof r !== 'object' || Array.isArray(r) || r.error || r.ok===false ||
       /^(error|fail|failed)$/i.test(r.status) || !(Object.keys(r).length===0 || Number.isFinite(r.intimacyDelta) ||

@@ -1,5 +1,5 @@
 // 手动搜索和主动联网共用站点授权。权限版本随本次程序运行保存，不随窗口重建。
-const { Brain } = require('../core/brain');
+const { decision } = require('../core/model-decision');
 const { inQuietHours } = require('../core/proactive');
 const { buildWebIntentPrompt, buildWebTopicPrompt } = require('../core/prompt');
 const { decrypt } = require('../core/secure');
@@ -171,7 +171,7 @@ function createWeb({ store, brain, askBox, notifyNote }) {
       const { reply } = await brain.chat([{ role: 'user', content: buildWebIntentPrompt(text) }], null,
         {task:'chat',canContinue,signal,reportRequest:info=>{if(info.outputLimit) truncated=true;}});
       if(truncated) return null;
-      intent = Brain.extractJSON(reply);
+      intent = decision(reply);
     } catch (e) {
       console.log('[联网] 判断要不要查失败：' + e.message);
     }
@@ -261,7 +261,7 @@ function createWeb({ store, brain, askBox, notifyNote }) {
     try {
       const fitBackground = budget => buildWebTopicPrompt(store, now, budget);
       const { reply } = await brain.chat([{ role:'user', content:fitBackground() }], null, { task:'proactive',canContinue, beforeSend:recordAttempt, fitBackground, deadline:Date.now()+10000,reportRequest:info=>{if(info.outputLimit)truncated=true;} });
-      idea = Brain.extractJSON(reply);
+      idea = decision(reply);
     } catch (e) {
       console.log('[联网] 选题失败：' + e.message);
       return null;

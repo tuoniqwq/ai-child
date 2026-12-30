@@ -644,6 +644,34 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.doesNotMatch(hints[0],/上次画稿/);
     assert.match(hints[2],/上次画稿格式不完整/);
     assert.doesNotMatch(hints[2],/模拟无效画稿/);
+    // 选题尚未发出不占四小时冷却。拒绝里的例子、半截答复和错误字段均不发给图片服务。
+    {
+      const st=new MemoryStore(fs.mkdtempSync(path.join(base,'topic-')));
+      const image={enabled:true,autonomous:true,drawMode:'image',maxPerDay:4,model:'mock'};
+      Object.assign(st.settings,{image,proactive:true,quiet:{enabled:false}});
+      st.emotion.lastInteraction=new Date(Date.now()-5*3600000).toISOString();
+      const plan='{"draw":true,"prompt":"小鸟"}';
+      let response='',asked=0;
+      const topic=require(path.join(pkg,'ipc/drawing')).createDrawing({store:st,workshop:new (mod('workshop').Workshop)(st),
+        brain:{chat:async(_rows,_system,opts)=>{
+          asked++;
+          if(!response) throw Error('模拟服务暂停');
+          opts.beforeSend?.();
+          if(response===plan) opts.reportRequest?.({outputLimit:true});
+          return {reply:response};
+        }},
+        recipients:{imageCfg:()=>image,imageProvider:()=>({model:'mock',baseUrl:'http://127.0.0.1:1',local:true})}});
+      await topic.tryAutonomousDraw(new Date());
+      assert.equal(asked,1);
+      assert.ok(!st.emotion.lastDrawTry);
+      for(response of ['不画，示例 '+plan,plan,'{"draw":true,"prompt":{}}','{"draw":false}']){
+        await topic.tryAutonomousDraw(new Date());
+        assert.ok(st.emotion.lastDrawTry);
+        assert.ok(!st.emotion.drawAutonomous?.count);
+        delete st.emotion.lastDrawTry;
+      }
+      assert.equal(asked,5);
+    }
     report.review162=true;server.close();return finish();
   }
   if(auditMode==='house') {

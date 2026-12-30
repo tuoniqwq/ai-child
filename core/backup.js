@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const {validCalendarDay} = require('./util');
 
 const DEFAULT_BACKUP_CFG = { enabled: true, keep: 14, everyHours: 6, mirror: true, extraDir: '' };
 const SUBDIRS = ['日记', '归档', '形象', '图片'];
@@ -17,10 +18,13 @@ function mirrorRoot(store) {
 function listIn(root, pattern = DATE) {
   try {
     return fs.readdirSync(root, { withFileTypes: true })
-      .filter(e => e.isDirectory() && pattern.test(e.name)).map(e => e.name).sort();
+      .filter(e => e.isDirectory() && pattern.test(e.name) && (pattern!==DATE || validCalendarDay(e.name))).map(e => e.name).sort();
   } catch (err) { if (err.code === 'ENOENT') return []; throw err; }
 }
-function listBackups(store) { return listIn(backupRoot(store)); }
+function listBackups(store) {
+  const root=backupRoot(store);
+  return listIn(root).filter(name=>ownsBackup(path.join(root,name)));
+}
 function statOrNull(file) {
   try { return fs.lstatSync(file); }
   catch (err) { if (err.code === 'ENOENT') return null; throw err; }
@@ -164,7 +168,7 @@ function publish(root, date, keep, fill, log, shared = false) {
 function runBackup(store, date, log = console.log, opts = {}) {
   const cfg = cfgOf(store);
   if (!cfg.enabled && !opts.beforeImport) return { ok: false, reason: '备份已关闭' };
-  if (!DATE.test(date)) return { ok: false, reason: '备份日期无效' };
+  if (!validCalendarDay(date)) return { ok: false, reason: '备份日期无效' };
   try {
     const root = opts.beforeImport ? path.join(backupRoot(store), '导入前') : backupRoot(store);
     const name = opts.beforeImport ? date + '_' + randomUUID() : date;

@@ -22,16 +22,7 @@ function pageText(value){
   if(text.length>800)throw Error('这段太长，请分成几页，每页最多 800 字');
   return text;
 }
-// 只有完整的单个对象才表示创作决定，拒绝语句中的示例不代表授权。
-function decision(reply){
-  const raw=String(reply||'').trim();
-  const fenced=/^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(raw);
-  try{
-    const value=JSON.parse(fenced?fenced[1]:raw);
-    if(value && typeof value==='object' && !Array.isArray(value))return value;
-  }catch{ /* 没有结构化决定，保持原样 */ }
-  return null;
-}
+const {decision}=require('./model-decision');
 function valid(s) {
   return s.version===1 && Number.isSafeInteger(s.rev) && Array.isArray(s.paused) && s.paused.every(k=>kinds.includes(k)) &&
     Array.isArray(s.rows) && s.rows.length<=1000 && s.rows.every(r=>r && Object.hasOwn(limits,r.kind) &&

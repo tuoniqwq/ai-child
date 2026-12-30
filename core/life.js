@@ -1,6 +1,6 @@
 const { enabled, canUse, profile, recent, lines, clean } = require('./comfort');
 const { localDateKey, localClockReading } = require('./util');
-const { Brain } = require('./brain');
+const { decision } = require('./model-decision');
 const { inQuietHours,driftPlan,looseWish } = require('./proactive');
 const growth=require('./growth');
 const inner=require('./inner-life');
@@ -122,8 +122,8 @@ async function reflectLife(s,brain,now=new Date(),stillIdle=()=>true) {
   }
   // 某一册刚被暂停，只撤销尚未提交的创作，保留这轮独处的其他决定。
   if(!stillCurrent()) return;
-  const result=Brain.extractJSON(reply);
-  if(truncated || !result || typeof result!=='object' || Array.isArray(result)) return;
+  const result=decision(reply);
+  if(truncated || !result) return;
   const changes={};
   const emptyChecks={...previous.emptyChecks};
   const night=new Date(now);
@@ -172,7 +172,7 @@ async function reflectLife(s,brain,now=new Date(),stillIdle=()=>true) {
   const next=agency.interpret(s,options,result,changes,now,new Date());
   if(changes.mood?.feeling) Object.assign(changes.mood,inner.detail(result,evidence,now));
   if(Object.keys(changes).length) patch(s,changes,now);
-  if(invitation && result.creation && desk.decision(reply) && canContinue()) {
+  if(invitation && result.creation && canContinue()) {
     try {desk.accept(s,invitation,result.creation,new Date());}
     catch {require('./activity-status').record(s,'创作间','本次创作未保存，请检查容量或磁盘');}
   }

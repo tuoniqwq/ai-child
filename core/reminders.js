@@ -1,6 +1,6 @@
 // reminders.js - 提醒：只有你说的话里出现"提醒/记得/叫我"这类词，才额外问模型解析时间
 const { parseDueDate, localClockReading } = require('./util');
-const { Brain } = require('./brain');
+const { decision } = require('./model-decision');
 const { inQuietHours } = require('./proactive');
 const { declinesNewReminder } = require('./reminder-time');
 
@@ -36,14 +36,14 @@ async function parseReminder(brain, text, now = new Date()) {
     task:'chat',reportRequest:info=>{if(info.outputLimit) truncated=true;}
   });
   if (truncated) return null;
-  let r;
-  try { r = Brain.extractJSON(reply); } catch (e) { return null; }
-  if (!r || r.isReminder !== true) return null;
-  const what = String(r.text || '').trim().slice(0, 100);
+  const r = decision(reply);
+  if (r?.isReminder !== true || typeof r.text !== 'string' || typeof r.dueAt !== 'string' ||
+      !/[T ]\d{1,2}:\d{2}/i.test(r.dueAt)) return null;
+  const what = r.text.trim().slice(0, 100);
   if (!what) return null;
   const due = parseDueDate(r.dueAt);
   if (!due) return null;
-  if (due.getTime() < now.getTime() - 60000) return null; // 过去的时间不建
+  if (due.getTime() <= now.getTime()) return null; // 过去的时间不建
   return { text: what, dueAt: due.toISOString() };
 }
 

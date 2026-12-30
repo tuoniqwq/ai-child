@@ -38,8 +38,9 @@ async function replayArtwork(store,request,nativeImage,now=new Date()) {
       if(m?.role!=='assistant' || m.localOnly || !generatedImagePath(m.image) || fromFile(m,rows[i-1]) ||
         (ref && m.image!==ref)) continue;
       const time=Date.parse(m.time);
-      if(day && (!Number.isFinite(time) || localDateKey(new Date(time))!==target ||
-          (day.startsWith('刚') && (+now-time>3600000 || +now<time)))) continue;
+      if(time>+now) continue;
+      if(day && (!Number.isFinite(time) || (day.startsWith('刚') ?
+          +now-time>3600000 : localDateKey(new Date(time))!==target))) continue;
       if(topic && !subjectKey(m.drawingSubject||m.content).includes(subjectKey(topic))) continue;
       const previous=candidates.get(m.image);
       if(!previous || time<previous.time) candidates.set(m.image,{image:m.image,time});

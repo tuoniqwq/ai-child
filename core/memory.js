@@ -726,12 +726,13 @@ class MemoryStore {
 
   // 最近 n 篇（新的在前），给提示词用；"那天我不在"的占位不参与，白白浪费字数。
   // 手动"再写一篇"会让同一天有两篇：提示词里只取当天最新那篇（存储里两篇都留着）。
-  recentDiaries(n = 3) {
+  recentDiaries(n = 3, now = new Date()) {
+    const today=localDateKey(now);
     const seen = new Set();
     const out = [];
     for (let i = this.diary.entries.length - 1; i >= 0 && out.length < n; i--) {
       const e = this.diary.entries[i];
-      if (!e || !e.date || e.placeholder || seen.has(e.date)) continue;
+      if (!e || !e.date || e.placeholder || seen.has(e.date) || e.date>today || Date.parse(e.time)>+now) continue;
       seen.add(e.date);
       out.push(e);
     }
