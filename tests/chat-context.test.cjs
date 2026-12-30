@@ -14,23 +14,59 @@ function workspace(t) {
   t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
   return new MemoryStore(folder);
 }
-test('普通、增强和主动对话都知道内置形象，短窗口里也不靠旧记忆猜长相',t=>{
+test('闲聊与主动联系不附造型，询问和紧接着追问时才取回形象',t=>{
   const s=workspace(t),now=new Date(2026,11,30,16);
   s.settings.avatar.style='pixel';
   s.settings.prompt.maxChars=1200;
   s.persona.selfNote='从前不清楚自己的样子。'.repeat(150);
   s.emotion.mood='好奇';s.emotion.moodAt=now.toISOString();
   for(const basic of [true,false]){
-    const prompt=buildSystemPrompt(s,'午饭吃过了',{now,basic});
+    for(const text of ['午饭吃过了','你觉得我穿什么好？','小鸟是什么颜色？','这张画长什么样？'])
+      assert.doesNotMatch(buildSystemPrompt(s,text,{now,basic}),/像素形象|绿芽|表情图/);
+    const prompt=buildSystemPrompt(s,'你长什么样？',{now,basic});
     assert.ok(prompt.length<=1200);
     assert.match(prompt,/棕色.*绿芽.*黄色连帽衫/);
     assert.match(prompt,/表情.*好奇.*睁着大眼睛/);
     assert.match(prompt,/蓝色小鸟/);
   }
-  assert.match(buildProactivePrompt(s,now,[]),/绿芽/);
+  assert.doesNotMatch(buildProactivePrompt(s,now,[]),/绿芽/);
+  s.history.messages=[{role:'user',content:'你长什么样？'},{role:'assistant',content:'我有一头卷发。'}];
+  assert.match(buildSystemPrompt(s,'还有呢？',{now}),/蓝色小鸟/);
+  assert.doesNotMatch(buildSystemPrompt(s,'吃饭去啦',{now}),/绿芽/);
   const p=buildSystemPrompt(s,'你长什么样，背的是什么？',{now});
   assert.match(p,/斜挎包/);assert.match(p,/小鸟/);
   assert.match(p,/半身/);
+});
+
+test('首次只存一份本地造型。换图只通知一次，重启接着记，过期的回复不能确认新形象',t=>{
+  const {AvatarHistory}=require('../core/avatar-history');
+  const s=workspace(t),now=new Date(2026,11,30,16);
+  const pixel={idle:{fromUser:false}},user={idle:{fromUser:true,dataUrl:'私人图片',file:'私人路径'}};
+  let history=s.avatarHistory=new AvatarHistory(s);
+  history.record(pixel,now);
+  history.record(pixel,now);
+  assert.equal(history.data.entries.length,1);
+  assert.equal(history.notice(),null);
+  assert.match(history.data.entries[0].summary,/绿芽/);
+  history.record(user,now);
+  const old=history.notice();
+  assert.ok(old);
+  history.record({idle:{...user.idle,dataUrl:'另一张私人图片'}},now);
+  history.delivered(old);
+  assert.ok(history.notice());
+  assert.doesNotMatch(fs.readFileSync(path.join(s.dir,'avatar-history.json'),'utf8'),/私人图片|私人路径/);
+  history=s.avatarHistory=new AvatarHistory(s);
+  assert.ok(history.notice());
+  const turnCache={avatarNotice:history.notice()};
+  assert.match(buildSystemPrompt(s,'读书去啦',{now,turnCache}),/形象刚更新/);
+  assert.ok(history.notice(),'组装请求不算送达');
+  history.delivered(turnCache.avatarNotice);
+  assert.equal(new AvatarHistory(s).notice(),null);
+  assert.match(buildSystemPrompt(s,'你上一版的头像长什么样？',{now}),/上一版形象是平静表情用自定义图/);
+  assert.match(buildSystemPrompt(s,'你最初的头像长什么样？',{now}),/最早记录的形象是蓬松/);
+  s.locked=true;
+  history.record(pixel,now);
+  assert.equal(history.data.entries.length,3);
 });
 
 test('自定义图只说明来源，关闭窗口和某个表情回退内置时分别处理',t=>{

@@ -42,7 +42,6 @@ function avatarLines(store, now, mood) {
   const face=EXPRESSIONS.find(item=>item.key===key);
   const chat=settings.enabled===true,pet=store.settings?.pet?.enabled===true;
   const pixel=settings.style==='pixel' || snapshot.fromUser===false;
-  // 追问“还有呢”“哪里是蓝色的”时也需要完整造型，不靠提问关键词猜。
   const lines=['你在小屋里的像素形象：'+PIXEL_LOOK+'。',PIXEL_DETAILS+'。造型资料不代表能看见屏幕。'];
   if(!chat && !pet) return [...lines,'聊天头像和桌面小人均已关闭。'];
   const where=[chat?'聊天头像':'',pet?'桌面小人':''].filter(Boolean).join('和');
@@ -227,4 +226,4 @@ function patLine(rnd = Math.random) {
   return PAT_LINES[Math.floor(rnd() * PAT_LINES.length) % PAT_LINES.length];
 }
 
-module.exports = { EXPRESSIONS, avatarLines, portraitSubject, PET_SIZES, PET_ASPECT, PET_SIZE_LABELS, AVATAR_SIZES, ANIMATED_EXTS, normalizePetSize, petHeight, petSizeLabel, expressionForMood, expressionForText, expressionFromToken, findUserImage, patPlan, patLine };
+module.exports = { EXPRESSIONS, PIXEL_LOOK, PIXEL_DETAILS, avatarLines, portraitSubject, PET_SIZES, PET_ASPECT, PET_SIZE_LABELS, AVATAR_SIZES, ANIMATED_EXTS, normalizePetSize, petHeight, petSizeLabel, expressionForMood, expressionForText, expressionFromToken, findUserImage, patPlan, patLine };

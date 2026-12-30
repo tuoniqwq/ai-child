@@ -65,7 +65,8 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
     const { target, artworkData } = vision;
     const stats = {kind:turnKind(turn),judgment:turn.decision?.unavailable?'判断暂不可用':
       turn.decision?.keys?'已进行智能判断':'未用统一智能判断'};
-    turn.promptCache = {};
+    turn.promptCache = {avatarNotice:!drawn && !hasAttachment && !withImage && !turn.artwork
+      ? store.avatarHistory?.notice() : null};
     const options = { task:'chat', canContinue:() => !store.locked, reportRequest:sent => fillPromptStats(stats, sent) };
     const now=new Date();
     const system = buildSystemPrompt(store, textForHistory, { now, basic:true, requestOptions:options, turnCache:turn.promptCache,
@@ -166,6 +167,15 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
     if(store.skills && !drawn && !turn.artwork && !turn.withImage && !turn.hasAttachment &&
         !turn.discussion && !turn.capabilityQuestion && !turn.userItem.localOnly && !turn.decision?.unavailable) {
       store.skills.attach(request,turn.clean,!!webSections.length);
+    }
+    // 只在真的送达且回复已保存时确认，保留技能本的原有回调。
+    const notice=turn.promptCache.avatarNotice;
+    if(notice) {
+      const fitted=request.options.onFitted;
+      request.options.onFitted=rows=>{
+        fitted?.(rows);
+        request.avatarSeen=rows[0]?.role==='system' && rows[0].content.includes(notice.line) ? notice : null;
+      };
     }
     const canContinue = request.options.canContinue;
     request.options.canContinue = () => canContinue() && scope === retryScope(context) &&

@@ -150,6 +150,7 @@ function createChat({
     job.reminder?.();
     // 本机全文已经齐备。分开发送时，窗口可能先收到“完成”，把气泡关掉后才收到正文。
     if (job.local) return {ok:true, provider,...(job.replay?{imageOnly:true}:{localText:reply})};
+    if(job.partial && request.avatarSeen) store.avatarHistory.delivered(request.avatarSeen);
     if(request.stats) request.stats.skillsUsed=!!request.skillsUsed;
     if(job.partial && request.skillsUsed && !request.stats?.outputLimit && !request.stats?.unmarkedEnd)
       store.skills?.finish(request.skills,reply);

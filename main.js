@@ -595,6 +595,7 @@ function buildAvatarAssets() {
     }
   }
   const result = { expressions: out, userCount: fromUser, sig };
+  store.avatarHistory.record(out);
   avatarCache = { sig, result, style:store.settings.avatar?.style };
   return result;
 }
@@ -1192,6 +1193,7 @@ app.whenReady().then(() => {
   const dir = dataDir();
   store = new MemoryStore(dir);
   store.avatarSnapshot=avatarSnapshot;
+  store.avatarHistory=new (require('./core/avatar-history').AvatarHistory)(store);
   workshop = new Workshop(store);
   store.skills = new (require('./core/skills').SkillBook)(store);
   workshop.onPlansChanged=()=>sendVisible('child-living-changed');

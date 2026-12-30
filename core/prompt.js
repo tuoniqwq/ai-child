@@ -1,6 +1,6 @@
 // prompt.js - 系统提示词组装：把孩子的自我认知、情感、记忆织进一条系统提示词
 const inner=require('./inner-life');
-const {avatarLines}=require('./avatar');
+const {avatarContext}=require('./avatar-history');
 const comfort = require('./comfort');
 const {capabilityLines,capabilityParts} = require('./capabilities');
 const {topicsFor,identity,conversationVoice,normalizeSpeechPreference}=require('./dialogue');
@@ -337,7 +337,7 @@ function buildSystemPrompt(store, userText, opts = {}) {
   const text=opts.clean ?? userText;
   const topics=topicsFor(text);
   const capabilities=capabilityParts(store,now,{text,topics,question:opts.question,vision:opts.vision});
-  const look=avatarLines(store,now,inner.current(store,now));
+  const look=avatarContext(store,now,text,opts.turnCache?.avatarNotice);
   const lead=[...clock,...identity(store.persona),...look,...capabilities.status];
   const fixed=[...lead,...capabilities.lines,...backgroundLines(store,{...opts,userText,now})];
 
@@ -560,7 +560,6 @@ function buildProactivePrompt(store, now = new Date(), cuesIn, requestOptions) {
     '你是那个正在成长的孩子。此刻电脑前的人没有在跟你说话，你在自己的小世界里待着。',
     '',
     clock,
-    ...avatarLines(store,now,inner.current(store,now)),
     ...capabilityLines(store,now,{proactive:true}),
     soundHint(store,now),
     '【你的状态】心情：' + inner.current(store,now,!comfort.canUse(store,'mood')),

@@ -2628,7 +2628,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await js('window.child.proactiveNow()');
     assert.equal(calls.length,1);
     assert.match(lastUserText,/下次一起认燕子/);
-    assert.match(lastUserText,/棕色卷发.*绿芽.*黄色连帽衫/);
+    assert.doesNotMatch(lastUserText,/棕色卷发|绿芽|黄色连帽衫/);
     await wait(()=>petJs("!document.getElementById('pet-note').hidden"));
     assert.equal(await petJs("document.getElementById('pet-note-text').textContent"),'本机配文');
     assert.equal(read('workshop.json').topics[0].offered,true);
@@ -2664,6 +2664,8 @@ server.listen(0,'127.0.0.1',async()=>{try {
       return lastRequest.messages[0].content;
     };
     fixtureNow+=10000;
+    assert.match(await askLook('午饭吃过了'),/形象刚更新/);
+    assert.doesNotMatch(await askLook('我去读书了'),/绿芽|形象刚更新/);
     assert.match(await askLook('你长什么样？'),/聊天半身、桌面全身/);
     await js('window.child.pat()');
     assert.match(await askLook('你现在是什么表情？'),/表情图是(困|害羞|捧心)/);
