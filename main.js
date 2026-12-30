@@ -865,6 +865,7 @@ function registerAvatarIPC() {
     const mood=innerLife.current(store);
     return {
       gestures:store.story?.pet!==false,
+      motion:store.settings.avatar?.motion || 'system',
       expression: expressionForMood(mood),
       mood,
       intimacy: store.emotion.intimacy,
@@ -1157,7 +1158,8 @@ function applySettings(incoming, settings, web) {
   if (!store.settings.pet.enabled && petState.prevPet) closePet(false);
   if (store.settings.pet.enabled && petState.prevPet && petState.petSizeChanged) resizePetWindow(petState.wantedPetSize, false);
   if (store.settings.pet.enabled) syncPetNote();
-  if(previous.avatar?.style!==store.settings.avatar.style && petWin && !petWin.isDestroyed()){
+  const avatarChanged=['style','motion'].some(key=>previous.avatar?.[key]!==store.settings.avatar[key]);
+  if(avatarChanged && petWin && !petWin.isDestroyed()){
     petWin.webContents.send('child-avatar-changed');
   }
 

@@ -762,6 +762,7 @@ $('set-web-provider').addEventListener('change', () => updateSearchKeyField(sett
 
 function fillAvatarForm(s) {
   $('set-avatar').checked = !!(s.avatar && s.avatar.enabled);
+  $('set-avatar-motion').value = s.avatar?.motion || 'system';
   $('set-avatar-style').value = s.avatar?.style==='pixel'?'pixel':'auto';
   $('set-avatar-side').value = (s.avatar && s.avatar.side) || 'right';
   $('set-avatar-size').value = String((s.avatar && s.avatar.size) || 160);
@@ -1052,6 +1053,7 @@ $('provider-list').addEventListener('change', (e) => {
 
 // ============ 形象（2D 小人） ============
 
+const chatMotion=createAvatarMotion($('avatar-img'));
 let avatarStateCache = null; // 最近一次形象状态（临时表情结束后要回到它）
 let avatarSig = '';          // 素材签名：没变就不重新拉那 8MB 的 dataUrl
 let lastAvatarCount = null;  // 上次拉到的张数（"重新加载形象"的提示用）
@@ -1063,10 +1065,10 @@ function renderAvatar(st) {
   const panel = $('avatar-panel');
   const img = $('avatar-img');
   const state = avatarStateCache;
-  if (!state || !state.enabled || !Object.keys(avatarImgs).length) { panel.classList.add('hidden'); return; }
+  if (!state || !state.enabled || !Object.keys(avatarImgs).length) { chatMotion.stop();panel.classList.add('hidden'); return; }
   const expression=exprOverride || state.expression;
   const item = avatarImgs[expression] || avatarImgs.idle;
-  if (!item) { panel.classList.add('hidden'); return; }
+  if (!item) { chatMotion.stop();panel.classList.add('hidden'); return; }
   // 同一个 dataUrl 不要重复赋值：重设 src 会触发"更新图像数据"，浏览器重新解码，
   // GIF 会从头播放。桌面小人（pet.js 的 show）一直有这道判等，两处口径要一致。
   if (img.getAttribute('src') !== item.dataUrl) img.src = item.dataUrl;
@@ -1078,6 +1080,7 @@ function renderAvatar(st) {
   panel.classList.remove('hidden');
   panel.classList.toggle('left', state.side === 'left');
   panel.classList.toggle('right', state.side !== 'left');
+  chatMotion.update(expression,avatarImgs,state.motion);
 }
 
 function showAvatarFaces(){
@@ -1109,21 +1112,21 @@ async function refreshAvatar(force) {
     }
     renderAvatar(st);
   } catch (e) {
-    if(turn===avatarRequest)$('avatar-panel').classList.add('hidden');
+    if(turn===avatarRequest){chatMotion.stop();$('avatar-panel').classList.add('hidden');}
   }
 }
 
 // 点一下她的身体 = 摸头（每天最多加 5 点亲密度，反应句本地生成）
 // pop 播完就摘掉：否则 .pop 常驻会把 .talking（说话抖动）和 breathe（呼吸）一直压着不放
-$('avatar-img').addEventListener('animationend', (e) => {
+$('avatar-frame').addEventListener('animationend', (e) => {
   if (e.animationName === 'avatar-pop') e.target.classList.remove('pop');
 });
 
 $('avatar-img').addEventListener('click', async () => {
-  const img = $('avatar-img');
+  const img = $('avatar-frame');
   img.classList.remove('pop');
   void img.offsetWidth;
-  img.classList.add('pop');
+  if(!img.classList.contains('motion-off'))img.classList.add('pop');
   try {
     const r = await window.child.pat();
     if (r.line) addBubble('note', r.line);
@@ -1363,7 +1366,7 @@ async function send(textOverride, previousTurn, draw = false, listening = false)
   sendBtn.disabled = true;
   $('attach-send').disabled = true;
   setStatus('busy');
-  const avatarImg = $('avatar-img');
+  const avatarImg = $('avatar-frame');
   if (avatarImg) avatarImg.classList.add('talking');
 
   pendingDelta = '';
@@ -1775,7 +1778,7 @@ function collectSettings() {
       mirror: $('set-backup-mirror').checked
     },
     voice: { enabled: $('set-voice').checked, rate: Number($('set-voice-rate').value) || 1.05 },
-    avatar: { enabled: $('set-avatar').checked, style: $('set-avatar-style').value, side: $('set-avatar-side').value, size: Number($('set-avatar-size').value), expressionMode: $('set-avatar-expr').value },
+    avatar: { enabled: $('set-avatar').checked, style: $('set-avatar-style').value, motion: $('set-avatar-motion').value, side: $('set-avatar-side').value, size: Number($('set-avatar-size').value), expressionMode: $('set-avatar-expr').value },
     pet: {
       ...($('set-pet').checked !== petBaseline.enabled ? { enabled:$('set-pet').checked } : {}),
       ...($('set-pet-size').value !== petBaseline.size ? { size:Number($('set-pet-size').value) } : {})

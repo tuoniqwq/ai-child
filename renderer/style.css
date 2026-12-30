@@ -173,6 +173,8 @@ main {
   cursor: pointer;
   user-select: none;
   -webkit-user-drag: none;
+}
+#avatar-frame {
   filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .35));
   animation: breathe 4s ease-in-out infinite;
   transition: transform .12s ease;
@@ -184,9 +186,9 @@ main {
   object-position: center top;
 }
 #avatar-img.pixel-portrait.seated { object-position: center 14%; }
-#avatar-img:hover { transform: translateY(-2px); }
-#avatar-img.talking { animation: breathe 1.2s ease-in-out infinite; }
-#avatar-img.pop { animation: avatar-pop .3s ease; }
+#avatar-frame:hover { transform: translateY(-2px); }
+#avatar-frame.talking { animation: breathe 1.2s ease-in-out infinite; }
+#avatar-frame.pop { animation: avatar-pop .3s ease; }
 @keyframes breathe {
   0%, 100% { transform: translateY(0) scale(1); }
   50% { transform: translateY(-4px) scale(1.012); }

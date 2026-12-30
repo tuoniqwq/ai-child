@@ -302,7 +302,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
   if (auditMode === 'pet-note') {
     settings.image.autonomous = false;
     settings.pet = { enabled:true, size:160 };
-    settings.avatar = {enabled:true,style:'pixel',expressionMode:'keyword'};
+    settings.avatar = {enabled:true,style:'pixel',motion:'on',expressionMode:'keyword'};
     fs.mkdirSync(path.join(data,'形象'),{recursive:true});
     fs.copyFileSync(path.join(pkg,'assets/tray.png'),path.join(data,'形象','平静.png'));
     save('workshop.json',{ plant:null,wishes:[],editions:[],topics:[
@@ -2586,6 +2586,16 @@ server.listen(0,'127.0.0.1',async()=>{try {
     const portrait=()=>js("(()=>{const img=$('avatar-img'),s=getComputedStyle(img);return s.objectFit==='cover' && img.clientWidth>img.clientHeight && img.clientHeight===avatarStateCache.size})()");
     assert.ok(await portrait(),'聊天像素头像应该是半身');
     assert.equal(await petJs("getComputedStyle(pet).objectFit"),'contain');
+    await wait(async()=>await js("!!document.querySelector('#avatar-frame canvas')") && await petJs("!!document.querySelector('#pet-frame canvas')"));
+    for(const [view,id] of [[js,'avatar-frame'],[petJs,'pet-frame']]){
+      const frame="document.getElementById('"+id+"')";
+      const current=()=>view(frame+".dataset.action");
+      await view(frame+".querySelector('img').dispatchEvent(new Event('pointerenter'));true");
+      await wait(async()=>await current()==='wave');
+      const snapshot=()=>view(frame+".querySelector('canvas').toDataURL()");
+      const first=await snapshot();await sleep(180);
+      assert.notEqual(await snapshot(),first,'挥手时要有不同的手臂位置');
+    }
     await js("$('avatar-gallery').open=true;true");
     await wait(()=>js("document.querySelectorAll('#avatar-faces img').length===12 && Array.from(document.querySelectorAll('#avatar-faces img')).every(i=>i.naturalWidth===280 && i.naturalHeight===414)"));
     assert.equal(await js("new Set(Object.values(avatarImgs).map(i=>i.dataUrl)).size"),12);
@@ -2602,8 +2612,11 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await js("$('avatar-gallery').open=false;true");
     assert.equal(calls.length,0);
     for(const style of ['auto','pixel']){
-      await js("document.getElementById('set-avatar-style').value='"+style+"';window.child.saveSettings(collectSettings()).then(()=>refreshAvatar())");
       const user=style==='auto';
+      const motion=user?'off':'on';
+      await js("$('set-avatar-style').value='"+style+"';$('set-avatar-motion').value='"+motion+"';window.child.saveSettings(collectSettings()).then(()=>refreshAvatar())");
+      await wait(async()=>await js("$('avatar-frame').classList.contains('motion-off')")===user && await petJs("petFrame.classList.contains('motion-off')")===user);
+      assert.equal(read('settings.json').avatar.motion,motion);
       await wait(async()=>await petJs("images.idle.fromUser")==user && await js("avatarImgs.idle.fromUser")==user);
       assert.equal(read('settings.json').avatar.style,style);
       await js("clearTimeout(exprTimer);exprOverride='idle';renderAvatar();true");

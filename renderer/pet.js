@@ -1,5 +1,8 @@
 // pet.js - 桌面小人：显示表情、拖动（记住位置）、点一下摸头、右键出菜单
 const pet = document.getElementById('pet');
+const petFrame=document.getElementById('pet-frame');
+const petMotion=createAvatarMotion(pet);
+let petMotionMode='system';
 const paper = document.getElementById('pet-note');
 const paperText = document.getElementById('pet-note-text');
 let paperId = '';
@@ -35,8 +38,8 @@ window.child.onPetArt(src=>{
   clearTimeout(artTimer);
   art.src=src;
   art.hidden=false;
-  pet.classList.add('art-arrival');
-  artTimer=setTimeout(()=>{art.hidden=true;art.removeAttribute('src');pet.classList.remove('art-arrival');},8500);
+  petFrame.classList.add('art-arrival');
+  artTimer=setTimeout(()=>{art.hidden=true;art.removeAttribute('src');petFrame.classList.remove('art-arrival');},8500);
 });
 
 let images = {};
@@ -55,6 +58,7 @@ async function loadAssets() {
     const st = await window.child.avatarState();
     if(turn!==assetRequest)return;
     images = r.expressions || {};
+    petMotionMode=st.gestures ? st.motion : 'off';
     assetsSig = r.sig || st.assetsSig || '';
     showPaper(st.petNote);
     show(exprOverride || st.expression);
@@ -64,21 +68,22 @@ async function loadAssets() {
 }
 
 function show(expr) {
-  delete pet.dataset.pose;
+  delete petFrame.dataset.pose;
   current = expr || 'idle';
   const item = images[current] || images.idle;
   if(item)pet.alt=item.cn;
   if (item && pet.getAttribute('src') !== item.dataUrl) pet.setAttribute('src', item.dataUrl);
   // 拖动中只换图，不弹跳：此时弹一下会盖掉 .dragging 的 animation:none，看着像"在手里自己放大"
-  if (pet.classList.contains('dragging')) return;
-  pet.classList.remove('pop');
-  void pet.offsetWidth;
-  pet.classList.add('pop');
+  petMotion.update(current,images,petMotionMode);
+  if (petFrame.classList.contains('dragging') || petFrame.classList.contains('motion-off')) return;
+  petFrame.classList.remove('pop');
+  void petFrame.offsetWidth;
+  petFrame.classList.add('pop');
 }
 
 // pop 是一次性反馈：播完就摘掉，否则 .pop 常驻会把 breathe（呼吸）一直压着不放
-pet.addEventListener('animationend', (e) => {
-  if (e.animationName === 'pet-pop') pet.classList.remove('pop');
+petFrame.addEventListener('animationend', (e) => {
+  if (e.animationName === 'pet-pop') petFrame.classList.remove('pop');
 });
 
 pet.addEventListener('pointerdown', async (e) => {
@@ -87,8 +92,8 @@ pet.addEventListener('pointerdown', async (e) => {
   moved = false;
   // 拖动开始先把弹跳摘掉：它被 dragging 打断后不会触发 animationend，
   // 若留着，松手瞬间 #pet.pop 规则重新生效，动画会从头补播一遍——看着就是"松手又放大一次"
-  pet.classList.remove('pop');
-  pet.classList.add('dragging');
+  petFrame.classList.remove('pop');
+  petFrame.classList.add('dragging');
   try { pet.setPointerCapture(e.pointerId); } catch (err) { /* 老内核不支持就算了 */ }
   await window.child.petDrag('start', e.screenX, e.screenY);
 });
@@ -120,8 +125,8 @@ pet.addEventListener('pointermove', (e) => {
 pet.addEventListener('pointerup', async (e) => {
   if (!down) return;
   down = null;
-  pet.classList.remove('dragging');
-  pet.classList.remove('pop'); // 保险：被打断的弹跳不会有 animationend，松手时一并清掉，避免补播
+  petFrame.classList.remove('dragging');
+  petFrame.classList.remove('pop'); // 保险：被打断的弹跳不会有 animationend，松手时一并清掉，避免补播
   // 松手前把还没发出去的最后一帧坐标补上，否则窗口会停在倒数第二帧的位置上
   if (pendingMove.has) {
     pendingMove.has = false;
@@ -142,8 +147,8 @@ pet.addEventListener('pointercancel', async (e) => {
   if (!down) return;
   down = null;
   pendingMove.has = false;
-  pet.classList.remove('dragging');
-  pet.classList.remove('pop');
+  petFrame.classList.remove('dragging');
+  petFrame.classList.remove('pop');
   await window.child.petDrag('end', e.screenX, e.screenY).catch(() => {});
 });
 
@@ -172,16 +177,18 @@ setInterval(async () => {
     const st = await window.child.avatarState();
     showPaper(st.petNote);
     if (assetsSig && st.assetsSig && st.assetsSig !== assetsSig) { await loadAssets(); return; }
+    petMotionMode=st.gestures ? st.motion : 'off';
+    petMotion.update(current,images,petMotionMode);
     if (exprOverride) return;
     if (st.expression && st.expression !== current) show(st.expression);
-    else if(st.gestures && !down && !paperId && !document.hidden && !pet.classList.contains('dragging')) {
+    else if(st.gestures && !petFrame.classList.contains('motion-off') && !down && !paperId && !document.hidden && !petFrame.classList.contains('dragging')) {
       const hour=new Date().getHours();
-      pet.dataset.pose=hour>=22 || hour<7?'nap':Math.random()<.5?'peek':'stretch';
+      petFrame.dataset.pose=hour>=22 || hour<7?'nap':Math.random()<.5?'peek':'stretch';
     }
   } catch (e) { /* 忽略 */ }
 }, 30000);
 
-pet.addEventListener('animationend',()=>{delete pet.dataset.pose;});
-pet.addEventListener('pointerdown',()=>{delete pet.dataset.pose;});
+petFrame.addEventListener('animationend',()=>{delete petFrame.dataset.pose;});
+pet.addEventListener('pointerdown',()=>{delete petFrame.dataset.pose;});
 window.child.onAvatarChanged(loadAssets);
 loadAssets();

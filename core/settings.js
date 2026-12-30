@@ -157,8 +157,10 @@ function createSettings(store, recipients, petPosition) {
   function applyAvatarSettings(inc) {
     const prevPet = !!store.settings.pet.enabled;
     const a = inc.avatar || {};
+    const motion = a.motion ?? store.settings.avatar?.motion;
     store.settings.avatar = {
       enabled: a.enabled !== false,
+      motion: ['on','off'].includes(motion) ? motion : 'system',
       style: (a.style ?? store.settings.avatar?.style)==='pixel'?'pixel':'auto',
       side: a.side === 'left' ? 'left' : 'right',
       size: AVATAR_SIZES.includes(Number(a.size)) ? Number(a.size) : 160,

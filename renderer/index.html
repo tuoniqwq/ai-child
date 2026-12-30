@@ -5,6 +5,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src 'self' blob:; img-src 'self' data:; style-src 'self' 'unsafe-inline'">
   <title>AI 孩子</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="avatar-motion.css">
   <link rel="stylesheet" href="workshop.css">
   <link rel="stylesheet" href="notebook.css">
   <link rel="stylesheet" href="house.css">
@@ -223,7 +224,7 @@
   </div>
 
   <div id="avatar-panel" class="avatar-panel right hidden">
-    <img id="avatar-img" alt="孩子的样子" draggable="false">
+    <div id="avatar-frame" class="pixel-frame"><img id="avatar-img" alt="孩子的样子" draggable="false"></div>
   </div>
 
   <div class="chat-viewport">
@@ -650,6 +651,15 @@
         </select>
       </div>
       <div class="field-row">
+        <label for="set-avatar-motion">像素小动作</label>
+        <select id="set-avatar-motion">
+          <option value="system">跟随系统</option>
+          <option value="on">开启</option>
+          <option value="off">关闭</option>
+        </select>
+      </div>
+      <p class="hint">聊天头像和桌面小人会眨眼、歪头。把鼠标移到平静或开心的小人身上，他会挥手。动作在本机播放。</p>
+      <div class="field-row">
         <label>在聊天窗里显示</label>
         <input type="checkbox" id="set-avatar">
       </div>
@@ -844,6 +854,7 @@
   <script src="todos.js"></script>
   <script src="history.js"></script>
   <script src="provider-priority.js"></script>
+  <script src="avatar-motion.js"></script>
   <script src="renderer.js"></script>
   <script src="notebook.js"></script>
   <script src="sound.js"></script>
