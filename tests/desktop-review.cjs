@@ -65,6 +65,12 @@ const server=http.createServer((req,res)=>{
     calls.push({draw,image,pixel,max:body.max_tokens,...(['review-047','review-051'].includes(auditMode)?{route:req.url}:{})});
     if (pixel) pixelPrompts.push(body.messages[0].content);
     const send=()=>{
+      if(auditMode==='review-052' && requestText==='今天午饭是面条。'){
+        res.writeHead(200,{'Content-Type':'text/event-stream'});
+        for(const content of ['[face:curiou','s]','  阿禾，','面里有荷包蛋吗？'])
+          res.write('data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\n');
+        res.end('data: [DONE]\n\n');return;
+      }
       if(auditMode==='atelier') {
         const kind=typeof requestText==='string' && /\n(world|book|gallery|collection|music|gift|doubt) /.exec(requestText)?.[1];
         const content=image?'窗里有束光。':pixel?JSON.stringify(bird):JSON.stringify({
@@ -2291,6 +2297,14 @@ server.listen(0,'127.0.0.1',async()=>{try {
     })()`);
     assert.deepEqual(prompts,[0,1]);
     report.onlyRealAttachmentsPrompt=true;
+    const beforeMeal=calls.length;
+    await js("document.getElementById('input').value='今天午饭是面条。';document.getElementById('btn-send').click();true");
+    await wait(()=>read('chat-history.json').messages.at(-1).content==='阿禾，面里有荷包蛋吗？');
+    await wait(()=>js("exprOverride==='curious'"));
+    assert.equal(calls.length,beforeMeal+1);
+    assert.ok(lastRequest.messages.some(m=>m.role==='system' && m.content.includes('[face:')));
+    assert.equal(await js("document.getElementById('messages').textContent.includes('[face:')"),false);
+    report.inlineExpression=true;
     server.close();return finish();
   }
   if(auditMode==='review-051') {

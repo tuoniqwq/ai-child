@@ -1027,7 +1027,7 @@ class MemoryStore {
     return this._chatWindow(systemPrompt, now).messages;
   }
 
-  _chatWindow(systemPrompt, now = new Date(), current = this.history.messages.at(-1)) {
+  _chatWindow(systemPrompt, now = new Date(), current = this.history.messages.at(-1), limit=40) {
     const cfg = this.settings.prompt || {};
     const [winMin, winMax] = PROMPT_LIMITS.windowChars;
     const maxChars = clampInt(cfg.windowChars, winMin, winMax, 8000);
@@ -1039,7 +1039,7 @@ class MemoryStore {
     const included = new Set();
     let total = 0;
     let tokens = 0;
-    for (let i = this.history.messages.length - 1; i >= 0 && tail.length < 40; i--) {
+    for (let i = this.history.messages.length - 1; i >= 0 && tail.length < limit; i--) {
       const m = this.history.messages[i];
       if (m.localOnly || (m!==current && Date.parse(m.time)>+now)) continue;
       // 极短的助手回复（"好""可以""是吗"）多半是功能测试时的一问一答。留在窗口里，

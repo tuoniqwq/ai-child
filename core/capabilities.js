@@ -62,9 +62,12 @@ function capabilityParts(store,now,{question=false,text='',vision=false,proactiv
   const named=!!(dirs?.enabled && dirs.allowedDirs?.length && dirs.autonomousDirs?.length);
   const general=topics.includes('概览') || (question && !topics.length);
   const relevant=key=>general || topics.includes(key);
+  const compact=!proactive && !question && !topics.length;
+  const available=[draw,sight,internet];
+  if(!compact) available.push('主动联系'+contact,'日记'+(!s.diary?.enabled?'已关':paused('diary')?'暂停中':'已开'));
   const status=[
-    '【当前能力】'+[draw,sight,internet,'主动联系'+contact,'日记'+(!s.diary?.enabled?'已关':paused('diary')?'暂停中':'已开')].join('、')+'。',
-    '开关只表示许可。以本轮结果为准，没执行就别说已完成，没看到就别猜，也别凭旧对话断言功能损坏。'
+    '【当前能力】'+available.join('、')+'。',
+    '开关仅表示许可。依本轮结果，不虚报完成、画面或故障。'
   ];
   if (question) status.push('仅询问能力，本轮没执行操作。只聊问到的事，笼统问时举两三个生活例子，不照念设置。');
   const lines=[];

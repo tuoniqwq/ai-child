@@ -161,6 +161,33 @@ function expressionFromToken(text) {
   return null;
 }
 
+// 只识别回复起始处的协议标记，正文里的示例、Markdown 和代码原样保留。
+const FACE_HINT='回复开头用[face:表情]标注自己的神情，紧接正文。表情只选 '+EXPRESSIONS.map(e=>e.key).join('/')+'。';
+function splitExpression(text) {
+  const match=/^\s*\[face:\s*([^\]\r\n]{1,18})\]\s*/i.exec(text);
+  if(!match) return {reply:text};
+  const key=match[1].trim().toLowerCase();
+  const face=EXPRESSIONS.find(e=>e.key===key || e.cn===key);
+  return {reply:text.slice(match[0].length),expression:face?.key};
+}
+
+function expressionStream(emit) {
+  let first=true,buffer='',trim=false;
+  return chunk=>{
+    if(first){
+      buffer+=chunk;
+      const head=buffer.trimStart().toLowerCase();
+      if(buffer.length<40 && ('[face:'.startsWith(head) || (head.startsWith('[face:') && !head.includes(']')))) return;
+      first=false;
+      chunk=splitExpression(buffer).reply;
+      trim=chunk!==buffer;
+      buffer='';
+    }
+    if(trim) chunk=chunk.trimStart();
+    if(chunk){trim=false;emit(chunk);}
+  };
+}
+
 function expressionForText(text) {
   const t = normalizeFeeling(text);
   if (!t) return null;
@@ -226,4 +253,4 @@ function patLine(rnd = Math.random) {
   return PAT_LINES[Math.floor(rnd() * PAT_LINES.length) % PAT_LINES.length];
 }
 
-module.exports = { EXPRESSIONS, PIXEL_LOOK, PIXEL_DETAILS, avatarLines, portraitSubject, PET_SIZES, PET_ASPECT, PET_SIZE_LABELS, AVATAR_SIZES, ANIMATED_EXTS, normalizePetSize, petHeight, petSizeLabel, expressionForMood, expressionForText, expressionFromToken, findUserImage, patPlan, patLine };
+module.exports = { EXPRESSIONS, FACE_HINT, splitExpression, expressionStream, PIXEL_LOOK, PIXEL_DETAILS, avatarLines, portraitSubject, PET_SIZES, PET_ASPECT, PET_SIZE_LABELS, AVATAR_SIZES, ANIMATED_EXTS, normalizePetSize, petHeight, petSizeLabel, expressionForMood, expressionForText, expressionFromToken, findUserImage, patPlan, patLine };

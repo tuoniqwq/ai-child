@@ -67,6 +67,13 @@ function decode(reply,keys) {
     tone:keys.includes('emotion') && Object.hasOwn(tones,obj.tone) ? tones[obj.tone] : '', keys};
 }
 
+// 只放行无歧义的整句。不能用“没命中关键词”排除用户委婉提出的操作。
+function simpleChat(text) {
+  const line=text.trim().replace(/[！!。~～呀啦啊哦呢]+$/u,'');
+  return /^(?:你好|嗨|哈喽|早安|早上好|下午好|晚上好|晚安|谢谢你?|多谢|辛苦了|不客气|我回来|我回来了|我到家了|我去吃饭了|我吃饱了|我起床了|我出门了|我去睡了|哈哈+|hello|hi|good morning|good night|thanks?)$/i.test(line) ||
+    /^(?:我)?(?:今天|刚刚|刚才)?(?:早饭|早餐|午饭|午餐|晚饭|晚餐|中午|晚上)?(?:吃了|吃的是|喝了|喝的是|是)(?:一(?:碗|杯|个|份))?(?:面条?|米饭|饺子|包子|馄饨|粥|牛奶|咖啡|茶|水|苹果|面包|鸡蛋|火锅|米粉|蛋糕|三明治|拉面)$/.test(line);
+}
+
 async function assess(store,brain,text) {
   if (!text || text.length>1500 || localOnlyRequest(text) || !comfort.enabled(store,'intent') || store.locked) return null;
   const settings=store.settings, active=settings.active;
@@ -78,6 +85,7 @@ async function assess(store,brain,text) {
     (k!=='web' || (settings.web?.enabled && !deniesWeb(text))) &&
     (k!=='drawing' || settings.image?.enabled));
   if (!keys.length) return null;
+  if(simpleChat(text)) return {action:'chat',local:true,keys};
   // 已经尝试统一判断的功能不再发旧版解析请求，避免超时或预算不足时再扣一次。
   const fallback={action:'chat',unavailable:true,keys};
   const current=()=>!store.locked && settings===store.settings && settings.active===active &&

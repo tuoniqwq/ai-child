@@ -38,6 +38,7 @@
 !/tests/*.test.cjs
 !/tests/dialogue-cases.cjs
 !/tests/scenario.cjs
+!/tests/chat-cost-fixture.cjs
 !/tests/desktop-review.cjs
 !/tests/desktop-volume.cjs
 /assets/*

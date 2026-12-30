@@ -527,7 +527,7 @@
           <label class="comfort-row"><span>情绪感知<small>按语气调整这次回复，不保存情绪标签。</small></span><input type="checkbox" data-intent="emotion"></label>
         </details>
         <h3>聊天与记忆</h3>
-        <label class="comfort-row"><span>深度记忆<small>带上更多近期对话，并从旧聊天中查找相关原话。</small></span><input type="checkbox" data-extra="recall"></label>
+        <label class="comfort-row"><span>深度记忆<small>闲聊保留最近 16 条，回忆和续聊时最多带 40 条，并按需查找相关原话。</small></span><input type="checkbox" data-extra="recall"></label>
         <label class="comfort-row"><span>主动聊天选题<small>先挑一件值得说的事，没有新话题就先不打扰。</small></span><input type="checkbox" data-extra="outreach"></label>
         <label class="comfort-row"><span>口语润色<small>遇到明显的套话再改写，开头可能稍慢。</small></span><input type="checkbox" data-extra="polish"></label>
         <h3>独处与成长</h3>
@@ -682,10 +682,10 @@
         <label>表情来源</label>
         <select id="set-avatar-expr">
           <option value="keyword">关键词匹配（本地、瞬时、不多花钱）</option>
-          <option value="api">模型判断（更准，每条回复多一次小请求）</option>
+          <option value="api">模型判断（优先随回复一起返回）</option>
         </select>
       </div>
-      <p class="hint">关键词：看回复里出现的字判情绪；模型判断：额外问一次模型，慢半秒左右但更准。两种都会在 8 秒后回到当前心情。</p>
+      <p class="hint">关键词只在本机判断。模型判断优先随回复返回，缺少标记且本机无法判断时才单独请求。8 秒后恢复当前心情。</p>
       <div class="field-row">
         <label>桌面小人（透明悬浮）</label>
         <input type="checkbox" id="set-pet">

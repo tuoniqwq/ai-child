@@ -2,7 +2,7 @@
 const fileContext = require('../core/file-context');
 const { drawSubject, artworkMemoryReply } = require('../core/image');
 const comfort = require('../core/comfort');
-const { expressionForText } = require('../core/avatar');
+const { expressionForText, expressionStream, splitExpression } = require('../core/avatar');
 
 function createChat({
   store, brain, input, requests, recipients, drawing, collectWebSections,
@@ -102,17 +102,26 @@ function createChat({
     try {
       if (!result) {
         let hold = request.polish && comfort.canUse(store,'polish');
-        result = await brain.chatStream(request.messages, request.suffix, chunk => {
+        const showChunk=chunk=>{
           acc += chunk;
           if (!hold) delivery.send('chat-delta',chunk);
           else if (acc.length>400 || comfort.protectedText(acc) || (acc.length>=12 && !comfort.needsRewrite(acc))) {
             hold=false;
             delivery.send('chat-delta',acc);
           }
-        }, request.options).catch(err=>{
+        };
+        const onDelta=request.inlineExpression?expressionStream(showChunk):showChunk;
+        result = await brain.chatStream(request.messages, request.suffix, onDelta, request.options).catch(err=>{
           if (hold && acc) delivery.send('chat-delta',acc);
           throw err;
         });
+        if(request.inlineExpression){
+          const parsed=splitExpression(result.reply);
+          if(!parsed.reply.trim()) throw Error('只收到了表情，没有收到回复正文，请重试');
+          job.expression=parsed.expression;
+          result={...result,reply:parsed.reply};
+          if(!acc && !hold) delivery.send('chat-delta',result.reply);
+        }
         if (hold) {
           result=await comfort.rewrite(store,brain,result,request.options.canContinue);
           delivery.send('chat-delta',result.reply);
@@ -155,7 +164,7 @@ function createChat({
     if(job.partial && request.skillsUsed && !request.stats?.outputLimit && !request.stats?.unmarkedEnd)
       store.skills?.finish(request.skills,reply);
     if(!saveOnly && job.partial) void require('../core/reply-review').check(store,brain,job.userItem,job.partial,job.context,provider).catch(()=>{});
-    broadcastExpression(reply, job.context);
+    broadcastExpression(reply, {...job.context,expression:job.expression});
     maybeReflect();
     return { ok:true, provider, stats:request.stats };
   }

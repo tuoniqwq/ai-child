@@ -183,7 +183,7 @@ function audit(store,now,skipClock=false) {
   if(Array.isArray(store.emotion.recentProactive) && store.emotion.recentProactive.filter(p=>Date.parse(p?.time)>+now-3600000).length>=3) notes.push('一小时内已多次主动联系，先留一点空间。');
   return notes;
 }
-function promptLines(store,now,text='') {
+function promptLines(store,now,text='',roomRelevant=true) {
   if(!store.history?.messages || !store.promises?.items) return [];
   const s=store.story || defaults(), lines=[], latest=(s.snapshots || []).findLast(t=>t.day<=localDateKey(now));
   if(s.voice && canUse(store,'growth') && latest?.saying)
@@ -196,11 +196,11 @@ function promptLines(store,now,text='') {
     const p=plans.describe(store,now).find(p=>text.includes(p.subject));
     if(p) lines.push('用户提到的这项绘画计划当前状态为「'+p.label+'」，以此为准。');
   }
-  if(s.frame) lines.push('房间墙上挂着一幅收藏画，没看到原图时别猜内容。');
+  if(roomRelevant && s.frame) lines.push('房间墙上挂着一幅收藏画，没看到原图时别猜内容。');
   if(s.journal && enabled(store,'interest') && !s.journal.paused && /好奇心小册|小册.*进度/.test(text))
     lines.push('好奇心小册已记下 '+s.journal.pages.length+'/3 天的兴趣，只有记满三天才算完成。');
   const weather=require('./room-time').roomWeather(now,s.weather);
-  if(weather!=='clear') lines.push('小屋窗外模拟'+(weather==='rain'?'雨':'雪')+'，不代表现实天气。');
+  if(roomRelevant && weather!=='clear') lines.push('小屋窗外模拟'+(weather==='rain'?'雨':'雪')+'，不代表现实天气。');
   return lines;
 }
 function bookPages(text) {

@@ -350,15 +350,18 @@ async function apiExpression(text,task='chat') {
   return expressionFromToken(reply);
 }
 
-// 表情来源两档：keyword＝本地关键词（瞬时、零成本）；api＝模型判断（更准，每条回复多一次小请求）
-// api 模式下也先用关键词让它立刻有反应，模型结果回来后再修正
+// 普通聊天在同一回复中带表情。缺标记时先看本地关键词，都没有才单独判断。
 function broadcastExpression(text, context) {
   const mode = (store.settings.avatar && store.settings.avatar.expressionMode) === 'api' ? 'api' : 'keyword';
+  const seq = ++exprSeq;
+  if(mode==='api' && context?.expression){
+    if(context.expression!=='idle') emitExpression(context.expression);
+    return;
+  }
   const quick = expressionForText(text);
   if (quick) emitExpression(quick);
-  const seq = ++exprSeq;
   // 表情沿用原任务的服务商名单。含文件或图片的对话只在本地判断表情。
-  if (context?.hasAttachment || context?.decoded || context?.artwork || mode !== 'api') return;
+  if (quick || context?.hasAttachment || context?.decoded || context?.artwork || mode !== 'api') return;
   apiExpression(text,context?.expressionTask).then((key) => {
     if (seq !== exprSeq) return; // 期间又来了更新的回复，旧结果作废
     if (key && key !== quick) emitExpression(key);

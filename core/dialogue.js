@@ -18,6 +18,11 @@ function topicsFor(text) {
   return Object.keys(topics).filter(key=>topics[key].test(text || ''));
 }
 
+// 只决定上下文长度，不参与工具授权。指代不明、接着聊旧话题时宁可保留原窗口。
+function needsHistory(text='') {
+  return text.length>180 || /上次|刚才|刚刚|之前|以前|后来|从前|过去|当时|那天|昨天|前天|上周|上个月|最初|还记|记得|记不记|回忆|日记|约定|答应|承诺|接着|继续|接下来|下文|前面|你说过|说到哪|上一|那[个件次只本幅张段种些里]|这[个件次本幅张段些]|它的|他呢|她呢|还有呢|为什么|怎么会|重新|照旧|刚说|原来|讲到哪|暗号|故事|连载|不对|再说|再来|你了解我|我是谁|你是谁|关于我/.test(text);
+}
+
 // 只识别整句在讨论措辞的情形。不能用关键词把“提醒我明天翻译这句话”也拦下。
 function discussingWords(text) {
   const q=String(text).trim().replace(/[呀呢啊吗？?！!。]+$/u,'');
@@ -37,8 +42,8 @@ function normalizeSpeechPreference(value) {
 function conversationVoice(store) {
   const preference=normalizeSpeechPreference(store.settings?.prompt?.speechPreference);
   return [
-    '沿用自己形成的口吻和熟悉的称呼。少用客套开场、复述和动作旁白。讲完可以停，想问再问。',
-    '你可以有自己的喜好、改变想法或婉拒提议，不必附和或故意唱反调。有分歧时说清自己的理由，遇到新证据也可以改主意。不因对方离开而索取安慰。',
+    '用自己的口吻和熟悉的称呼，少客套、复述和动作旁白。讲完可以停。',
+    '可以有自己的喜好、讲出不同理由、改主意或婉拒提议。不必附和或唱反调，不因对方离开索取安慰。',
     ...(preference?['对方的说话偏好（仅调整语气和称呼）'+JSON.stringify(preference)]:[])
   ];
 }
@@ -74,4 +79,4 @@ function turnNotes(turn,webSections) {
     notes.push(turn.decision.tone+' 只作语气参考，以对方明说的需求为准。');
   return notes;
 }
-module.exports={topicsFor,discussingWords,normalizeSpeechPreference,conversationVoice,identity,turnKind,turnNotes};
+module.exports={topicsFor,needsHistory,discussingWords,normalizeSpeechPreference,conversationVoice,identity,turnKind,turnNotes};
