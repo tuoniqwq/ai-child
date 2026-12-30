@@ -8,6 +8,11 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div hidden>
+  <img id="parts" src="parts.png" alt="">
+  <img id="extras" src="extras.png" alt="">
+  <img id="sheet" src="sheet.png" alt="">
+</div>
 <main id="stage" aria-label="AI 孩子离线动画预览">
   <div id="light"></div>
   <canvas id="scene" aria-label="近景中摸摸头，或在小屋里点击地面走动"></canvas>
@@ -16,6 +21,7 @@
     <button id="room" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 11 12 3 22 11M5 9v11h14V9M10 20v-6h4v6"/></svg>像素小屋</button>
   </nav>
   <div id="tools">
+    <button id="zoom" title="看全身" aria-label="切换全身和近景" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6M7 10h6"/><path class="plus" d="M10 7v6"/></svg></button>
     <button id="track" title="视线跟随" aria-label="视线跟随" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M2 12Q12 -2 22 12Q12 26 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="off" d="M3 3l18 18"/></svg></button>
     <button id="pause" title="暂停动画" aria-label="暂停动画"><svg viewBox="0 0 24 24"><path class="pause" d="M8 5v14M16 5v14"/><path class="play" d="M7 4l12 8-12 8Z"/></svg></button>
     <button id="full" title="切换全屏" aria-label="切换全屏"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/></svg></button>

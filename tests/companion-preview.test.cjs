@@ -8,8 +8,15 @@ test('两种角色预览的离线导出都自带素材和脚本，内容策略�
   for(const mode of ['face','room']){
     const html=standalone(mode);
     assert.ok(html.includes('<body data-start="'+mode+'">'));
-    assert.match(html,/data:image\/png;base64,iVBOR/);
-    assert.doesNotMatch(html,/<(?:script|link|img) [^>]*(?:src|href)=|url\(room.png\)/);
+    assert.equal(html.match(/data:image\/png;base64,iVBOR/g)?.length,5);
+    assert.doesNotMatch(html,/<(?:script|link|img) [^>]*(?:src|href)="(?!data:image\/png;)|url\((?!data:image\/png;)/);
+    // 头、袖子与步行动画都按原图坐标取帧，替换图集时必须同步校对。
+    for(const [id,w,h] of [['parts',1536,1024],['extras',1536,1024],['sheet',1254,1254]]){
+      const head=html.match(new RegExp('id="'+id+'" src="data:image/png;base64,([A-Za-z0-9+/]{32})'));
+      assert.ok(head,id);
+      const png=Buffer.from(head[1],'base64');
+      assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[w,h]);
+    }
     const policy=html.match(/content="(default-src [^"]+)"/)[1];
     assert.match(policy,/connect-src 'none'/);
     assert.doesNotMatch(policy,/unsafe-inline|unsafe-eval/);

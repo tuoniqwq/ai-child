@@ -2,9 +2,7 @@
 (() => {
   const $=id=>document.getElementById(id);
   const stage=$('stage'),canvas=$('scene'),ctx=canvas.getContext('2d');
-  const tile=document.createElement('canvas');
-  tile.width=128;tile.height=142;
-  const pen=tile.getContext('2d',{willReadFrequently:true});
+  let loaded=false,wide=false;
   const motion=matchMedia('(prefers-reduced-motion: reduce)');
   const mode=()=>location.hash?location.hash==='#room':document.body.dataset.start==='room';
   let small=mode(),paused=motion.matches,track=!motion.matches,scarf=false;
@@ -26,7 +24,7 @@
   const titles={pat:'摸摸头',wave:'打招呼',show:'看画',scarf:'围巾',walk:'散步',book:'读书',water:'浇花',rest:'打盹'};
   const durations={pat:2,wave:3.3,show:5.8,book:8,rest:8,water:4,walk:1.1};
   const lines={wave:'嗨，来坐一会儿呀。',show:'看！这次把小鸟画出来啦。',pat:'嘿嘿。'};
-  const noMotion=()=>paused || document.hidden;
+  const noMotion=()=>!loaded || paused || document.hidden;
   function message(str,seconds) {
     speech=str;lineEnd=clock+seconds;$('line').textContent=str;
   }
@@ -34,9 +32,10 @@
     $('face').setAttribute('aria-pressed',String(!small));
     $('room').setAttribute('aria-pressed',String(small));
     $('track').hidden=small;
+    $('zoom').hidden=small;
     stage.classList.toggle('pixel',small);
     $('actions').replaceChildren();
-    for(const name of small?['walk','book','water','rest','scarf']:['pat','wave','show','scarf']){
+    for(const name of small?['walk','book','water','rest','show','scarf']:['pat','wave','show','scarf']){
       const b=document.createElement('button');
       b.id=name;
       b.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+icons[name]+'"/></svg>'+titles[name];
@@ -55,8 +54,13 @@
   }
   function resize(){
     const r=stage.getBoundingClientRect();
-    const factor=small?200/r.height:Math.min(2,devicePixelRatio,1650/r.height);
-    w=canvas.width=Math.round(r.width*factor);h=canvas.height=Math.round(r.height*factor);
+    if(!r.height||!r.width)return;
+    const ratio=Math.min(2,Math.max(1,devicePixelRatio),1600/r.height);
+    canvas.width=Math.round(r.width*ratio);canvas.height=Math.round(r.height*ratio);
+    h=small?200:canvas.height;w=h*r.width/r.height;
+    ctx.setTransform(canvas.width/w,0,0,canvas.height/h,0,0);
+    ctx.imageSmoothingQuality='high';
+    $('zoom').hidden=small||w/h<.88;
     if(small && action==='water' && w>0){target=flowerSpot()/w;if(Number.isFinite(end))at=target;}
     draw(0);
   }
@@ -150,58 +154,46 @@
   }
   function sprite(p) {
     flower();
-    // 只处理小人所在的小块画布。硬边和分色让低分辨率下的轮廓保持清晰。
-    pen.clearRect(0,0,128,142);
-    pen.save();pen.translate(64,18);pen.scale(.16,.16);drawChild(pen,p);pen.restore();
-    const img=pen.getImageData(0,0,128,142),pixels=img.data;
-    for(let n=0;n<pixels.length;n+=4){
-      if(pixels[n+3]<106){pixels[n+3]=0;continue;}
-      pixels[n+3]=255;
-      for(let k=n;k<n+3;k++)pixels[k]=Math.round(pixels[k]/16)*16;
-    }
-    pen.putImageData(img,0,0);
     const px=Math.round(w*at),floor=floorAt(at);
-    ctx.save();ctx.translate(px,floor);ctx.scale(dir,1);
-    ctx.fillStyle='#452e4266';ctx.beginPath();ctx.ellipse(0,-1,22,4,0,0,7);ctx.fill();
-    ctx.drawImage(tile,-64,-127);
-    if(state.water>.65){
-      ctx.fillStyle='#82e9ff';
-      for(let i=0;i<6;i++){
-        const a=(clock*1.5+i/6)%1;
-        ctx.fillRect(-48+Math.round(a*2),-45+Math.round(14*a*a),1,2);
+    ctx.save();ctx.translate(px,floor);
+    ctx.fillStyle='#452e4255';ctx.beginPath();ctx.ellipse(0,-1,23,3,0,0,7);ctx.fill();
+    const pose=character.pixel(ctx,p,dir);
+    if(pose===7){
+      ctx.fillStyle='#84e3ff';
+      for(let i=0;i<5;i++){
+        const a=(clock*1.5+i/5)%1;
+        ctx.fillRect(-47-Math.round(2*a),-46+Math.round(16*a*a),1,2);
       }
     }
-    if(state.rest>.5){
-      ctx.scale(dir,1);ctx.fillStyle='#fff9d4';ctx.font='bold 10px monospace';
-      ctx.fillText('z',22,-89+Math.round(3*Math.sin(clock*2)));
-      ctx.fillText('Z',30,-96+Math.round(4*Math.sin(clock*2)));
+    if(pose===8){
+      ctx.fillStyle='#fff9d4';ctx.font='bold 10px monospace';
+      ctx.fillText('z',22,-83+Math.round(3*Math.sin(clock*2)));
+      ctx.fillText('Z',30,-90+Math.round(4*Math.sin(clock*2)));
     }
     ctx.restore();headX=px;headY=floor-72;headRadius=37;
   }
   function draw(){
-    if(!w||!h)return;
+    if(!w||!h||!loaded)return;
     ctx.clearRect(0,0,w,h);dust();
-    const blinkPhase=clock%4.35;
-    const blink=Math.max(0,1-Math.abs(blinkPhase-2.37)*9,1-Math.abs(clock%9.4-6.02)*10);
+    const blink=Math.max(0,1-Math.abs(clock%4.35-2.37)*9,1-Math.abs(clock%9.4-6.02)*10);
     const elapsed=clock-start;
     const speaking=!!speech && elapsed<1.65 && ['wave','show'].includes(action);
-    const p={...state,time:clock,small,step,scarf,lookX:gazeX,lookY:gazeY,blink,
-      delight:Math.max(state.pat,state.wave*.92*Math.max(0,Math.sin(elapsed*2.8))),
+    const p={...state,time:clock,step,scarf,lookX:gazeX,lookY:gazeY,blink,
       talk:speaking?Math.abs(Math.sin(elapsed*13)*Math.cos(elapsed*4.1)):0};
     if(small){sprite(p);return;}
-    const zoom=Math.min(h/685,w/(478+125*p.show+105*p.wave));
-    const top=Math.min(h*.89-zoom*500,Math.max(zoom*103,h*.49-zoom*226));
-    if(top+zoom*668<h){
-      ctx.save();ctx.translate(w*.5+p.show*zoom*66,top+zoom*677);
-      ctx.scale(zoom,zoom);ctx.fillStyle='#67342d55';
-      ctx.beginPath();ctx.ellipse(0,0,148,17,0,0,7);ctx.fill();ctx.restore();
+    const full=wide || w/h<.88;
+    const zoom=Math.min(h/(full?1850:954),w/(670+200*p.show+116*p.wave));
+    const origin=full?h*.385:h*.59;
+    headX=w*.5+zoom*(p.show*88+p.wave*43);headY=origin-zoom*225;headRadius=zoom*275;
+    ctx.save();ctx.translate(headX,origin);ctx.scale(zoom,zoom);
+    if(full){
+      ctx.fillStyle='#69362055';ctx.beginPath();ctx.ellipse(0,807,199,25,0,0,Math.PI*2);ctx.fill();
     }
-    headX=w*.5+zoom*(p.show*66+p.wave*44);headY=top+zoom*174;headRadius=zoom*188;
-    ctx.save();ctx.translate(headX,top);ctx.scale(zoom,zoom);drawChild(ctx,p);
+    character.portrait(ctx,p);
     if(state.pat>.15){
       for(let i=0;i<3;i++){
         const a=(elapsed*.65+.33*i)%1;
-        ctx.save();ctx.translate(166+30*Math.sin(i+3*a),106-140*a);ctx.scale(1-a*.55,1-a*.55);
+        ctx.save();ctx.translate(223+48*Math.sin(i+3*a),-202-150*a);ctx.scale(1-a*.55,1-a*.55);
         ctx.fillStyle='#ff8373';ctx.globalAlpha=state.pat*(1-a);
         ctx.fill(new Path2D('M0 12C-39 -11 -9 -26 0 -11C12 -27 39 -10 0 12Z'));ctx.restore();
       }
@@ -234,6 +226,12 @@
   $('face').onclick=()=>{location.hash='face';switchMode(false);};
   $('room').onclick=()=>{location.hash='room';switchMode(true);};
   window.onhashchange=()=>switchMode(mode());
+  $('zoom').onclick=()=>{
+    wide=!wide;
+    $('zoom').setAttribute('aria-pressed',String(wide));
+    $('zoom').title=wide?'看近景':'看全身';
+    draw();
+  };
   $('track').onclick=()=>{track=!track;mouse=null;refresh();};
   $('pause').onclick=()=>play(paused);
   $('full').onclick=async()=>{
@@ -244,5 +242,8 @@
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else run();});
   window.addEventListener('resize',resize);
   new ResizeObserver(resize).observe(stage);
-  buttons();resize();run();
+  buttons();resize();
+  character.ready.then(()=>{
+    loaded=true;draw();run();
+  }).catch(()=>{ $('hint').textContent='角色素材未能加载，请重新打开完整的离线预览。'; });
 })();
