@@ -1064,12 +1064,15 @@ function renderAvatar(st) {
   const img = $('avatar-img');
   const state = avatarStateCache;
   if (!state || !state.enabled || !Object.keys(avatarImgs).length) { panel.classList.add('hidden'); return; }
-  const item = avatarImgs[exprOverride || state.expression] || avatarImgs.idle;
+  const expression=exprOverride || state.expression;
+  const item = avatarImgs[expression] || avatarImgs.idle;
   if (!item) { panel.classList.add('hidden'); return; }
   // 同一个 dataUrl 不要重复赋值：重设 src 会触发"更新图像数据"，浏览器重新解码，
   // GIF 会从头播放。桌面小人（pet.js 的 show）一直有这道判等，两处口径要一致。
   if (img.getAttribute('src') !== item.dataUrl) img.src = item.dataUrl;
   img.alt='孩子的样子 · '+item.cn;
+  img.classList.toggle('pixel-portrait',!item.fromUser);
+  img.classList.toggle('seated',!item.fromUser && expression==='sleepy');
   const h = (state.size || 160) + 'px';
   if (img.style.height !== h) img.style.height = h;
   panel.classList.remove('hidden');

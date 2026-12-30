@@ -177,6 +177,13 @@ main {
   animation: breathe 4s ease-in-out infinite;
   transition: transform .12s ease;
 }
+/* 只在聊天里显示到卫衣腰部。坐姿的绿芽比站姿低约 21 个原图像素。 */
+#avatar-img.pixel-portrait {
+  aspect-ratio: 280 / 266;
+  object-fit: cover;
+  object-position: center top;
+}
+#avatar-img.pixel-portrait.seated { object-position: center 14%; }
 #avatar-img:hover { transform: translateY(-2px); }
 #avatar-img.talking { animation: breathe 1.2s ease-in-out infinite; }
 #avatar-img.pop { animation: avatar-pop .3s ease; }

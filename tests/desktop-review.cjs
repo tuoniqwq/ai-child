@@ -2582,6 +2582,10 @@ server.listen(0,'127.0.0.1',async()=>{try {
     const pet = await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('pet.html')&&!i.webContents.isLoading()));
     const petJs = code => pet.webContents.executeJavaScript(code);
     await wait(async()=>await petJs("pet.naturalWidth===280") && js("$('avatar-img').naturalWidth===280"));
+    // 仅聊天窗口取上半身。桌面小人、图库和用户自己导入的图片保留原比例。
+    const portrait=()=>js("(()=>{const img=$('avatar-img'),s=getComputedStyle(img);return s.objectFit==='cover' && img.clientWidth>img.clientHeight && img.clientHeight===avatarStateCache.size})()");
+    assert.ok(await portrait(),'聊天像素头像应该是半身');
+    assert.equal(await petJs("getComputedStyle(pet).objectFit"),'contain');
     await js("$('avatar-gallery').open=true;true");
     await wait(()=>js("document.querySelectorAll('#avatar-faces img').length===12 && Array.from(document.querySelectorAll('#avatar-faces img')).every(i=>i.naturalWidth===280 && i.naturalHeight===414)"));
     assert.equal(await js("new Set(Object.values(avatarImgs).map(i=>i.dataUrl)).size"),12);
@@ -2591,6 +2595,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
       await wait(async()=>await js("$('avatar-img').src===avatarImgs."+key+".dataUrl") && await petJs("pet.src===images."+key+".dataUrl"));
     }
     await wait(async()=>await js("!exprOverride") && await petJs("!exprOverride"));
+    assert.ok(await portrait());
     await js("$('avatar-img').click();true");
     await wait(async()=>await js("['sleepy','shy','love'].includes(exprOverride)") && await petJs("!!exprOverride"));
     assert.equal(await js("exprOverride"),await petJs("exprOverride"));
@@ -2601,6 +2606,9 @@ server.listen(0,'127.0.0.1',async()=>{try {
       const user=style==='auto';
       await wait(async()=>await petJs("images.idle.fromUser")==user && await js("avatarImgs.idle.fromUser")==user);
       assert.equal(read('settings.json').avatar.style,style);
+      await js("clearTimeout(exprTimer);exprOverride='idle';renderAvatar();true");
+      assert.equal(await portrait(),!user);
+      await js("exprOverride='';renderAvatar();true");
     }
     assert.deepEqual(fs.readFileSync(path.join(data,'形象','平静.png')),fs.readFileSync(path.join(pkg,'assets/tray.png')));
     report.pixelAvatars=true;
