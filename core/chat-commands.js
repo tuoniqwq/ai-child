@@ -73,7 +73,7 @@ function createChatCommands(store, attachmentCharCap, workshop) {
     if(answer) return {localProvider:'本机小屋',localReply:answer,view:query.view};
     const name=store.persona.name;
     const last=store.history.messages.at(-1);
-    const pending=last?.role==='assistant' && last.pendingTodoId
+    const pending=last?.role==='assistant' && last.pendingTodoId && !(Date.parse(last.time)>Date.now())
       ? store.reminders.items.find(r=>r.id===last.pendingTodoId) : null;
     const timed = chatReminder(name && clean.startsWith(name) && /^[，,、\s]/.test(clean.slice(name.length))
       ? clean.slice(name.length).replace(/^[，,、\s]+/,'') : clean,pending);
@@ -113,7 +113,7 @@ function createChatCommands(store, attachmentCharCap, workshop) {
       if(code) return {original,clean,withImage,code};
     }
     if (!payload?.listening && !payload?.file && /^(?:(?:好[的呀啊]?|行|那|那你|你|现在|就)[，,\s]*)*(?:画吧|画一下吧|开始画吧|画给我看)[啦呀啊！!。\s]*$/.test(original)) {
-      const last = fileContext.backgroundRows(store.history.messages,1)[0];
+      const last = fileContext.backgroundRows(store.history.messages,1,new Date())[0];
       // 本轮明确说“画吧”只满足紧邻的同意条件，撤回和其他前提仍然有效。
       const offered=last?.role==='assistant' && !last.image && !last.drawingCancelledAt &&
         last.content;

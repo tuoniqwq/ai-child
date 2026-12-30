@@ -89,7 +89,11 @@ function interpret(store,options,result,changes,now,finished=now) {
   // 梦境、空结果和资料中的单独指令不能充当新经历。
   const grounded=['thought','interest','growth','mood'].some(k=>changes[k]?.text) ||
     (enabled(store,'growth') && Object.hasOwn(changes,'pursuit'));
-  if(!grounded) return next==='quiet' || next==='sketch' || next==='draft'?'quiet':undefined;
+  if(!grounded) {
+    // 缺少创作依据时，私人画也不能回退成公开活动。跳过本轮与独处开关无关。
+    if(next==='sketch' || next==='draft') return 'skip';
+    return next==='quiet' ? next : undefined;
+  }
   if(fields.focus && enabled(store,'room') && result.focus==='release') {
     changes.focus=null;
     if(store.emotion.life?.roomChoices?.length) changes.roomChoices=[];

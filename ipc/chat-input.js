@@ -40,17 +40,30 @@ function createChatInput({
   function withdrawPending(text) {
     if(!pendingReminders.size) return;
     const line=plainEnding(text);
+    // 只撤销尚未落盘的请求。指明“两件”时不能顺带撤掉第三件。
+    const all=/^(?:算了[，,]?)?(这两个|这两件|这两条|这些|全部|所有)(?:提醒)?都?(?:不用|不要|不必|别)(?:再)?提醒(?:我)?(?:了|吧)*$/.exec(line);
+    if(all) {
+      if(!all[1].startsWith('这两') || pendingReminders.size===2) pendingReminders.clear();
+      return;
+    }
     const m=/^(?:算了[，,]?|先|暂时|还是)?(?:取消|不用|不要|不必|别|不)(?:再)?(?:提醒(?:我)?|设(?:置)?(?:提醒)?)(.*?)$/.exec(line);
     if(!m) return;
-    const topic=m[1].replace(/[了吧啦]+$/,'');
-    const matching=[...pendingReminders].filter(r=>!topic || r.source.endsWith(topic));
-    if(matching.length===1) pendingReminders.delete(matching[0]);
+    // 优先保留“书吧”这样的完整词，找不到时才尝试忽略礼貌语气词。
+    const topic=m[1].replace(/[了啦]+$/,'');
+    const base=topic.replace(/[了吧啦]+$/,'');
+    const jobs=[...pendingReminders];
+    for(const suffix of base ? new Set([topic,base,base+'吧']) : ['']) {
+      const matches=jobs.filter(job=>job.source.endsWith(suffix));
+      if(matches.length===1) pendingReminders.delete(matches[0]);
+      if(matches.length) return;
+    }
   }
 
   // 仅在统一意图判断未接管提醒时使用旧解析流程。
   // 先并行解析，等聊天回复保存成功再提交。失败或重试不会挤掉旧待办。
   function maybeParseReminder(clean) {
     if (!looksLikeReminder(clean) || declinesNewReminder(clean)) return null;
+    const target=store.reminders;
     const parsed = parseReminder(brain,clean).catch(err => {
       console.log('[提醒] 解析失败：' + err.message);
       return null;
@@ -59,15 +72,19 @@ function createChatInput({
     return () => {
       if (committed) return;
       committed = true;
-      const job={source:clean.replace(/[\s。！!]+/g,'')};
+      const job={source:plainEnding(clean)};
       pendingReminders.add(job);
       const task = parsed.then(r => {
-        if (!pendingReminders.delete(job) || store.locked) return;
+        if (!pendingReminders.delete(job) || store.locked || store.reminders!==target) return;
         if (!r) {
           if ((/提醒我/.test(clean) || (/叫我|喊我/.test(clean) && /分钟|[点时秒]|明天|一会儿/.test(clean))) &&
               !/取消|不用|不要|别再|功能|坏了/.test(clean)) {
             notifyNote('这次没有新增提醒。请写清时间和事情，例如“十分钟后提醒我喝水”。');
           }
+          return;
+        }
+        if(Date.parse(r.dueAt)<=Date.now()) {
+          notifyNote('解析完成时指定时间已过，没有新增提醒。请重新告诉我时间。');
           return;
         }
         store.addReminder(r);

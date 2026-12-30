@@ -454,7 +454,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
       const { recent, keyOf, priorTries, cues, sources, generate } = proactiveChoices(store, hooks, now);
       const drawing=sources.includes(hooks.tryDrawCue);
       const pending=scheduledDrawing(store,hooks,sources,generate,now);
-      const wantsQuiet=sulkPlan(store,now,next);
+      const wantsQuiet=next==='skip' || sulkPlan(store,now,next);
       // 暂停或被占用的旧图由绘画轮次重试，不能一直抢走下一次说话机会。
       if(pending?.promise) next='draw';
       else if(next==='sketch' || next==='draft') {
