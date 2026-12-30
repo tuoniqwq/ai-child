@@ -25,6 +25,42 @@ const EXPRESSIONS = [
   face('love','捧心',8,['捧心','喜欢','love'])
 ];
 
+// 对照 pixel-child 和 pixel-faces 两张图集。这里只描述程序里的造型，不定义性格或真实身体。
+const PIXEL_LOOK = '蓬松的棕色卷发，头顶一缕翘发带绿芽，棕色大眼睛，黄色连帽衫，棕色斜挎包';
+const PIXEL_DETAILS = '胸前有小熊图案，包上挂着蓝色小鸟，穿深色短裤、白袜和红棕色运动鞋';
+const POSES = {
+  idle:'微笑站着',happy:'眯眼笑着挥手',sad:'含泪揉眼睛',shy:'闭眼脸红，双手抓着背带',
+  sleepy:'盘腿坐着打盹',surprised:'睁大眼，双手贴着脸',curious:'睁着大眼睛，手搭在额前张望',
+  thinking:'托着下巴',proud:'闭眼叉腰',angry:'皱眉抱臂',worried:'双手攥在胸前',love:'笑着捧一颗红心'
+};
+
+function avatarLines(store, now, mood) {
+  const settings=store.settings?.avatar || {};
+  const base=expressionForMood(mood);
+  const snapshot=store.avatarSnapshot?.(now,base) || {};
+  const key=snapshot.expression || base;
+  const face=EXPRESSIONS.find(item=>item.key===key);
+  const chat=settings.enabled===true,pet=store.settings?.pet?.enabled===true;
+  const pixel=settings.style==='pixel' || snapshot.fromUser===false;
+  // 追问“还有呢”“哪里是蓝色的”时也需要完整造型，不靠提问关键词猜。
+  const lines=['你在小屋里的像素形象：'+PIXEL_LOOK+'。',PIXEL_DETAILS+'。造型资料不代表能看见屏幕。'];
+  if(!chat && !pet) return [...lines,'聊天头像和桌面小人均已关闭。'];
+  const where=[chat?'聊天头像':'',pet?'桌面小人':''].filter(Boolean).join('和');
+  if(!pixel){
+    lines.push(where+(snapshot.fromUser?'当前用自定义图片，':'当前图片未确认，')+'不知道图中长相，不要套用小屋造型。');
+    return lines;
+  }
+  const views=[chat?'聊天半身':'',pet?'桌面全身':''].filter(Boolean).join('、');
+  lines.push(views+'沿用这个造型。'+(face?'本轮开始时的表情图是'+face.cn+'（'+POSES[key]+'）。':''));
+  return lines;
+}
+
+// 只给明确画孩子本人的画题补内置特征，不改原画题、承诺和配文。
+function portraitSubject(subject) {
+  if(!/^(?:一[幅张个]|个|张|幅)?(?:你自己(?:的(?:样子|模样|自画像|肖像))?|你本人|你的(?:样子|模样|自画像|肖像)|自画像)(?:$|[，,。！!\s])/.test(subject)) return subject;
+  return subject+'（参考小屋里的像素形象：'+PIXEL_LOOK+'，'+PIXEL_DETAILS+'。）';
+}
+
 // 顺序即优先级：同名时优先用前面的格式（静图比动图轻，所以 gif 放最后）
 const EXTS = ['.png', '.webp', '.jpg', '.jpeg', '.gif'];
 // 这几个是动图格式：不能走 nativeImage 解码，否则只剩第一帧
@@ -191,4 +227,4 @@ function patLine(rnd = Math.random) {
   return PAT_LINES[Math.floor(rnd() * PAT_LINES.length) % PAT_LINES.length];
 }
 
-module.exports = { EXPRESSIONS, PET_SIZES, PET_ASPECT, PET_SIZE_LABELS, AVATAR_SIZES, ANIMATED_EXTS, normalizePetSize, petHeight, petSizeLabel, expressionForMood, expressionForText, expressionFromToken, findUserImage, patPlan, patLine };
+module.exports = { EXPRESSIONS, avatarLines, portraitSubject, PET_SIZES, PET_ASPECT, PET_SIZE_LABELS, AVATAR_SIZES, ANIMATED_EXTS, normalizePetSize, petHeight, petSizeLabel, expressionForMood, expressionForText, expressionFromToken, findUserImage, patPlan, patLine };

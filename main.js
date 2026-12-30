@@ -333,10 +333,12 @@ function notifyNote(text) { pushTextOrQueue('⚠ ' + text, 'AI 孩子'); }
 const EXPR_PROMPT = '读下面这句话，判断说话者的情绪。只回一个英文单词（不要标点、不要解释）：happy / sad / shy / surprised / sleepy / curious / thinking / proud / angry / worried / love / neutral\n\n句子：';
 
 let exprSeq = 0; // 连发多条时，丢弃过期的判断结果
+let lastExpression = null;
 
 function emitExpression(key, duration=8000) {
   if (!key) return;
   const payload = { expression: key, until: Date.now() + duration };
+  lastExpression = payload;
   for (const w of [win, petWin]) {
     if (w && !w.isDestroyed()) w.webContents.send('child-expression', payload);
   }
@@ -573,7 +575,10 @@ function avatarSig(picks) {
 function buildAvatarAssets() {
   const picks = avatarPicks();
   const sig = avatarSig(picks);
-  if (avatarCache.sig === sig && avatarCache.result) return avatarCache.result;
+  if (avatarCache.sig === sig && avatarCache.result) {
+    avatarCache.style=store.settings.avatar?.style;
+    return avatarCache.result;
+  }
 
   const out = {};
   const sheets=new Map();
@@ -590,8 +595,16 @@ function buildAvatarAssets() {
     }
   }
   const result = { expressions: out, userCount: fromUser, sig };
-  avatarCache = { sig, result };
+  avatarCache = { sig, result, style:store.settings.avatar?.style };
   return result;
+}
+
+// 复用窗口实际解码后的结果（包括自定义图片损坏时的回退）。聊天不重新读图，也不传路径或图片。
+function avatarSnapshot(now, baseExpression) {
+  const expression=lastExpression?.until > +now ? lastExpression.expression : baseExpression;
+  const images=avatarCache.style===store.settings.avatar?.style ? avatarCache.result?.expressions : null;
+  const key=images && !images[expression] ? 'idle' : expression;
+  return {expression:key,fromUser:images?.[key]?.fromUser};
 }
 
 // ============ IPC ============
@@ -1178,6 +1191,7 @@ app.whenReady().then(() => {
   if (!gotLock) return;
   const dir = dataDir();
   store = new MemoryStore(dir);
+  store.avatarSnapshot=avatarSnapshot;
   workshop = new Workshop(store);
   store.skills = new (require('./core/skills').SkillBook)(store);
   workshop.onPlansChanged=()=>sendVisible('child-living-changed');

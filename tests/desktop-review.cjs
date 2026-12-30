@@ -2628,6 +2628,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await js('window.child.proactiveNow()');
     assert.equal(calls.length,1);
     assert.match(lastUserText,/下次一起认燕子/);
+    assert.match(lastUserText,/棕色卷发.*绿芽.*黄色连帽衫/);
     await wait(()=>petJs("!document.getElementById('pet-note').hidden"));
     assert.equal(await petJs("document.getElementById('pet-note-text').textContent"),'本机配文');
     assert.equal(read('workshop.json').topics[0].offered,true);
@@ -2656,6 +2657,21 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.equal(calls.length,1);
     report.topicThroughExistingLoop=true;report.petNoteSnoozeAndRead=true;
     report.petNoteHighlightsOriginal=true;
+    const askLook=async text=>{
+      await js('window.child.sendMessage('+JSON.stringify(text)+')');
+      assert.equal(lastUserText,text);
+      assert.doesNotMatch(JSON.stringify(lastRequest),/data:image|平静\.png/);
+      return lastRequest.messages[0].content;
+    };
+    fixtureNow+=10000;
+    assert.match(await askLook('你长什么样？'),/聊天半身、桌面全身/);
+    await js('window.child.pat()');
+    assert.match(await askLook('你现在是什么表情？'),/表情图是(困|害羞|捧心)/);
+    fixtureNow+=10000;
+    await js("$('set-avatar-style').value='auto';window.child.saveSettings(collectSettings()).then(()=>refreshAvatar())");
+    await wait(()=>js('avatarImgs.idle.fromUser'));
+    assert.match(await askLook('你的聊天头像是什么样子？'),/自定义图片/);
+    report.avatarContext=true;
     server.close();return finish();
   }
   if(auditMode==='same-art'){

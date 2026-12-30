@@ -9,6 +9,7 @@ const {
 const { decision } = require('../core/model-decision');
 const { inQuietHours,sharedDrawings } = require('../core/proactive');
 const { buildDrawTopicPrompt } = require('../core/prompt');
+const { portraitSubject } = require('../core/avatar');
 const {inspiration}=require('../core/life-links');
 const growth=require('../core/growth');
 const { localDateKey } = require('../core/diary');
@@ -30,7 +31,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     const cfg = imageCfg();
     const model = cfg.model || provider.model;
     if (!model) throw new Error('还没填画图模型名（设置 → 图片）');
-    const body = buildGenBody({ prompt, model, size: cfg.size });
+    const body = buildGenBody({ prompt:portraitSubject(prompt), model, size: cfg.size });
     const local = provider.local === true; // 本机画图服务（如本地 SD）不拦私网；imageProvider 已经判过
     onAttempt?.();
     const { buf } = await fetchLimited(provider.baseUrl + '/images/generations', {
@@ -97,7 +98,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
       catch { console.log('[画图] 本次绘画经验未保存'); }
     };
     function planRequest(compact,strokes) {
-      let content=pixelPrompt(subject,require('../core/inner-life').current(store),compact,size,strokes);
+      let content=pixelPrompt(portraitSubject(subject),require('../core/inner-life').current(store),compact,size,strokes);
       const lesson=!opts.illustration && growth.artLesson(store,new Date());
       if(lesson) content+='\n'+lesson;
       const hint=!opts.illustration && store.skills?.hint('art');
