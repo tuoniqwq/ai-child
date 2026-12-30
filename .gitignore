@@ -10,6 +10,16 @@
 !/LETTER_TO_NEXT_AI.md
 !/BUILD.md
 !/ROADMAP.md
+!/previews/
+/previews/*
+!/previews/companion/
+/previews/companion/*
+!/previews/companion/index.html
+!/previews/companion/puppet.js
+!/previews/companion/scene.js
+!/previews/companion/style.css
+!/previews/companion/room.png
+!/previews/companion/export.cjs
 !/tools/
 /tools/*
 !/tools/app-asar.cjs

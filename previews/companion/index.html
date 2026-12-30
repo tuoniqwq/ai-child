@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'self'; script-src 'self'; connect-src 'none'">
+  <title>小芽的午后 · AI 孩子形象预览</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="stage" aria-label="AI 孩子离线动画预览">
+  <div id="light"></div>
+  <canvas id="scene" aria-label="近景中摸摸头，或在小屋里点击地面走动"></canvas>
+  <nav aria-label="切换形象">
+    <button id="face" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M12 8Q11 3 17 3Q17 7 12 8M12 8Q10 4 6 5Q7 9 12 8M4 15Q4 8 12 8T20 15Q20 21 12 21T4 15Z M9 14v1m6-1v1"/></svg>面对面</button>
+    <button id="room" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M2 11 12 3 22 11M5 9v11h14V9M10 20v-6h4v6"/></svg>像素小屋</button>
+  </nav>
+  <div id="tools">
+    <button id="track" title="视线跟随" aria-label="视线跟随" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M2 12Q12 -2 22 12Q12 26 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="off" d="M3 3l18 18"/></svg></button>
+    <button id="pause" title="暂停动画" aria-label="暂停动画"><svg viewBox="0 0 24 24"><path class="pause" d="M8 5v14M16 5v14"/><path class="play" d="M7 4l12 8-12 8Z"/></svg></button>
+    <button id="full" title="切换全屏" aria-label="切换全屏"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/></svg></button>
+  </div>
+  <output id="line" aria-live="polite"></output>
+  <footer>
+    <div id="hint"></div>
+    <div id="actions" role="group" aria-label="动作预览"></div>
+  </footer>
+</main>
+<script src="puppet.js"></script>
+<script src="scene.js"></script>
+</body>
+</html>
