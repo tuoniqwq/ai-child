@@ -69,6 +69,7 @@
         <button type="button" class="mini" data-room="paint" aria-pressed="false">一起画</button>
         <button type="button" class="mini" data-room="topics" aria-pressed="false">续聊便签</button>
         <button type="button" class="mini" data-room="home" aria-pressed="false">房间</button>
+        <button type="button" class="mini" data-room="pixel" aria-pressed="false">像素小屋</button>
         <button type="button" class="mini" data-room="living" aria-pressed="false">生活手记</button>
         <button type="button" class="mini" data-room="atelier" aria-pressed="false">创作间</button>
         <button type="button" class="mini" data-room="skills" aria-pressed="false">技能本</button>
@@ -165,13 +166,27 @@
         </form>
         <div id="topic-list" class="workshop-list"></div>
       </section>
+      <section id="room-pixel" class="hidden" aria-label="像素小屋">
+        <div class="pixel-stage">
+          <canvas id="pixel-scene" width="320" height="200" aria-label="点地板散步，点小人打招呼，点花盆看浇花动作"></canvas>
+          <div class="pixel-tools">
+            <button type="button" id="pixel-pause">暂停</button>
+            <button type="button" id="pixel-expand" aria-pressed="false">放大</button>
+          </div>
+        </div>
+        <div id="pixel-actions" role="group" aria-label="小人动作"></div>
+        <small id="pixel-hint">点小人打招呼，点地板走动。动作只在这里播放，不改存档。</small>
+      </section>
       <section id="room-home" class="hidden">
         <nav id="house-rooms" aria-label="逛逛小屋"></nav>
         <div class="room-board" id="room-board">
           <canvas id="room-scene" width="240" height="150" role="img" aria-label="小人的房间和家具"></canvas>
           <canvas id="house-sky" width="240" height="150" aria-hidden="true"></canvas>
           <div id="house-hits"></div>
-          <img id="room-walker" alt="" class="room-walker">
+          <div id="room-walker" class="room-walker" aria-hidden="true">
+            <img id="room-avatar" alt="">
+            <canvas id="room-sprite" width="896" height="128" hidden></canvas>
+          </div>
           <canvas id="room-prop" width="256" height="32" aria-hidden="true" class="hidden"></canvas>
           <button type="button" id="room-notebook" title="翻开《最初的搭档》" aria-label="翻开《最初的搭档》" aria-haspopup="dialog"></button>
         </div>
@@ -830,6 +845,8 @@
   <script src="story.js"></script>
   <script src="skills.js"></script>
   <script src="house-games.js"></script>
+  <script src="pixel-child.js"></script>
+  <script src="pixel-room.js"></script>
   <script src="house-ui.js"></script>
   <script src="atelier-media.js"></script>
   <script src="atelier.js"></script>

@@ -61,7 +61,7 @@
 .topic-actions button:nth-child(2) { margin-left: auto; }
 .room-board { position: relative; border: 1px solid #5c4653; overflow: hidden; background: #3a2c3f; border-radius: 9px; }
 #room-scene { display: block; width: 100%; height: auto; image-rendering: pixelated; }
-.room-walker { position: absolute; width: 15%; height: 30%; object-fit: contain; object-position: bottom center; left: 43%; top: 78%; transform: translate(-50%, -100%); pointer-events: none; filter: drop-shadow(0 3px 2px #28233372); }
+.room-walker { position: absolute; width: 15%; height: 30%; left: 43%; top: 78%; transform: translate(-50%, -100%); pointer-events: none; filter: drop-shadow(0 3px 2px #28233372); }
 #room-home:not(.hidden) .room-walker.is-moving { animation: room-wander .64s ease-in-out infinite; }
 .modal.hidden .room-walker { animation-play-state: paused !important; }
 @keyframes room-wander {

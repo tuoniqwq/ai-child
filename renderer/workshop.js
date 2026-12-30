@@ -17,7 +17,9 @@
     return el;
   }
 
+  const pixelRoom=createPixelRoom({api,tell,control});
   async function show(name, original) {
+    if(activeTab==='pixel')pixelRoom.leave();
     if(activeTab==='atelier')atelier.leave();
     clearTimeout(roomTimer);
     house.stop();
@@ -59,11 +61,13 @@
         if (currentTab(turn,'paint') && paintCompletion) tell(paintCompletion);
       }
       if (name === 'topics') await refreshTopics(turn);
+      if (name === 'pixel') await pixelRoom.enter();
       if (name === 'home') await changeRoom('visit', undefined, turn);
     } catch (e) { if (turn === revision && visible()) tell(friendlyError(e)); }
   }
 
   function hide() {
+    if(activeTab==='pixel')pixelRoom.leave();
     if(activeTab==='atelier')atelier.leave();
     clearTimeout(roomTimer);
     house.stop();
@@ -85,7 +89,7 @@
   for (const tab of modal.querySelectorAll('[data-room]')) tab.addEventListener('click', () => show(tab.dataset.room));
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && visible() && $('image-modal').classList.contains('hidden')) {
-      hide();
+      if(!pixelRoom.collapse())hide();
       e.stopImmediatePropagation();
     }
   }, true);
@@ -187,6 +191,7 @@
   function refreshLife() {
     const turn=revision;
     if(currentTab(turn,'story')) storyDesk.refresh().catch(e=>{if(currentTab(turn,'story')) tell(friendlyError(e));});
+    if(currentTab(turn,'pixel'))pixelRoom.refresh();
     if(currentTab(turn,'home') && !roomTask) changeRoom('peek');
     if(currentTab(turn,'living')) journal.showLife(()=>currentTab(turn,'living')).catch(e=>{if(currentTab(turn,'living')) tell(friendlyError(e));});
   }

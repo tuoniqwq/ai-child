@@ -1,5 +1,7 @@
 function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
   const kit=houseKit,panel=$('house-panel'),walker=$('room-walker'),prop=$('room-prop'),scene=$('room-scene');
+  const avatar=$('room-avatar'),sprite=$('room-sprite');
+  let decoded=false;
   const sky=$('house-sky'),hits=$('house-hits'),reduce=matchMedia('(prefers-reduced-motion: reduce)');
   let space='bedroom',tab='',filter='今日',selected='',game='',shared='',data,h,list=[],first=true;
   let timer,walk,forecast,sequence=0,guest='',animation,previewKey=0,walkPreference=null;
@@ -124,8 +126,17 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     $('room-motion').setAttribute('aria-pressed',String(moving));
     walker.classList.toggle('is-moving',moving);
     const expression=moving?'idle':pose==='sleep'?'sleepy':pose==='bird'?'happy':'idle';
-    const url=avatarImgs[expression]?.dataUrl || avatarImgs.idle?.dataUrl || '../assets/character/'+expression+'.png';
-    if(walker.getAttribute('src')!==url)walker.src=url;
+    const item=avatarImgs[expression]?.fromUser?avatarImgs[expression]:avatarImgs.idle?.fromUser?avatarImgs.idle:avatarImgs[expression];
+    const url=item?.dataUrl || avatarImgs.idle?.dataUrl || '../assets/character/'+expression+'.png';
+    if(avatar.getAttribute('src')!==url)avatar.src=url;
+    const custom=item?.fromUser;
+    if(!decoded && !custom)pixelChild.load().then(()=>{
+      if(decoded)return;
+      decoded=true;
+      if(available())motion();
+    }).catch(()=>{}); // 图集损坏时保留原有形象与道具
+    const builtin=decoded && !custom;
+    avatar.hidden=builtin;sprite.hidden=!builtin;
     prop.classList.toggle('still',walkPreference===false);
     const present=resident()===space || !!shared;
     walker.hidden=!present;prop.hidden=!present;
@@ -137,7 +148,14 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     function at([x,y]){position(walker,x,y);position(prop,x,y);}
     at(pos);
     const canWalk=!reduce.matches && walkPreference!==false;
-    prop.classList.toggle('hidden',moving || !drawRoomAction(prop,pose));
+    const still=moving?'idle':({sleep:'rest',rest:'rest',water:'water',book:'book'})[pose]||'idle';
+    const hasProp=!moving && !(builtin && ['book','water'].includes(pose)) && drawRoomAction(prop,pose);
+    function stance(direction=0){
+      if(builtin)pixelChild.strip(sprite,direction?'walk':still,direction||1);
+      prop.classList.toggle('hidden',!hasProp || !!direction);
+    }
+    sprite.classList.toggle('still',!canWalk);
+    stance();
     if(!canWalk)return;
     const reading=goal?.use==='read' && data.bookPage && !shared && !['yard','balcony'].includes(space);
     const painting=goal?.use==='paint' && data.recentArt && !shared && !['yard','balcony'].includes(space);
@@ -153,12 +171,13 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
       const frames=points.map(([x,y])=>({left:x/2.4+'%',top:y/1.5+'%'}));
       at(points[0]);pos=points.at(-1);
       if(frames.length>1) {
+        if(builtin)stance(pos[0]<points[0][0]?-1:1);
         walk=walker.animate(frames,{duration:100*(frames.length-1),fill:'forwards'});
         animation=prop.animate(frames,{duration:100*(frames.length-1),fill:'forwards'});
       }
       timer=setTimeout(()=>{
         if(turn!==sequence||!available())return;
-        at(pos);walk?.cancel();animation?.cancel();
+        at(pos);walk?.cancel();animation?.cancel();stance();
         index++;
         if(index>=path.length && !moving || shared) {
           const reached=Math.hypot(pos[0]-path.at(-1)[0],pos[1]-path.at(-1)[1])<25;
