@@ -15,14 +15,16 @@ let readerScript;
 async function extractDocument(filePath, limit = 8000) {
   if (!isDocument(filePath)) throw new Error('不支持这种文档格式');
   if (process.platform !== 'win32') throw new Error('文档读取需要 Windows 系统组件');
-  const chars = Math.max(1, Math.min(65536, Math.trunc(Number(limit)) || 8000));
+  const chars = Math.max(1, Math.min(320000, Math.trunc(Number(limit)) || 8000));
   readerScript ||= await fs.promises.readFile(path.join(__dirname, 'documents.ps1'), 'utf8');
   const executable = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   return new Promise((resolve, reject) => {
     const cmd = '[Console]::InputEncoding=[Text.UTF8Encoding]::new($false); & ([scriptblock]::Create([Console]::In.ReadToEnd()))';
     const child = execFile(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-Command', cmd], {
       env: { ...process.env, AI_CHILD_DOCUMENT: path.resolve(filePath), AI_CHILD_CHARS: String(chars) },
-      windowsHide: true, timeout: 45000, maxBuffer: 1024 * 1024, encoding: 'utf8'
+      windowsHide: true, timeout: 45000,
+      // PowerShell 的 JSON 最多为每个 UTF-16 码元输出 6 个转义字符。
+      maxBuffer: Math.max(1024 * 1024, chars * 6 + 4096), encoding: 'utf8'
     }, (err, stdout) => {
       if (err) return reject(new Error(err.killed ? '本机文档解析超时' : '无法运行 Windows 文档读取组件'));
       try {

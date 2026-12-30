@@ -6,7 +6,7 @@ const { isDocument, extractDocument } = require('./documents');
 const PICKED_MAX_KB = 16 * 1024;
 const LEGACY_EXT = '.txt .md .markdown .json .csv .log .ini .cfg .yml .yaml .xml .html .htm .css .js .ts .py .bat .cmd .ps1 .java .c .h .cpp .go .rs .lua .toml .sql .conf .properties'.split(' ');
 const binaryExt = /\.(?:exe|dll|msi|com|sys|lnk|pif|bin|iso|7z|rar|gz|zip|mp[34]|mkv|wav|avi|mov|flac|woff2?|ttf|jpe?g|png|gif|webp|bmp|tiff?|ico|heic|sqlite3?|db|class|pyc)$/i;
-const sensitiveName = /密码|密钥|口令|凭据|password|secret|token|credential|api[-_ ]?key|\.(?:pem|pfx|p12|key|kdbx|env)$/i;
+const sensitiveName = /密码|密钥|口令|凭据|password|secret|token|credential|api[-_ ]?key|\.(?:pem|pfx|p12|key|kdbx|env)$|(?:^|\.)env\./i;
 const MAX_AUTONOMOUS_DIRS = 12;
 
 // 程序自己的数据目录：模块级"死规矩"，任何人调用都必须拒绝，
@@ -62,8 +62,12 @@ function realOrNull(p) {
   try { return fs.realpathSync(p); } catch (e) { return null; }
 }
 
-function activeReadDirs(cfg) {
-  const denied = [protectedDir, ...(cfg.denyDirs || [])].filter(Boolean).map(dir => realOrNull(dir) || path.resolve(dir));
+function deniedRoots(cfg) {
+  return [protectedDir, ...(Array.isArray(cfg.denyDirs) ? cfg.denyDirs : [])].filter(Boolean)
+    .map(dir => realOrNull(dir) || path.resolve(String(dir)));
+}
+
+function activeReadDirs(cfg, denied = deniedRoots(cfg)) {
   return [...new Set(normalizeDirs(cfg.autonomousDirs).slice(0, MAX_AUTONOMOUS_DIRS).map(realOrNull))]
     .filter(dir => dir && dir !== path.parse(dir).root && !denied.some(root => isInside(dir, root)));
 }
@@ -88,16 +92,14 @@ function inspectFile(filePath, cfg, picked = false) {
   if (!picked && !inside) return { ok: false, reason: '这个文件不在你允许的文件夹里，已拦下' };
 
   // 程序自己的数据目录一律不读：里面有 settings.json（钥匙密文），不该外发
-  const denyList = [protectedDir, ...(Array.isArray(c.denyDirs) ? c.denyDirs : [])].filter(Boolean);
-  const denied = denyList.some(d => {
-    const rd = realOrNull(d) || path.resolve(String(d));
-    return isInside(real, rd);
-  });
+  const denied = deniedRoots(c).some(dir => isInside(real, dir));
   if (denied) return { ok: false, reason: '这是程序自己的数据目录，不读（里面有你的设置和钥匙）' };
 
   let st;
   try { st = fs.statSync(real); } catch (e) { return { ok: false, reason: '读不到文件信息：' + e.message }; }
   if (!st.isFile()) return { ok: false, reason: '这不是一个文件（可能是文件夹）' };
+
+  if (!picked && st.nlink > 1) return { ok:false, reason:'文件有多个硬链接，无法确认授权范围，请手动选择。' };
 
   const maxKB = picked ? PICKED_MAX_KB : Math.max(1, Math.min(1024, Number(c.maxKB) || 50));
   const maxBytes = maxKB * 1024;
@@ -157,7 +159,7 @@ async function readAttachment(filePath, cfg, { picked = false, limit = 8000 } = 
   const info = inspectFile(filePath, cfg, picked);
   if (!info.ok) return info;
   if (!isDocument(info.name)) return readText(info, limit);
-  try { return { ...info, ...await extractDocument(info.real, limit) }; }
+  try { return { ...info, ...await extractDocument(info.real, picked ? limit : Math.min(limit, 65536)) }; }
   catch (err) { return { ok: false, reason: err.message }; }
 }
 
@@ -184,25 +186,34 @@ function requestedFileNames(text) {
   const requested = new Set();
   const request = /^(?:(?:你|请|能否|能不能|可以|可不可以|能|麻烦|帮我|给我|替我|我想让你)\s*)*(?:看看|看一下|看下|瞧瞧|查看|读取|读一下|读下|读读|读|打开|看)\s*/u;
   const locator = /^(?:桌面上的|桌面的|桌面上|文件夹里的)\s*/u;
-  // 逗号、换行也可以连接同一条指令中的文件名，保留原有的明确动词要求。
-  const input = String(text || '').replace(/([.][a-z\d]{1,8}[》」』”"'\]]*)[，,\n]+\s*(?=[^，,。！？?!；;\n]{1,82}\.[a-z\d]{1,8})/giu, '$1、');
+  // 先把成对引号内的全名作为一个整体，避免把逗号、空格或中途的 .txt 当作结尾。
+  const quoted = [];
+  const input = String(text || '').replace(/\0/g, ' ')
+    .replace(/《([^》\n]+)》|「([^」\n]+)」|『([^』\n]+)』|“([^”\n]+)”|"([^"\n]+)"|'([^'\n]+)'|\[([^\]\n]+)\]/gu, whole => {
+      const name = whole.slice(1,-1).trim();
+      if (!/\.[a-z\d]{1,16}$/iu.test(name)) return whole;
+      return '\0' + (quoted.push(name) - 1) + '\0';
+    })
+    .replace(/(\.[a-z\d]{1,16}|\0)[，,\n]+\s*(?=[^，,。！？?!；;\n]{0,255}(?:\.[a-z\d]{1,16}|\0))/giu, '$1、');
   for (const raw of input.split(/[，,。！？?!；;\n]/u)) {
     const clause = requested.size ? raw.trim().replace(/^(?:然后|再)\s*/u,'') : raw.trim();
     const prefix = request.exec(clause);
     if (!prefix) continue;
-    const rest = clause.slice(prefix[0].length).replace(/\s+[和与及]\s+/gu, '、').replace(/^(?:桌面上的|桌面的|桌面上|文件夹里的)\s*(?=[《「『“"'\[])/u, '');
-    // 再次出现动词和书名号时，仍按同一次请求里的另一份文件处理。
-    const candidates = rest.replace(/([、和与及])\s*(?:然后|再)?(?:请)?(?:打开|读取|读一下|查看|看看|读|看)\s*(?=[《「『“"'\[])/gu, '$1');
-    const matches = candidates.matchAll(/(?:^|[、和与及\s])\s*[《「『“"'\[]?([^《》「」『』“”"'\[\]<>|]{1,80}?\.[a-z\d]{1,8})(?![a-z\d./\\])/giu);
+    const candidates = clause.slice(prefix[0].length).replace(/\s+[和与及]\s+/gu, '、')
+      .replace(/^(?:桌面上的|桌面的|桌面上|文件夹里的)\s*(?=\0)/u, '')
+      .replace(/([、和与及])\s*(?:然后|再)?(?:请)?(?:打开|读取|读一下|查看|看看|读|看)\s*(?=\0)/gu, '$1');
+    const matches = candidates.matchAll(/(?:^|[、和与及\s])\s*(?:\0(\d+)\0|([^\0《》「」『』“”"'\[\]<>|]{1,254}?\.[a-z\d]{1,16})(?=$|[、和与及\s]|(?:这个|的|这几个字|吧|吗|呢|呀|啊|里|并|然后|帮我)(?!.*\.[a-z\d])))/giu);
     for (const match of matches) {
       const after = candidates.slice(match.index + match[0].length);
-      if (/^[》」』”"'\]\s]*(?:这个(?:名字|文件名)|的(?:名字|文件名)|这几个字)/u.test(after)) continue;
-      const name = path.basename(match[1].trim());
+      if (/^\s*(?:这个(?:名字|文件名)|的(?:名字|文件名)|这几个字)/u.test(after)) continue;
+      const literal = match[1] !== undefined;
+      const name = literal ? quoted[Number(match[1])] : match[2].trim();
+      const shortName = literal ? name : name.replace(locator, '');
       // 未支持的扩展名也参与计数，不能因此扩大可读取的类型。
-      if (name) requested.add(name.replace(locator, '').toLowerCase());
+      if (name) requested.add(shortName.toLowerCase());
       if (name && !sensitiveName.test(name) && (LEGACY_EXT.includes(path.extname(name).toLowerCase()) || isDocument(name))) {
         names.add(name.toLowerCase());
-        if (locator.test(name)) names.add(name.replace(locator, '').toLowerCase());
+        names.add(shortName.toLowerCase());
       }
     }
   }
@@ -213,23 +224,30 @@ async function readMentionedAttachment(text, cfg, limit) {
   const { names, requested } = requestedFileNames(text);
   if (!names.length && !requested.length) return null;
   if (localOnlyRequest(text)) return {reason:LOCAL_ONLY_NOTICE};
-  if (/(?:[，,。；;！!\s]|[》」』”])(?:那就|还是)?(?:先|暂时)?(?:算了|取消(?:了|吧)?|(?:别|不必|不用|不要|不需要|不)(?:再)?(?:打开|读取|读|看|查看)(?:它|这个文件)?了?)[吧哈呀啦哦啊～~]*(?=[，,。；;！!\s]|谢谢|$)/u.test(text))
+  if (/(?:[，,。；;！!\s]|[》」』”])(?:我)?(?:那就|还是|又)?(?:先|暂时)?(?:算了|取消(?:了|吧)?|(?:别|不必|不用|不要|不需要|不想|不)(?:再)?(?:打开|读取|读|看|查看)(?:它|这个文件)?了?)[吧哈呀啦哦啊～~]*(?=[，,。；;！!\s]|谢谢|$)/u.test(text))
     return {reason:'已撤回，这次没有读取文件。'};
+  if (requested.some(name => /[\\/:]/.test(name))) return {reason:'点名读取只按文件全名查找。指定路径时，请点「文件」手动选择，避免读错同名文件。'};
   if (!names.length) return null;
   if (requested.length > 1) return {reason:'检测到多份文件，这次没有读取。请一次点名一份，或点「文件」单独选择。'};
   if (!cfg.enabled) return { reason:'读取本机文件的功能没有打开。' };
-  const dirs = activeReadDirs(cfg);
-  if (!dirs.length) return { reason:'点名读文件需要同时设置「允许读取」和「主动阅读」。还没有可查找的主动阅读目录，也可以点「文件」选文件。' };
+  const denied = deniedRoots(cfg);
+  const allowed = normalizeDirs(cfg.allowedDirs).map(realOrNull).filter(Boolean);
+  const dirs = activeReadDirs(cfg, denied);
+  const permitted = dir => !denied.some(root => isInside(dir, root)) && allowed.some(root => isInside(dir, root));
+  const noAccess = { reason:'点名读文件需要把所在目录同时加到「允许读取」和「主动阅读」，也可以点「文件」手动选择。' };
+  if (!dirs.length || !allowed.length) return noAccess;
   const exact = new Set(names), matches = new Set();
   const partial = new Set();
   const terms = names.map(name => ({ ext:path.extname(name), stem:path.basename(name, path.extname(name)) }));
-  let unreadable = 0, incomplete = false;
+  let unreadable = 0, incomplete = false, searched = false;
   async function scan(dir, collectSubdirs) {
     const subdirs = [];
+    searched = true;
     try {
       const entries = await fs.promises.opendir(dir);
       for await (const e of entries) {
         if (collectSubdirs && e.isDirectory() && !/^[.~]/.test(e.name)) {
+          if (!permitted(path.join(dir,e.name))) continue;
           if (subdirs.length < 12) subdirs.push(e.name);
           else incomplete = true;
         }
@@ -247,6 +265,16 @@ async function readMentionedAttachment(text, cfg, limit) {
     return subdirs;
   }
   directories: for (const dir of dirs) {
+    // 主动目录本身未获点名授权时，只查已单独授权的直接子目录，不列出其余内容。
+    if (!permitted(dir)) {
+      const children = allowed.filter(child => path.dirname(child) === dir && !/^[.~]/.test(path.basename(child)) && permitted(child));
+      if (children.length > 12) { incomplete = true; break; }
+      for (const child of children) {
+        await scan(child, false);
+        if (matches.size > 1) break directories;
+      }
+      continue;
+    }
     const subdirs = await scan(dir, true);
     if (matches.size > 1) break;
     for (const sub of subdirs) {
@@ -255,6 +283,7 @@ async function readMentionedAttachment(text, cfg, limit) {
     }
   }
   if (incomplete) return {reason:'子目录超过 12 个，没能全部检查，无法确认文件名是否唯一。请点「文件」手动选文件。'};
+  if (!searched) return noAccess;
   if (matches.size > 1) return {reason:'发现至少 2 份同名文件「' + path.basename(matches.values().next().value) + '」。请点「文件」选择要读的那份。'};
   if (matches.size === 1) {
     if (unreadable) return {reason:'找到了同名文件，但部分目录读不到，无法确认是否唯一。请点「文件」手动选文件。'};

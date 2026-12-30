@@ -65,6 +65,12 @@ function makeOfficeFiles(dir) {
         '<w:style w:styleId="derived"><w:basedOn w:val="base"/></w:style>'+
         '<w:style w:styleId="base"><w:rPr><w:vanish/></w:rPr></w:style></w:styles>'
     },
+    'slides.pptx':{
+      'ppt/presentation.xml':'<presentation xmlns:r="urn:rel"><sldIdLst><sldId r:id="a"/><sldId r:id="b"/></sldIdLst></presentation>',
+      'ppt/_rels/presentation.xml.rels':'<Relationships><Relationship Id="a" Target="slides/a.xml"/><Relationship Id="b" Target="slides/b.xml"/></Relationships>',
+      'ppt/slides/a.xml':'<sld show="0"><p><t>HIDDEN-SLIDE</t></p></sld>',
+      'ppt/slides/b.xml':'<sld><sp><nvSpPr><cNvPr hidden="1"/></nvSpPr><p><t>HIDDEN-SHAPE</t></p></sp><p><t>VISIBLE-SLIDE</t></p></sld>'
+    },
     'table.xlsx':{
       'xl/workbook.xml':'<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'+
         '<sheet name="public" r:id="one"/><sheet name="HIDDEN-SHEET" state="hidden" r:id="two"/>'+
@@ -79,7 +85,13 @@ function makeOfficeFiles(dir) {
       'xl/worksheets/three.xml':'<worksheet><sheetData><row><c><v>HIDDEN-OTHER</v></c></row></sheetData></worksheet>'
     }
   };
+  makePackages(dir,files);
+  writeRtf(dir);
+}
+
+function makePackages(dir,files) {
   const script=[
+    '[Console]::InputEncoding=[Text.UTF8Encoding]::new($false)',
     'Add-Type -AssemblyName System.IO.Compression.FileSystem',
     '$files = [Console]::In.ReadToEnd() | ConvertFrom-Json',
     'foreach ($file in $files.PSObject.Properties) {',
@@ -91,12 +103,15 @@ function makeOfficeFiles(dir) {
   ].join('\n');
   execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],
     {cwd:dir,input:JSON.stringify(files),windowsHide:true,timeout:20000});
+}
+
+function writeRtf(dir) {
   fs.writeFileSync(path.join(dir,'text.rtf'),'{\\rtf1\\ansi {\\v HIDDEN-RTF {\\b HIDDEN-NESTED}}\\v HIDDEN-AGAIN\\v0 VISIBLE-RTF{\\info\\v0 HIDDEN-INFO}}');
 }
 
-test('手选文档和主动阅读都只提取可见的 Word、Excel、RTF 样例文字',{skip:process.platform!=='win32'},()=>inTemp(async dir=>{
+test('手选文档和主动阅读都只提取可见的 Word、Excel、PPT、RTF 样例文字',{skip:process.platform!=='win32'},()=>inTemp(async dir=>{
   makeOfficeFiles(dir);
-  const cfg={enabled:true,autonomousDirs:[dir],allowedExt:['.rtf','.docx','.xlsx']};
+  const cfg={enabled:true,autonomousDirs:[dir],allowedExt:['.rtf','.docx','.xlsx','.pptx']};
   for (const name of fs.readdirSync(dir)) {
     const r=await readAttachment(path.join(dir,name),cfg,{picked:true});
     assert.ok(r.ok,r.reason);
@@ -106,7 +121,7 @@ test('手选文档和主动阅读都只提取可见的 Word、Excel、RTF 样例
   const store={settings:{},persona:{traits:[]},memory:{facts:[]},emotion:{},history:{messages:[]}};
   const seen=[];
   try {
-    for (let i=0;i<3;i++) {
+    for (let i=0;i<4;i++) {
       const cue=await nextFileCue(cfg,seen);
       assert.ok(cue);
       seen.push(cue.key);
@@ -115,4 +130,21 @@ test('手选文档和主动阅读都只提取可见的 Word、Excel、RTF 样例
       assert.doesNotMatch(prompt,/HIDDEN/);
     }
   } finally { resetFileWalk(); }
+}));
+
+test('小屋共读的长 EPUB 按章节顺序读到上限，聊天附件仍只取原来的摘录',{skip:process.platform!=='win32'},()=>inTemp(async dir=>{
+  const name='book.epub',file=path.join(dir,name);
+  makePackages(dir,{[name]:{
+    'META-INF/container.xml':'<container><rootfile full-path="OPS/main.opf"/></container>',
+    'OPS/main.opf':'<package><manifest><item id="b" href="end.xhtml" media-type="application/xhtml+xml"/>'+
+      '<item id="a" href="start%201.xhtml" media-type="application/xhtml+xml"/></manifest>'+
+      '<spine><itemref idref="a"/><itemref idref="b"/></spine></package>',
+    'OPS/start 1.xhtml':'<html><body><script>omit</script><p>'+'山'.repeat(70000)+'</p></body></html>',
+    'OPS/end.xhtml':'<html><body><p>终章</p></body></html>'
+  }});
+  const preview=await readAttachment(file,{}, {picked:true,limit:8000});
+  assert.equal(preview.content?.length,8000);assert.ok(preview.truncated);
+  const book=await readAttachment(file,{}, {picked:true,limit:320000});
+  assert.ok(book.ok,book.reason);assert.equal(book.truncated,false);
+  assert.ok(book.content.startsWith('山'.repeat(70000)) && book.content.endsWith('终章'));
 }));

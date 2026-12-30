@@ -67,7 +67,8 @@ test('点名读文件只认明确请求和唯一准确匹配，保留双重授�
     assert.equal((await readMentionedAttachment(query,cfg,40)).name,name);
   }
   const denied = await readMentionedAttachment('读取笔记.txt', { ...cfg, allowedDirs:[] }, 40);
-  assert.match(denied.reason, /找到了.*允许读取的文件夹/);
+  assert.match(denied.reason, /允许读取.*主动阅读/);
+  assert.doesNotMatch(denied.reason, /找到了|笔记.txt/);
   assert.equal(denied.content, undefined);
   const approximate = await readMentionedAttachment('打开笔.txt', cfg, 40);
   assert.match(approximate.reason, /近似文件.*笔记.txt/);

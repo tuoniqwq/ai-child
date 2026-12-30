@@ -60,6 +60,17 @@ try {
         $envForTest = @{ TEMP="$dir\temp"; TMP="$dir\temp"; CHILD_TEST_PACKAGE=$pkg; CHILD_TEST_AUDIT_MODE=$mode
             CHILD_TEST_REMINDER=$null; CHILD_TEST_PLAN=$null; CHILD_TEST_DOC=$null; CHILD_TEST_PNG=$null
             CHILD_TEST_TIMED_TEXT=$null; AI_CHILD_PROACTIVE_MS=$null; ELECTRON_RUN_AS_NODE=$null; NODE_OPTIONS=$null }
+        if ($mode -eq 'default') {
+            # 让打包后的文件选择器实际走一次 ASAR 内的 Windows 文档解析脚本。
+            $doc = Join-Path $dir 'sample.docx'
+            $zip = [IO.Compression.ZipFile]::Open($doc, 'Create')
+            try {
+                $writer = [IO.StreamWriter]::new($zip.CreateEntry('word/document.xml').Open())
+                try { $writer.Write('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>文档内的燕子</w:t></w:r></w:p></w:body></w:document>') }
+                finally { $writer.Dispose() }
+            } finally { $zip.Dispose() }
+            $envForTest.CHILD_TEST_DOC = $doc
+        }
         if ($mode -eq 'background-reminder') { $envForTest.CHILD_TEST_REMINDER='1' }
         if ($mode -in 'default','background-reminder') { $envForTest.CHILD_TEST_AUDIT_MODE=$null }
         $process = Start-Process -FilePath "$dir\ChildCheck.exe" -WorkingDirectory $dir -PassThru -WindowStyle Hidden -Environment $envForTest -RedirectStandardOutput "$dir\out.txt" -RedirectStandardError "$dir\err.txt"

@@ -240,7 +240,14 @@ function Read-Package {
             '^\.p(pt|ps|ot)[xm]$' {
                 foreach ($slide in (Get-OfficeParts 'ppt/presentation.xml' 'sldId')) {
                     if ($state.Truncated) { break }
-                    Read-Paragraphs (Read-Part $slide.Part)
+                    $page = Read-Part $slide.Part
+                    if ($page.DocumentElement.GetAttribute('show') -in '0','false','off') { continue }
+                    # cNvPr 的上两层是形状或组合，隐藏时连同其中的段落一起排除。
+                    foreach ($prop in @($page.SelectNodes("//*[local-name()='cNvPr' and (@hidden='1' or @hidden='true' or @hidden='on')]"))) {
+                        $shape = $prop.ParentNode.ParentNode
+                        if ($shape.ParentNode) { [void]$shape.ParentNode.RemoveChild($shape) }
+                    }
+                    Read-Paragraphs $page
                 }
             }
             '^\.epub$' { Read-Book }

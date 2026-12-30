@@ -2837,6 +2837,20 @@ server.listen(0,'127.0.0.1',async()=>{try {
     report.fileDropAndCancel=true;
   } finally { w.webContents.debugger.detach(); }
   if(process.env.CHILD_TEST_DOC) {
+    const shared=path.join(base,'shared');
+    fs.mkdirSync(shared);
+    await js("document.getElementById('btn-settings').click();true");
+    await js("allowedDirs=autonomousDirs="+JSON.stringify([shared])+";document.getElementById('set-fileaccess').checked=true;document.getElementById('btn-save-settings').click();true");
+    await wait(()=>js("document.getElementById('settings-modal').classList.contains('hidden')"));
+    fs.writeFileSync(path.join(shared,'报告.txt'),'短名不应发送');
+    fs.writeFileSync(path.join(shared,'报告.txt-修订版.txt'),'修订后的喜鹊记录');
+    await begin('帮我读一下《报告.txt-修订版.txt》');await idle();
+    assert.match(lastUserText,/修订后的喜鹊记录/);
+    assert.doesNotMatch(lastUserText,/短名不应发送/);
+    const beforePrivate=calls.length;
+    await begin('读一下《报告.txt》，只在本机处理');await idle();
+    assert.equal(calls.length,beforePrivate);
+    report.namedFileAndLocalOnly=true;
     dialog.showOpenDialog=async()=>({canceled:false,filePaths:[process.env.CHILD_TEST_DOC]});
     await js("document.querySelector('#btn-read-file').click();true");
     await wait(()=>js("pendingFile?.content.includes('文档内的燕子')"));
