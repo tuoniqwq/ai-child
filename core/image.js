@@ -96,7 +96,7 @@ function formatRetry(emotion,subject,time) {
 // 近期聊天、到期承诺和钉住的心愿共用重试资格。新提出的同题请求独立计算。
 function mayScheduleDrawing(store,subject,time,now) {
   const key=subjectKey(subject), start=Date.parse(time);
-  if(!key || drawingStopped(store,subject,time,now)) return false;
+  if(!key || start>+now || drawingStopped(store,subject,time,now)) return false;
   if(store.story?.plans?.some(p=>subjectKey(p.subject)===key && Date.parse(p.queued||p.time)>=start &&
     (p.stage==='research' || require('./plan-state').blocked(p,now)))) return false;
   const e=store.emotion;

@@ -15,6 +15,7 @@
 !/tools/app-asar.cjs
 !/tools/check-desktop.ps1
 !/tools/check-tests.cjs
+!/tools/check-history.cjs
 !/main.js
 !/preload.js
 !/package.json

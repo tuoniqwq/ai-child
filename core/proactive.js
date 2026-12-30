@@ -170,7 +170,7 @@ function released(store,subject,time) {
 }
 
 function pendingDrawing(store, now, includePaused = false, wantedKey) {
-  const history = backgroundRows(store.history.messages,100);
+  const history = backgroundRows(store.history.messages,100,now);
   const completed = new Map(), legacy = [], commitments = new Map();
   for (const [index, m] of history.entries()) {
     if (m?.role !== 'assistant' || !m.image) continue;

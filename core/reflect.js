@@ -82,8 +82,8 @@ async function reflect(store, brain, log = console.log) {
   const fitBackground = budget => buildReflectPrompt(store, nowForPrompt, budget,extras);
   const basicFit = budget => buildReflectPrompt(store, nowForPrompt, budget,[]);
   const continuity=require("./continuity");
-  const evidence=continuity.evidenceRows(store);
-  const rows=backgroundRows(store.history.messages,30);
+  const evidence=continuity.evidenceRows(store,30,nowForPrompt);
+  const rows=backgroundRows(store.history.messages,30,nowForPrompt);
   const lastInteraction=store.emotion.lastInteraction;
   const lastUser=store.history.messages.findLast(m=>m.role==='user');
   const reviewed=store.emotion.reflectedCount;
@@ -166,6 +166,10 @@ async function reflect(store, brain, log = console.log) {
   // 5) 原始历史过长时，把更早的压缩成摘要沉淀
   if (store.history.messages.length > RAW_TRIGGER) {
     const old = store.history.messages.slice(0, store.history.messages.length - RAW_KEEP);
+    // 只压缩连续前缀。跳过中间某行会让摘要与实际移出历史的记录错位。
+    const future=old.findIndex(m=>Date.parse(m.time)>+nowForPrompt);
+    if (future===0) return r;
+    if (future>0) old.length=future;
     const room = backgroundPromptBudget(store) - estimateTokens(buildSummaryPrompt(store, [])) - 20;
     const batch = fitBackgroundHistory(backgroundRows(old), room);
     const oldSet = new Set(old.slice(0, batch.length));

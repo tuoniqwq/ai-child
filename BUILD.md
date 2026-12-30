@@ -29,6 +29,14 @@ node --test --test-concurrency=1 --test-reporter=spec tests/agency.test.cjs test
 
 检查退出码和失败数。测试用到模拟时间、本地服务及临时文件。不要把日常数据复制进测试目录。
 
+## 历史检索基准
+
+```powershell
+node --expose-gc tools/check-history.cjs
+```
+
+脚本在系统临时目录里建立 24 个月、每月 1000 条虚构聊天。它会核对命中内容和打开归档的次数，记录省内存模式的堆增量、首次检索和重复检索的耗时。请在相同 Node.js 版本和相近负载下对照。堆增量只反映这个测试进程里的 JavaScript 对象，不能直接当作整个桌面程序的内存占用。
+
 ## 桌面测试
 
 准备一套可信的 Windows x64 Electron 运行时，保留它原有的 DLL、资源和 `locales` 目录。也可使用已有桌面程序的运行时。把示例中的路径换成实际可执行文件路径。交接验证所用的本机运行时报告 Electron 33.4.11，这只记录测试环境，不是对新发行版的版本要求。

@@ -1005,8 +1005,14 @@ class MemoryStore {
   needsReflect() {
     const count=this.userMessagesSinceReflect();
     if(count<this.settings.reflectEvery) return false;
-    const recent=this.history.messages.filter(m=>m.role==='user').slice(-count);
-    return !recent.length || recent.some(m=>!m.localOnly);
+    let checked=0;
+    for(let i=this.history.messages.length-1;i>=0 && checked<count;i--) {
+      const m=this.history.messages[i];
+      if(m.role!=='user') continue;
+      if(!m.localOnly) return true;
+      checked++;
+    }
+    return checked===0;
   }
 
   markReflected(messageCount = this.emotion.totalMessages) {
@@ -1035,7 +1041,7 @@ class MemoryStore {
     let tokens = 0;
     for (let i = this.history.messages.length - 1; i >= 0 && tail.length < 40; i--) {
       const m = this.history.messages[i];
-      if (m.localOnly) continue;
+      if (m.localOnly || (m!==current && Date.parse(m.time)>+now)) continue;
       // 极短的助手回复（"好""可以""是吗"）多半是功能测试时的一问一答。留在窗口里，
       // 模型会把它当成"我平时就这么说话"的范例，越学越短——这是自我强化的循环。
       // 只影响这次喂给模型的内容，不改历史，用户翻记录仍能看到原文。

@@ -137,7 +137,9 @@ async function fillArchivedDiaryGaps(store, now = new Date(), log = console.log)
   if (store.locked) return { filled:[] };
   const days = missingDiaryDays(store, now);
   if (!days.length) return {filled:[]};
+  const {diary,history}=store;
   const seen = await archiveActivityDays(store, days);
+  if(store.diary!==diary || store.history!==history) return {filled:[]};
   return fillMissingDays(store, now, log, seen);
 }
 

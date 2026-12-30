@@ -417,7 +417,7 @@ function reflectionExtras(store) {
 }
 function buildReflectPrompt(store, now = new Date(), budget = backgroundPromptBudget(store), extras=reflectionExtras(store)) {
   const mood=extras.includes('mood');
-  const messages = backgroundRows(store.history.messages,30).map(m => {
+  const messages = backgroundRows(store.history.messages,30,now).map(m => {
     const stamp = recordedDate(m.time, now);
     const who = m.role === 'user' ? '养育者' : '我';
     return { role:m.role, textLength:m.textLength, label:(stamp ? localMinute(stamp) + ' ' : '') + who + '：', content:m.content };
@@ -541,7 +541,7 @@ function buildProactivePrompt(store, now = new Date(), cuesIn, requestOptions) {
   const previous = (Array.isArray(e.recentProactive) ? e.recentProactive : []).slice(-6).map(entry => String(entry.message || '').slice(0, 100));
   const topics = cues.filter(c => c.type === 'topic').map(c => JSON.stringify(c.text));
   // 最近对话正文：只取 8 条、每条最多 100 字，防止提示词膨胀
-  const recent = backgroundRows(store.history.messages,8)
+  const recent = backgroundRows(store.history.messages,8,now)
     .map(m => {
       const when = recordedDate(m.time, now);
       return `${when ? localMinute(when) + ' ' : ''}${m.role === 'user' ? '养育者' : '我'}：${withoutAttachment(m.content,m).slice(0, 100)}`;

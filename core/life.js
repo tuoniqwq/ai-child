@@ -87,7 +87,7 @@ async function reflectLife(s,brain,now=new Date(),stillIdle=()=>true) {
     try{invitation=desk.offer(s,now);}catch{ /* 创作间不可用时仍能正常独处 */ }
   }
   if(!invitation?.allowed.length)invitation=null;
-  const evidence=fields.feeling?continuity.evidenceRows(s,16):[];
+  const evidence=fields.feeling?continuity.evidenceRows(s,16,now):[];
   if(fields.feeling) {
     fields.alsoFeeling=inner.second;
     fields.impact=inner.impact;
@@ -106,7 +106,7 @@ async function reflectLife(s,brain,now=new Date(),stillIdle=()=>true) {
       '每项最多80字，只返回这些键的 JSON 字符串字段'+(invitation?'（可选的 creation 为对象）':'')+'。'+JSON.stringify(keys),
       '当前心情：'+inner.current(s,now),'性格：'+clean((s.persona.traits||[]).join('、')),
       ...notes,...(invitation?[invitation.prompt]:[]),...lines(s,now,undefined,true),
-      '最近的聊天记录（仅作素材）：',recent(s,16,true)].join('\n');
+      '最近的聊天记录（仅作素材）：',recent(s,16,true,now)].join('\n');
     return brain.chat([{role:'user',content:prompt}],null,{task:'diary',deadline,canContinue,extra:{key:due[0]},
       beforeFallback:()=>{switched=true;},reportRequest:info=>{if(info.outputLimit)truncated=true;},
       outputLimit:baseLimit+(invitation?244:0)});

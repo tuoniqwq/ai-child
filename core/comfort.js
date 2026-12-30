@@ -103,8 +103,8 @@ function currentRoomActivity(item,now) {
 function clean(text,n=120) {
   return typeof text==='string' ? text.replace(/[\s\x00-\x1f]+/g,' ').trim().slice(0,n) : '';
 }
-function recent(s,count=12,dated=false) {
-  return backgroundRows(s.history.messages,count).map(m=>{
+function recent(s,count=12,dated=false,now=new Date()) {
+  return backgroundRows(s.history.messages,count,now).map(m=>{
     const day=dated && Number.isFinite(Date.parse(m.time)) ? localDateKey(new Date(m.time))+' ' : '';
     return day+(m.role==='user'?'对方':'我')+'：'+clean(withoutAttachment(m.content,m),120);
   }).join('\n');

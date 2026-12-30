@@ -42,7 +42,8 @@ function scanAlbum(store,state,archive,now,summary) {
   const today=localDateKey(now);
   function add(time,kind,title,detail='',image='') {
     const date=dayOf(time);
-    if(!date || date>today || (image && images.has(image))) return;
+    if(!date || date>today || (date===today && time!==date && Date.parse(time)>+now) ||
+        (image && images.has(image))) return;
     if(image) images.add(image);
     if(summary) {
       counts[kind]++;
@@ -116,7 +117,7 @@ function receipts(store,state,now=new Date()) {
   count(list(store.reminders?.items).filter(r=>today(r?.deliveredAt)),'已发出提醒 ');
   count(state.editions.filter(d=>today(d.time)),'已保存共创作品 ');
   count(state.wishes.filter(w=>w.status==='finished' && today(w.finishedAt)),'已完成画画心愿 ');
-  if(list(store.diary?.entries).some(d=>d?.date===day && !d.placeholder && d.content)) rows.push('写下了今天的日记');
+  if(list(store.diary?.entries).some(d=>d?.date===day && !d.placeholder && d.content && (!d.time || d.time===day || today(d.time)))) rows.push('写下了今天的日记');
   return rows;
 }
 

@@ -87,7 +87,7 @@ function validDrawing(rel) {
 
 function candidateWishes(messages) {
   const candidates = [];
-  for (const turn of backgroundRows(messages,160).reverse()) {
+  for (const turn of backgroundRows(messages,160,new Date()).reverse()) {
     if (turn?.role !== 'assistant' || turn.image || turn.drawingCancelledAt || !Number.isFinite(Date.parse(turn.time))) continue;
     const subject = drawingSubject(turn.content);
     if (subject) candidates.push({
@@ -133,7 +133,7 @@ class Workshop {
 
   // 只补写进度，写盘恢复前不把已发出的图再交给自动绘图。
   syncDelivery() {
-    if(!this.needsReconcile) return true;
+    if(!this.needsReconcile && !(Date.now()>=this.recheckDeliveryAt)) return true;
     try {
       this.reconcileWishes();
       this.needsReconcile=false;
@@ -194,8 +194,20 @@ class Workshop {
     });
   }
 
+  // 改钟后不提前完成心愿。到达下一张画的记录时间，再在正常查询时核对，无需常驻定时器。
+  deliveryRows() {
+    const now=Date.now();
+    this.recheckDeliveryAt=Infinity;
+    return backgroundRows(this.store.history?.messages || []).filter(m=>{
+      if(m.role!=='assistant' || !m.image) return false;
+      const time=Date.parse(m.time);
+      if(time>now) this.recheckDeliveryAt=Math.min(this.recheckDeliveryAt,time);
+      return time<=now;
+    });
+  }
+
   reconcileWishes() {
-    const rows=backgroundRows(this.store.history?.messages || []);
+    const rows=this.deliveryRows();
     this.clearDelivered(rows);
     this.settlePromises(rows);
     if(!this.state.wishes.some(w=>w.status!=='finished' && !w.cancelledAt)) return;
@@ -319,7 +331,7 @@ class Workshop {
     if (this.state.wishes.some(w => w.id === id)) return this.getWishes();
     const source = candidateWishes(this.store.history.messages).find(item => item.id === id);
     if (!source || drawingStopped(this.store, source.subject, source.time, new Date(), false)) throw new Error('这条想法已离开近期聊天，请刷新想法列表');
-    const alreadyDrawn = backgroundRows(this.store.history.messages).findLast(m =>
+    const alreadyDrawn = this.deliveryRows().findLast(m =>
       m?.role === 'assistant' && !m.fileOrigin && validDrawing(m.image) && Date.parse(m.time) >= Date.parse(source.time) &&
       m.drawingSubject && subjectKey(m.drawingSubject) === subjectKey(source.subject));
     const wish = alreadyDrawn
@@ -340,6 +352,7 @@ class Workshop {
     if (!key || (image && !validDrawing(image))) return;
     const now = new Date();
     const wish = this.state.wishes.find(w => (!wishId || w.id === wishId) && w.status !== 'finished' && !w.cancelledAt &&
+      !(Date.parse(w.time)>+now) &&
       !(w.pausedUntil > now.getTime()) && !drawingStopped(this.store, w.subject, w.time, now) &&
       subjectKey(w.subject) === key);
     if (!wish) return false;

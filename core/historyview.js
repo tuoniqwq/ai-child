@@ -250,7 +250,7 @@ async function* archivePages(store, selectedMonths, errors = new Map(), previews
         if(options.list) { yield {byMonth:known.months}; continue; }
       }
       let page = cache.get(name);
-      if (page?.key === key && (!previews || page.users || page.error)) {
+      if (page?.key === key && (page.error || (previews ? page.users : options.artworks || page.rows))) {
         if (page.error) errors.set(name, page.error);
         else yield page;
         continue;
@@ -259,8 +259,12 @@ async function* archivePages(store, selectedMonths, errors = new Map(), previews
       if (page) {
         catalog.set(name,{key:page.key,months:new Set(page.byMonth.keys())});
         const current = cache.get(name);
-        if (current?.key !== page.key || !current.users) cache.set(name,page);
-        yield page;
+        if (store.settings?.lowMemory) {
+          // 月份、相册和回忆都不需要留住逐行偏移。翻页游标单独保存当前月，换月时按需重读。
+          const prior=current?.key===page.key ? current : null;
+          cache.set(name,{key:page.key,artworks:prior?.artworks || page.artworks,users:page.users || prior?.users});
+        } else if (current?.key !== page.key || !current.rows || !current.users) cache.set(name,page);
+        if (!options.month || page.byMonth.has(options.month)) yield page;
       }
     } catch (err) {
       if (err.code === 'ENOENT') continue;
@@ -465,12 +469,14 @@ async function readHistoryPage(store, month, cursor = null, limit = 50, includeI
 }
 
 async function archivedArtworks(store,errors,ordered=true) {
-  const pages = await archiveIndex(store,null,errors);
+  const pages = [];
+  // 排序缓存只引用画作数组，避免相册间接保留整份聊天索引。
+  for await (const page of archivePages(store,null,errors,false,{artworks:true})) pages.push(page.artworks);
   const previous = artworkLists.get(store);
   if (previous && pages.length === previous.pages.length && pages.every((p,i)=>p === previous.pages[i])) {
     return previous.list;
   }
-  const list = pages.flatMap(p=>p.artworks);
+  const list = pages.flat();
   if(!ordered) return list;
   list.sort((a,b) => Date.parse(a.time) - Date.parse(b.time));
   artworkLists.set(store,{pages,list});
@@ -484,7 +490,7 @@ async function locateHistoryMessage(store, note) {
   const stamp = Date.parse(note.time);
   const text = typeof note.text === 'string' ? note.text.trim().slice(0,100) : '';
   let match;
-  for (const {rows} of await archiveIndex(store)) for (const row of rows) {
+  for await (const {rows} of archivePages(store)) for (const row of rows) {
     if (row.archiveId === note.id) return { month:row.month, time:note.time };
     if (text && row.preview && (row.preview.startsWith(text) || text.startsWith(row.preview + '\n')) &&
         (!Number.isFinite(stamp) || row.timestamp === stamp) && (!match || row.timestamp >= match.timestamp)) match = row;
@@ -504,32 +510,40 @@ async function archiveActivityDays(store, days) {
       months.add(localMonth(date));
     }
   }
-  const found = new Set();
-  for (const {rows} of await archiveIndex(store, months)) {
+  const found = new Set(), errors = new Map();
+  for await (const {rows} of archivePages(store, months, errors)) {
     for (const row of rows) {
       if (!Number.isFinite(row.timestamp)) continue;
       const day = localDateKey(new Date(row.timestamp));
       if (wanted.has(day)) found.add(day);
     }
   }
+  // 读不到归档不等于那几天没有互动。留到下次启动再补，避免永久写入错误占位。
+  if (errors.size) throw Error('部分聊天归档暂时读不到，已暂缓补日记');
   return found;
 }
 // 每个月按需记住最近 32 个关键词的命中位置。文件版本变化时随当月索引一起失效。
 function keywordScores(page, words) {
   const {users} = page;
   const index = page.keywords ||= new Map();
-  const scores = new Uint8Array(users.length);
+  let scores = null;
   for (const word of words) {
     let hits = index.get(word);
-    if (!hits) {
-      hits = new Uint8Array(users.length);
+    if (hits===undefined) {
+      // 大部分关键词在整个月里都没出现，缓存空结果即可。
+      hits = null;
       for (let i=0; i<users.length; i++) {
         const item = users[i];
-        if ((item.lower ??= item.text.toLowerCase()).includes(word)) hits[i] = 1;
+        if ((item.lower ??= item.text.toLowerCase()).includes(word)) {
+          hits ??= new Uint8Array(users.length);
+          hits[i] = 1;
+        }
       }
       if (index.size >= 32) index.delete(index.keys().next().value);
     } else index.delete(word);
     index.set(word,hits);
+    if (!hits) continue;
+    scores ??= new Uint8Array(users.length);
     for (let i=0; i<hits.length; i++) scores[i] += hits[i];
   }
   return scores;
@@ -539,10 +553,10 @@ async function recallArchive(store, query, included = store._chatWindow?.('')?.i
   const {recallWords}=require('./prompt');
   const words=recallWords(String(query).slice(0,120)).slice(0,24);
   if (!words.length) return [];
-  const best=[];
+  const best=[], now=Date.now();
   const seen = new Set();
   function consider(text,time,score) {
-    if (!text || !Number.isFinite(time) || seen.has(text)) return;
+    if (!text || !Number.isFinite(time) || time>now || seen.has(text)) return;
     if (score === undefined) {
       const lower=text.toLowerCase();
       score=words.reduce((n,w)=>n+Number(lower.includes(w)),0);
@@ -557,7 +571,7 @@ async function recallArchive(store, query, included = store._chatWindow?.('')?.i
   const full = () => best.length === 4 && best[3].score === words.length;
   for (let i=store.history.messages.length-1; i>=0 && !full(); i--) {
     const item = store.history.messages[i];
-    if (item.role==='user' && !item.localOnly && !included.has(item)) {
+    if (item.role==='user' && !item.localOnly && !included.has(item) && !includedIds.has(item.archiveId)) {
       const text = String(item.content || '').slice(0,PREVIEW_CHARS);
       const preview = Number.isSafeInteger(item.textLength) && item.textLength >= 0
         ? text.slice(0,item.textLength) : text.split('附件《',1)[0];
@@ -566,7 +580,9 @@ async function recallArchive(store, query, included = store._chatWindow?.('')?.i
   }
   if (!full()) for await (const page of archivePages(store,null,undefined,true,{newestFirst:true})) {
     const {users} = page;
-    const scores = !store.settings?.lowMemory && users.length >= 128 ? keywordScores(page,words) : null;
+    const indexed = !store.settings?.lowMemory && users.length >= 128;
+    const scores = indexed ? keywordScores(page,words) : null;
+    if (indexed && !scores) continue;
     for (let i=users.length-1; i>=0 && !full(); i--) {
       if (scores && !scores[i]) continue;
       const item = users[i];
