@@ -65,8 +65,8 @@ function save(home,story,other={}) {
   if(story.book && !story.book.uid) story={...story,book:{...story.book,uid:id()}};
   home.commit({...home.state,...other,story});
 }
-function recent(store) {
-  return backgroundRows(store.history.messages,100).filter(m=>!m.localOnly && !m.fileOrigin && !Number.isInteger(m.textLength) && !m.image);
+function recent(store,now) {
+  return backgroundRows(store.history.messages,100,now).filter(m=>!m.localOnly && !m.fileOrigin && !Number.isInteger(m.textLength) && !m.image);
 }
 function sayings(rows) {
   const scores=new Map();
@@ -79,10 +79,14 @@ function sayings(rows) {
   }
   return [...scores].filter(([,n])=>n>=3).sort((a,b)=>b[1]-a[1])[0]?.[0] || '';
 }
+function currentGrowth(store,now) {
+  const observation=store.emotion.life?.growth;
+  return enabled(store,'growth') && !(Date.parse(observation?.time)>+now)?clean(observation?.text):'';
+}
 function snapshot(store,now) {
   return {day:localDateKey(now),traits:clean(store.persona.traits?.join('、'),160),
-    style:clean(store.persona.speechStyle,120),growth:enabled(store,'growth')?clean(store.emotion.life?.growth?.text):'',
-    saying:sayings(recent(store)),count:store.emotion.totalMessages||0};
+    style:clean(store.persona.speechStyle,120),growth:currentGrowth(store,now),
+    saying:sayings(recent(store,now)),count:store.emotion.totalMessages||0};
 }
 // 只匹配主语、属性一致且值互斥的记忆，不猜两件喜欢的事互相矛盾。
 function conflicts(store,s) {
@@ -105,7 +109,7 @@ function ideas(store,now) {
   if(enabled(store,'interest')) for(const item of require('./keepsakes').recentInterests(store.emotion.life,now).slice(-6)) {
     if(item.countDays>=2) list.push({subject:clean(item.text,40),source:'反复出现的兴趣 · '+item.countDays+' 天'});
   }
-  for(const m of recent(store).reverse()) {
+  for(const m of recent(store,now).reverse()) {
     if(m.role!=='user') continue;
     const match=/^我(?:最近|一直|真的|现在)?(?:有点|特别|很|挺|好)?喜欢([\p{L} ]{1,18})[啊呀！!。]*$/u.exec(m.content);
     if(match) list.push({subject:match[1].trim(),source:'你在聊天中说喜欢'});
@@ -163,7 +167,7 @@ function correction(store,now,proactive=false) {
   return '';
 }
 function audit(store,now,skipClock=false) {
-  const rows=recent(store), notes=[];
+  const rows=recent(store,now), notes=[];
   const replies=rows.filter(m=>m.role==='assistant').slice(-8).map(m=>clean(m.content,200));
   if(replies.some((t,i)=>t.length>=10 && replies.indexOf(t)!==i)) notes.push('最近有整句重复，下次换个话题。');
   const end=rows.at(-1)?.role==='user'?rows.length-2:rows.length-1;
@@ -229,7 +233,7 @@ function tick(home,now=new Date()) {
   if(s.goal?.kind==='interest' && enabled(store,'interest') && clean(thought?.text))
     next.goal=goals.advance(s,'interest',new Date(thought.time),now).goal;
   if(s.goal?.kind==='drawing' && !s.goal.paused && s.goal.days.length<s.goal.target && s.goal.days.at(-1)!==day) {
-    const drawing=store.history.messages.findLast(m=>m.role==='assistant' && m.image && generatedImagePath(m.image) && !m.fileOrigin && !m.localOnly);
+    const drawing=store.history.messages.findLast(m=>m.role==='assistant' && Date.parse(m.time)<=+now && m.image && generatedImagePath(m.image) && !m.fileOrigin && !m.localOnly);
     if(drawing) next.goal=goals.advance(s,'drawing',new Date(drawing.time),now).goal;
   }
   const pages=s.journal?.pages || [];
@@ -238,7 +242,7 @@ function tick(home,now=new Date()) {
     next.journal={pages:[...pages,{day,text:clean(thought.text)}]};
   }
   const prev=s.snapshots.find(t=>t.day===day);
-  if(!prev || prev.day!==day || prev.count!==(store.emotion.totalMessages||0) || prev.growth!== (enabled(store,'growth')?clean(store.emotion.life?.growth?.text):'') ||
+  if(!prev || prev.day!==day || prev.count!==(store.emotion.totalMessages||0) || prev.growth!==currentGrowth(store,now) ||
     prev.traits!==clean(store.persona.traits?.join('、'),160) || prev.style!==clean(store.persona.speechStyle,120)) {
     const snap=snapshot(store,now);
     const others=s.snapshots.filter(t=>t.day!==day).slice(-399);

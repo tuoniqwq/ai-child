@@ -168,6 +168,7 @@ const server=http.createServer((req,res)=>{
       const file=process.env.CHILD_TEST_PNG||path.join(pkg,'assets/tray.png');
       res.writeHead(200,{'Content-Type':'application/json'});
       const reply=pixel ? (pixelReplies.length ? pixelReplies.shift() : JSON.stringify(pixelPrompts.at(-1).includes('小鸟') ? bird : pixelPlan)) :
+        auditMode==='review-110' && typeof requestText==='string' && requestText.includes('未寄出的草稿') ? '“SILENT”' :
         auditMode === 'web-cancel' && typeof lastUserText === 'string' && lastUserText.includes('你现在可以上网查一件事') ?
           '{"need":true,"query":"仅供本机验证","why":"测试"}' :
         lastUserText==='测试询问画题' ? '我想画一只小鸟给你看，等你同意再开始。' :
@@ -1055,8 +1056,20 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.ok(await js("$('room-sprite').getContext('2d').getImageData(0,0,896,128).data.some(v=>v)"));
     assert.ok(await js("$('room-prop').classList.contains('hidden')"),'读书帧已有书页，不重复叠道具');
     assert.equal(read('workshop.json').room.coins,7);
-    await click('room-motion');
-    assert.ok(await js("$('room-prop').classList.contains('hidden')"));
+    // 模拟系统减少动态效果，先保持静止，只有明确点“走动”才播放。
+    w.webContents.debugger.attach('1.3');
+    try {
+      await w.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+      await wait(()=>js("matchMedia('(prefers-reduced-motion: reduce)').matches && $('room-sprite').classList.contains('still')"));
+      assert.equal(await js("$('room-motion').getAttribute('aria-pressed')"),'false');
+      await click('room-motion');
+      assert.ok(await js("$('room-prop').classList.contains('hidden')"));
+      assert.equal(await js("getComputedStyle($('room-walker')).animationPlayState"),'running');
+      assert.equal(await js("getComputedStyle($('room-sprite')).animationName"),'room-flip');
+      assert.ok(await js("$('room-walker').getAnimations().some(a=>a.effect.getKeyframes().some(f=>f.left))"));
+      await click('room-motion');
+      assert.ok(await js("$('room-sprite').classList.contains('still') && !$('room-walker').getAnimations().length"));
+    } finally { w.webContents.debugger.detach(); }
     await click('workshop-close');
     report.roomActions=true;
     await click('btn-timeline');
@@ -1185,12 +1198,20 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await storyPage('取消计划');await storyHas('已取消');
     await storyPage('开始目标');await storyHas('已完成 0/14 天');
     await storyPage('信箱');
+    assert.equal(await js("$('room-story').querySelector('input').min"),'2026-12-16');
     dialog.showMessageBox=async()=>({response:0});
     await js("$('room-story').querySelector('input').value='2026-12-21';$('room-story').querySelector('textarea').value='未寄出的草稿';true");
     await storyPage('请孩子写一封');
     await wait(()=>js("!$('room-story').hasAttribute('aria-busy')"));
     assert.equal(await js("$('room-story').querySelector('textarea').value"),'未寄出的草稿');
     dialog.showMessageBox=async()=>({response:1});
+    assert.equal(calls.length,count);
+    const savedLetters=read('workshop.json').story.letters;
+    await storyPage('请孩子写一封');
+    await wait(()=>js("!$('room-story').hasAttribute('aria-busy') && $('workshop-status').textContent.includes('这次没有写')"));
+    assert.equal(await js("$('room-story').querySelector('textarea').value"),'未寄出的草稿');
+    assert.deepEqual(read('workshop.json').story.letters,savedLetters);
+    assert.equal(calls.length,count+1);
     await js("$('room-story').querySelector('input').value='2026-12-16';$('room-story').querySelector('textarea').value='明天再看';true");
     await storyPage('封存我的信');await storyHas('等待开启');
     assert.ok(!JSON.stringify(await js("window.child.workshop.story('view')")).includes('明天再看'));
@@ -1202,7 +1223,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await storyHas('它停在窗沿上');
     dialog.showMessageBox=async()=>({response:0});
     await storyPage('邀请它回顾');await storyHas('留在本机看');
-    assert.equal(calls.length,count);
+    assert.equal(calls.length,count+1);
     dialog.showMessageBox=async()=>({response:1});
     await storyPage('收藏');await storyHas('放进收藏盒');
     const novel=path.join(base,'book.txt');
@@ -1210,7 +1231,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     dialog.showOpenDialog=async()=>({canceled:false,filePaths:[novel]});
     await storyPage('共读');await storyPage('从电脑选书');await storyHas('窗外的燕子');
     await storyPage('请孩子读这页');await storyHas('孩子的读书笔记');
-    assert.equal(calls.length,count+1);
+    assert.equal(calls.length,count+2);
     assert.match(JSON.stringify(lastRequest),/窗外的燕子/);
     assert.doesNotMatch(JSON.stringify(lastRequest),/下一章不可发送|星星暗号|明天再看/);
     await storyPage('下一页');await storyHas('下一章不可发送');
@@ -3259,6 +3280,10 @@ server.listen(0,'127.0.0.1',async()=>{try {
   report.topicDraftLocal=true;
   await js("document.getElementById('btn-workshop').click();document.querySelector('[data-room=home]').click();true");
   await wait(()=>js("document.getElementById('room-coins').textContent.includes('35')"));
+  // 隐藏窗口会有意暂停房间动画，等待恢复可见后再操作。
+  if(w.isMinimized())w.restore();
+  w.show();
+  await wait(()=>js("!document.hidden && !$('room-home').classList.contains('hidden')"));
   const animationName = () => js("getComputedStyle(document.getElementById('room-walker')).animationName");
   if (await js("matchMedia('(prefers-reduced-motion: reduce)').matches")) assert.equal(await animationName(),'none');
   if (await animationName() === 'none') await js("document.getElementById('room-motion').click();true");

@@ -1,4 +1,5 @@
 'use strict';
+const {silentReply}=require('../core/model-decision');
 const desk=require('../core/atelier');
 const {canUse,enabled,clean}=require('../core/comfort');
 const {decodeDataUrl,attachImage}=require('../core/image');
@@ -84,7 +85,7 @@ function createAtelier({store:s,brain,confirm,nativeImage,drawing,workshop}) {
       reportRequest:info=>{if(info.outputLimit)cut=true;}});
     if(!allowed())return {cancelled:true};
     if(cut)throw Error('回复没有收完整，这次没有保存');
-    if(movie)return {reaction:/^SILENT[。.!！]?$/i.test(reply.trim())?'':clean(reply,200)};
+    if(movie)return {reaction:silentReply(reply)?'':clean(reply,200)};
     const result=desk.decision(reply);
     const saved=desk.accept(s,offer,result,new Date());
     return {...view(),notice:saved?'这次创作已记下，只展示它愿意分享的部分。':'这次没有新的公开作品。'};

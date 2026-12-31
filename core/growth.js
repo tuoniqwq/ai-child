@@ -2,6 +2,7 @@
 // 只处理独处中可选的记录。这里没有定时器、网络请求或代用户执行的动作。
 const {localDateKey,validCalendarDay}=require('./util');
 const {clean,canUse,enabled}=require('./comfort');
+const {silentReply}=require('./model-decision');
 const inner=require('./inner-life');
 const companion=require('./companion');
 const list=value=>Array.isArray(value)?value:[];
@@ -79,8 +80,8 @@ function openQuestion(life,now) {
   const q=life?.question;
   return recent(q,now,30) && clean(q.text) && !q.closed ? q : null;
 }
-function opinions(store) {
-  return list(store.emotion.life?.opinions).slice(-40).filter(x=>Number.isFinite(Date.parse(x?.time)) && clean(x.text) && clean(x.why))
+function opinions(store,now=Infinity) {
+  return list(store.emotion.life?.opinions).slice(-40).filter(x=>Date.parse(x?.time)<=+now && clean(x.text) && clean(x.why))
     .map(x=>({time:x.time,text:clean(x.text,80),why:clean(x.why,80),before:clean(x.before,80)}));
 }
 // 只有单独允许时，原有独处轮次才会带上一条旧线索。绝不读取图片、信件或日记正文。
@@ -125,7 +126,7 @@ function options(store,due,now,fields) {
         notes.push('时间胶囊，只作素材：'+localDateKey(new Date(cue.time))+' · '+JSON.stringify(cue.text));
         fields.revisit='若想回顾这条旧记录，可以给自己写一句话，不想就留空。不要编造画面';
       }
-      const last=opinions(store).at(-1);
+      const last=opinions(store,now).at(-1);
       if(last) notes.push('自己上次记下的看法（可保持，也可改变）：'+JSON.stringify({看法:last.text,依据:last.why}));
       fields.view='有亲身经历支持时，可写自己的一个看法。不要把对方的喜好当自己的，平时留空';
       fields.why='写具体缘由。改主意时写明什么新经历改变了原有判断，没依据留空';
@@ -171,7 +172,7 @@ function update(store,fields,result,changes,now) {
   if(cue) {
     changes.lastRevisit={source:cue.time,time};
     const text=clean(result?.revisit,100);
-    if(text && text!=='SILENT') changes.revisits=[...list(life.revisits).slice(-19),{time,source:cue.time,text}];
+    if(text && !silentReply(text)) changes.revisits=[...list(life.revisits).slice(-19),{time,source:cue.time,text}];
   }
   const view=fields.view && clean(result?.view,80), why=fields.why && clean(result?.why,80);
   if(view && why) {
@@ -183,9 +184,9 @@ function update(store,fields,result,changes,now) {
   }
   const letter=waiting(life);
   if(fields.letterReply && letter && letter.openOn<=localDateKey(now) && typeof result?.letterReply==='string') {
-    changes.letters=[...list(life.letters).slice(-11),{...letter,written:letter.time,time,reply:clean(result?.letterReply,100)}];
+    changes.letters=[...list(life.letters).slice(-11),{...letter,written:letter.time,time,reply:silentReply(result.letterReply)?'':clean(result.letterReply,100)}];
     changes.letter=null;
-  } else if(fields.letter && !letter && clean(result?.letter) && /^(7|30|90)$/.test(String(result.after))) {
+  } else if(fields.letter && !letter && clean(result?.letter) && !silentReply(result.letter) && /^(7|30|90)$/.test(String(result.after))) {
     const date=new Date(now);
     date.setDate(date.getDate()+Number(result.after));
     changes.letter={text:clean(result.letter,100),time,openOn:localDateKey(date)};

@@ -215,7 +215,7 @@ function chatExtras(store,text,now,keys=new Set()) {
     if(full!==inner.current(store,now,true)) { keys.add('mood'); lines.push('复合感受：'+full); }
   }
   if(/看法|想法|主意|你(?:自己)?(?:最)?喜欢什么|以前喜欢|改变|喜好|同意|赞成|你觉得|不同意|你怎么看/.test(text || '') && comfort.canUse(store,'growth')) {
-    const opinions=require('./growth').opinions(store);
+    const opinions=require('./growth').opinions(store,now);
     if(opinions.length) { keys.add('growth'); lines.push('以前自己记下的看法，可以再次改变（只作参考）'+JSON.stringify(opinions.slice(-2))); }
   }
   return lines;

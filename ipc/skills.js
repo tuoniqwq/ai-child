@@ -1,6 +1,7 @@
 'use strict';
 const fs=require('node:fs/promises');
 const path=require('node:path');
+const {isDeepStrictEqual}=require('node:util');
 const {preview}=require('../core/skill-library');
 
 async function readPreview(filename) {
@@ -11,8 +12,14 @@ async function readPreview(filename) {
   const handle=await fs.open(filename,'r');
   try {
     const bytes=Buffer.alloc(max+1);
-    const {bytesRead}=await handle.read(bytes,0,bytes.length,0);
+    let bytesRead=0;
+    while(bytesRead<bytes.length) {
+      const part=await handle.read(bytes,bytesRead,bytes.length-bytesRead,bytesRead);
+      if(!part.bytesRead) break;
+      bytesRead+=part.bytesRead;
+    }
     if(bytesRead>max) throw Error('技能文件过大，请先精简');
+    if(bytesRead!==info.size) throw Error('读取期间文件大小已变化，请重新选择');
     return preview(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(0,bytesRead)));
   } finally { await handle.close(); }
 }
@@ -31,6 +38,9 @@ module.exports=function register({handleIPC,store,showOpen,askBox}) {
       }
       const row=action==='save'?book.check(value):book.rows().find(s=>s.id===value);
       if(!row) throw Error('这项技能已变更，请刷新');
+      // 确认期间仍可结束一轮聊天。旧确认不能清掉刚完成的连载，或启用不同版本。
+      const id=action==='save'?row.id:value;
+      const previous=id && book.data.custom.find(s=>s.id===id);
       const remove=action==='delete' || action==='forget';
       if(remove || action==='save' || (action==='on' && !row.fixed)) {
         const detail=remove?'此操作无法撤销，原聊天记录会保留。':
@@ -40,6 +50,9 @@ module.exports=function register({handleIPC,store,showOpen,askBox}) {
         const result=await askBox({type:'question',buttons:['取消',remove?'确认清除':'确认启用'],defaultId:0,cancelId:0,
           message:(action==='forget'?'清除连载前情':remove?'删除技能':'启用技能')+'「'+row.name+'」？',detail});
         if(result.response!==1) return null;
+        if(store.skills!==book || store.locked || (previous &&
+            !isDeepStrictEqual(previous,book.data.custom.find(s=>s.id===id))))
+          throw Error('技能或连载前情已变化，请刷新后重新确认');
       }
       if(action==='save') book.save(value);
       else book.update(action,value);

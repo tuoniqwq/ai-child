@@ -105,13 +105,13 @@ async function calendar(home,day) {
   const cards=album.cards.filter(t=>t.date===day);
   const room=home.state.room?.house?.album?.find(s=>s.day===day);
   return {history,room,plans,cards,warning:album.warning,
-    opinions:require('./growth').opinions(store).filter(t=>dateOf(t.time)===day)};
+    opinions:require('./growth').opinions(store,new Date()).filter(t=>dateOf(t.time)===day)};
 }
 
 // 时间胶囊只从可展示的过去取材，不自动揭开信件，不采集聊天或附件。
 async function capsules(home) {
   const {cards,warning}=await require('./keepsakes').readAlbum(home.store,home);
-  const today=localDateKey(new Date()), days=new Map();
+  const now=new Date(),today=localDateKey(now), days=new Map();
   function entry(day) {
     if(!day || day>=today) return;
     if(!days.has(day)) days.set(day,{day,notes:[]});
@@ -136,7 +136,7 @@ async function capsules(home) {
     entry(dateOf(w.time))?.notes.push('当时的画画心愿 · '+w.subject.slice(0,40));
   const items=[...days.values()].filter(t=>t.notes.length || t.image).sort((a,b)=>a.day.localeCompare(b.day));
   for(const item of items) item.notes=[...new Set(item.notes)].slice(0,5);
-  const revisits=list(life?.revisits).slice(-20).filter(r=>r?.text && dateOf(r.time) && dateOf(r.source))
+  const revisits=list(life?.revisits).slice(-20).filter(r=>r?.text && Date.parse(r.time)<=+now && Date.parse(r.source)<=Date.parse(r.time))
     .map(r=>({day:dateOf(r.time),past:dateOf(r.source),text:require('./comfort').clean(r.text,100)}));
   return {items,warning,revisits};
 }

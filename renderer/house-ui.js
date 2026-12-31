@@ -122,7 +122,9 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     const visitor=items.find(p=>p.id===guest);
     const pose=shared?(shared.includes('晚安')?'sleep':'rest'):data.activity?.pose;
     const resting=!!target || (pose && pose!=='walk');
-    const moving=!shared && (walkPreference??(!reduce.matches && !resting));
+    const present=resident()===space || !!shared;
+    $('room-motion').disabled=!present || !!shared;
+    const moving=present && !shared && (walkPreference??(!reduce.matches && !resting));
     $('room-motion').setAttribute('aria-pressed',String(moving));
     walker.classList.toggle('is-moving',moving);
     const expression=moving?'idle':pose==='sleep'?'sleepy':pose==='bird'?'happy':'idle';
@@ -138,7 +140,6 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     const builtin=decoded && !custom;
     avatar.hidden=builtin;sprite.hidden=!builtin;
     prop.classList.toggle('still',walkPreference===false);
-    const present=resident()===space || !!shared;
     walker.hidden=!present;prop.hidden=!present;
     $('room-board').classList.toggle('bedtime',shared.includes('晚安'));
     if(!present)return;
@@ -147,7 +148,8 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     let pos=kit.route(items,dest,dest)[0]||[115,117];
     function at([x,y]){position(walker,x,y);position(prop,x,y);}
     at(pos);
-    const canWalk=!reduce.matches && walkPreference!==false;
+    // 系统要求减少动画时，只有亲手点了走动才允许路径和逐帧动画。
+    const canWalk=moving || (!reduce.matches && walkPreference!==false);
     const still=moving?'idle':({sleep:'rest',rest:'rest',water:'water',book:'book'})[pose]||'idle';
     const hasProp=!moving && !(builtin && ['book','water'].includes(pose)) && drawRoomAction(prop,pose);
     function stance(direction=0){
@@ -426,6 +428,9 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     for(const e of h.events.slice(0,12))note(new Date(e.time).toLocaleDateString()+' · '+e.text);
   }
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else if(available())motion();});
-  reduce.addEventListener('change',()=>{if(available()){motion();weather();}});
+  reduce.addEventListener('change',()=>{
+    if(reduce.matches && walkPreference===true) walkPreference=null;
+    if(available()){motion();weather();}
+  });
   return {draw,render,stop,motion};
 }

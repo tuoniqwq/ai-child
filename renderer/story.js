@@ -49,6 +49,10 @@ const storyDesk=(()=>{
     tell(['read','write'].includes(action)?'等待确认和模型回复…':'正在处理…');
     try {
       const result=await api.story(action,value);
+      if(result.declined) {
+        if(token===revision && active()) tell('它这次没有写，之前的内容还在。');
+        return;
+      }
       if(result.cancelled) {
         if(token===revision && active()) tell('已取消，填写的内容还在。');
         return;
@@ -272,7 +276,9 @@ const storyDesk=(()=>{
   }
   function mailbox() {
     const c=card('给未来留封信','到指定日期才能在这里打开。按电脑日期封存，文件没有加密。写信给孩子可在到期后单独确认让它读。');
-    const date=input('开启日期');date.type='date';date.min=data.today;
+    const date=input('开启日期');date.type='date';
+    // 按主进程给出的本地日历日加一天，避免时区和夏令时改变可选日期。
+    date.min=new Date(Date.parse(data.today)+86400000).toISOString().slice(0,10);
     const text=input('你写的信，或让孩子写信的主题（最多 100 字）',2000,true);
     if(draft) {date.value=draft.date;text.value=draft.text;}
     date.oninput=text.oninput=()=>{draft={date:date.value,text:text.value};};

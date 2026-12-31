@@ -5,7 +5,7 @@ const {reminisce}=require('./life-links');
 const {canUse}=require('./comfort');
 const agency=require('./agency');
 const { subjectKey, drawingStopped, mayScheduleDrawing, generatedImagePath } = require('./image');
-const { decision } = require('./model-decision');
+const { decision, silentReply } = require('./model-decision');
 const { buildProactivePrompt, collectCues } = require('./prompt');
 const { inQuietHours, proactiveInterval } = require('./util');
 
@@ -40,11 +40,6 @@ function proactiveGate(store, now, cues) {
   const unanswered = lastSent && (!store.emotion.lastInteraction || Date.parse(lastSent) >= Date.parse(store.emotion.lastInteraction));
   if (!hasCue && unanswered && minutes(lastSent) < Math.max(45, wait * 2)) return { ask:false, why:'上一条主动消息还在等回复' };
   return { ask: true, why: hasCue ? '有新的话题' : '隔够了，可以试一次' };
-}
-
-function silentReply(value) {
-  // 只接受整条控制词，允许模型加引号或 Markdown，不吞掉解释这个词的正常句子。
-  return /^[“「『（(\["'*_\x60\s]*(?:SILENT|false|null)[”」』）)\]"'*_\x60。.!！…\s]*$/iu.test(String(value || ''));
 }
 
 function proactiveText(reply) {

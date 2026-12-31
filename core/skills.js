@@ -1,7 +1,7 @@
 'use strict';
 const { randomUUID }=require('node:crypto');
 const { localDateKey }=require('./util');
-const { builtins, starters, fields, lesson }=require('./skill-library');
+const { builtins, starters, fields, lesson, userTellsStory }=require('./skill-library');
 
 const file='skills.json';
 const blank=()=>({version:1,custom:[],progress:{},invited:''});
@@ -47,7 +47,7 @@ const skipEpisode=/提醒|怎么|为什么|功能|什么是|是什么意思|开�
 function storyDiscussion(query) {
   if(!/故事|连载|接着讲/.test(query)) return false;
   // “我想听你讲”和“我想讲给你听”的主讲人不同，后者留给普通对话。
-  if(/(?<![给向跟帮对为])(?:我|妈妈|爸爸|妈咪|爹地)(?:也|想|要|会|可以|能|来|先|再|试试|打算|准备|给你|跟你|向你|对你)*讲(?:给你|.{0,8}故事)|听我讲|换我讲|我来接着讲/.test(query.replace(/\s/g,''))) return true;
+  if(userTellsStory(query)) return true;
   if(/(?:假如|如果|要是|当我说|我刚才说|我说的是|我提到)|(?:喜欢|记得|知道|听过|还记不记得|会不会讲).{0,8}(?:睡前故事|连载)|(?:故事|连载).{0,8}(?:讲了什么|讲到哪|还记得|是什么|有几集|好听吗)/.test(query)) return true;
   return skipEpisode.test(query);
 }

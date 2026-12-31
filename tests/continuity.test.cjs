@@ -127,6 +127,9 @@ test('独处回顾要单独开启，时间不到或主动留白时没有伪造�
   growth.update(store,fields,{revisit:''},changes,now);
   assert.equal(changes.lastRevisit.source,old);
   assert.ok(!changes.revisits);
+  const skipped={};
+  growth.update(store,fields,{revisit:'「SILENT。」'},skipped,now);
+  assert.ok(!skipped.revisits);
   Object.assign(store.emotion.life,changes);
   fields={};growth.options(store,['growth'],tomorrow,fields);
   assert.ok(!fields.revisit);
@@ -184,6 +187,10 @@ test('比较画作与翻看胶囊均要单次授权，限制接收方，允许�
   assert.doesNotMatch(JSON.stringify(req.messages),/橙色的树叶|不应该发送/);
   const item=(await api('capsules')).items.find(t=>t.day===day);
   await assert.rejects(api('revisit',{day,preview:'{}'}));
+  reply='“SILENT”';
+  assert.equal((await api('compare',{left,right})).text,'');
+  reply='SILENT。\n想重画';
+  assert.deepEqual(await api('revisit',{day,preview:JSON.stringify(item)}),{text:'',redraw:false});
   reply='那片叶子还在吗？\n想重画';
   assert.ok((await api('revisit',{day,preview:JSON.stringify(item)})).redraw);
   assert.match(req.messages[0].content,/橙色的树叶/);

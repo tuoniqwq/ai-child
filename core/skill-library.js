@@ -70,11 +70,15 @@ function preview(markdown) {
       (guide.length>limit || name.length>32?'内容已截短，请改写后再启用。':'')};
 }
 
+// 教连载与续讲共用主讲人判断，不能把对方的讲述变成孩子的任务。
+function userTellsStory(query) {
+  return /轮流讲/.test(query) || /(?<![给向跟帮对为])(?:我|妈妈|爸爸|妈咪|爹地)(?:也|想|要|会|可以|能|来|先|再|试试|打算|准备|给你|跟你|向你|对你)*讲(?:给你|.{0,8}故事)|听我讲|换我讲|我来接着讲/.test(query.replace(/\s/g,''));
+}
 function lesson(text) {
   const body=text.trim().replace(/^(?:孩子|宝贝)[,，\s]+/,'');
   if(/^(?:以后)?每(?:天|晚)(?:晚上)?(?:在)?(?:睡觉前|睡前|临睡前).{0,36}讲.{0,12}故事[。！!～~]?$/.test(body) &&
-      !/不要|不用|别|取消|提醒|不想/.test(body)) return {...bedtime,serial:true};
+      !userTellsStory(body) && !/不要|不用|别|取消|提醒|不想/.test(body)) return {...bedtime,serial:true};
   const match=body.match(/^(?:教你|学一个|我来教你)(?:一个)?(?:新)?技能[：:]\s*([^，,：:\n]{1,32})[，,：:\n]\s*([\s\S]+)$/);
   if(match) return {name:match[1],keys:match[1],guide:match[2]};
 }
-module.exports={builtins,starters,fields,preview,lesson};
+module.exports={builtins,starters,fields,preview,lesson,userTellsStory};
