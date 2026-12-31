@@ -3,6 +3,7 @@ const {localDateKey, localMinute, sumTokens, withoutAttachment, validCount, usag
 const {roomSleeping}=require('./room-time');
 const {backgroundRows} = require('./file-context');
 const notebook = require('./first-notebook');
+const tone=require('./chat-tone');
 const KEYS = ['recall','thought','outreach','detail','review','mood','interest','room','dream','polish','growth','canvas'];
 const MODES = {
   save:{budget:10000, history:4000, prompt:4400, art:900, strokes:24, interval:240},
@@ -137,7 +138,7 @@ function lines(s,now=new Date(),usedKeys,readNotebook=false) {
 }
 
 function needsRewrite(text) {
-  return /作为.{0,6}(?:AI|助手|模型)|很高兴为|感谢你的|随时告诉我|希望以上|理解你的感受|听起来你|有什么可以|如果你愿意|欢迎随时|总而言之|首先[，,]/i.test(text);
+  return /作为.{0,6}(?:AI|助手|模型)|很高兴为|感谢你的|随时告诉我|希望以上|有什么可以(?:帮忙|为你)|欢迎随时|总而言之/i.test(text);
 }
 
 // 遇到否定、时间、数字和承诺时直接保留原话，生成后也用同一组规则复核。
@@ -150,6 +151,8 @@ async function rewrite(s,brain,result,canContinue) {
   const text = result.reply;
   if (!canUse(s,'polish') || !canContinue() || text.length>400 || protectedText(text) || !needsRewrite(text)) return result;
   // 只删明确的开场套话。包含具体偏好、称呼或事实时避免让模型改写。
+  const serviceQuestion=/^(?:很高兴为你(?:服务|解答)[，,。！! ]*)?有什么可以(?:帮忙|为你做)的[？?]$/;
+  if(!serviceQuestion.test(text) && tone.personal(s,text)) return result;
   const factual = /喜欢|讨厌|偏爱|最爱|名字|姓名|称呼|小名|昵称|外号|叫|喊我|喊你|称我|称你|住在|来自|出生|记得|见过|去了|是[\p{L}]|[「『《“"]/u;
   const plain = text.replace(/^(?:作为(?:一个)?(?:AI|助手|模型)|很高兴为你(?:服务|解答)|感谢你的(?:提问|分享))[，,。！!\s]+/i,'');
   if (plain !== text && plain.length >= 5 && !needsRewrite(plain)) return {...result,reply:plain};
@@ -162,7 +165,7 @@ async function rewrite(s,brain,result,canContinue) {
     const {reply}=await brain.chat([{role:'user',content:prompt}],null,
       {extra:{key:'polish'},providerId:result.provider,onlyPreferred:true,canContinue:allowed,reportRequest:report=>{truncated=!!report.outputLimit;},outputLimit:500});
     const next=reply.trim();
-    if (allowed() && !truncated && next && next.length<=text.length+30 && !protectedText(next) && !factual.test(next))
+    if (allowed() && !truncated && next && next.length<=text.length+30 && !protectedText(next) && !factual.test(next) && !tone.personal(s,next) && !needsRewrite(next))
       return {...result, reply:next};
   } catch { /* 润色失败仍展示原话。 */ }
   return result;

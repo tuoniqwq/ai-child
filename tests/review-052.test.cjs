@@ -127,7 +127,7 @@ test('称呼在润色前后都受保护，异常用量不退回增强预算',asy
   const s=fixture(t);
   let calls=0;
   const brain={chat:async()=>{calls++;return {reply:'叫我小桃吧。'};}};
-  for (const reply of ['如果你愿意，叫我小满吧。','如果你愿意，我们出去走走。']) {
+  for (const reply of ['欢迎随时来聊，叫我小满吧。','欢迎随时来聊，我们出去走走。']) {
     assert.equal((await C.rewrite(s,brain,{reply},()=>true)).reply,reply);
   }
   assert.equal(calls,1);

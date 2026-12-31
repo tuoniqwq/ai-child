@@ -619,10 +619,12 @@ function buildProactivePrompt(store, now = new Date(), cuesIn, requestOptions) {
     '【你的自我认知】' + JSON.stringify({ name: store.persona.name, traits: store.persona.traits, speechStyle: store.persona.speechStyle }),
     ...(Object.hasOwn(store, 'workshopRoom') ? ['【小屋】' + describeRoom(store.workshopRoom),roomScene(now,store.workshopPlant)] : []),
   ];
+  const toneHint=cues.some(c=>['file','web','todo','promise','userPromise','bedtime'].includes(c.type))?'':require('./chat-tone').hint(store,now,'',true);
   const closing = [
     '',
     '用一两句文字分享真想聊的事。只说实际经历，别催回复或索取安慰。',
     ...conversationVoice(store),
+    ...(toneHint?[toneHint]:[]),
     clockRule(now),
     '只输出聊天正文。没话想说、想独处或对方要求别打扰时，只输出 SILENT。'
   ];

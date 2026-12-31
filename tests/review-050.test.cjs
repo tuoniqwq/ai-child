@@ -104,12 +104,12 @@ test('未来活动无效，拒绝润色时删除否定、加入时间或截断�
   const store=fixture(t);
   assert.ok(!C.fresh({time:new Date(Date.now()+60000).toISOString(),text:'看书'},new Date(),8));
   let calls=0;const brain={chat:async()=>{calls++;return {reply:'明天可以去。'};}};
-  for(const reply of ['如果你愿意，你可以不去。','如果你愿意，可以去。']){
+  for(const reply of ['欢迎随时来聊，你可以不去。','欢迎随时来聊，可以去。']){
     assert.equal((await C.rewrite(store,brain,{reply},()=>true)).reply,reply);
   }
   assert.equal(calls,1);
   brain.chat=async(m,s,opts)=>{opts.reportRequest({outputLimit:true});return {reply:'去'};};
-  const original={reply:'如果你愿意，可以去。'};
+  const original={reply:'欢迎随时来聊，可以去。'};
   assert.equal(await C.rewrite(store,brain,original,()=>true),original);
 });
 test('承诺过期保存失败可重试，不会在内存里提前过期',t=>{

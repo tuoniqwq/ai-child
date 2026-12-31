@@ -7,7 +7,9 @@ const { declinesNewReminder } = require('./reminder-time');
 const REMINDER_WORDS = /提醒|记得|叫我|喊我|别忘|到时候|后天|明天|一会儿|小时后/;
 
 function looksLikeReminder(text) {
-  return REMINDER_WORDS.test(String(text || ''));
+  // “陪我安静坐一会儿”没有将来要做的事，不能仅凭“一会儿”触发解析。
+  const line=String(text || '');
+  return REMINDER_WORDS.test(line) && !require('./chat-tone').allowsQuiet(line);
 }
 
 function localNowText(now) {

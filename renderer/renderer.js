@@ -1405,6 +1405,14 @@ async function send(textOverride, previousTurn, draw = false, listening = false)
       stats.title = '点击查看本轮说明\n' + stats.textContent + '\n' + `${st.model || provider} · 发出的对话 ${st.windowMessages} 条`
         + (st.estimatedTokens ? ' · 输入 token 为估算值' : ' · 输入 token 由服务商返回');
     }
+    if(r?.ok && r.silent) {
+      liveBubble.remove();
+      addBubble('note','它选择安静陪你一会儿。');
+      setStatus('idle');
+      $('banner').classList.add('hidden');
+      $('retry-bar').classList.add('hidden');
+      return;
+    }
     if (r?.imageOnly || (r?.ok && !provider && imageToSend && !text)) {
       liveBubble.remove();
       setStatus('idle');

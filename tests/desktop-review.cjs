@@ -138,6 +138,10 @@ const server=http.createServer((req,res)=>{
         const q=typeof requestText==='string'?requestText:requestText[0].text;
         const content=q.includes('独处片刻')?JSON.stringify({thought:'想知道燕子怎么认路',interest:'候鸟迁徙',mood:'有点期待',growth:'更喜欢观察身边的小事',dream:'我梦见一片云'}):
           q.includes('只给一句选题提示')?'看看燕子的新发现':q.includes('只润色以下闲聊')?'燕子又回来啦。':
+          q==='陪我安静坐一会儿吧'?'「SILENT。」':q==='不用回我啦'?'我想在这里坐一会儿。':
+          q==='下一笔该谁画'?'如果你愿意，下一笔留给你。':
+          q==='聊窗边的事'?'树叶落在窗边。你呢？':q==='聊门口的事'?'小猫坐在门口。你觉得呢？':
+          q==='聊草地的事'?'草地上有露水。你想聊聊吗？':
           q==='来聊聊天'?'很高兴为你服务，有什么可以帮忙的？':
           q.includes('检查这张像素画')||q.includes('轮流画')?'{"ops":["R FF00FF 0 0 25 25"]}':
           pixel?JSON.stringify(bird):'燕子能飞好远。';
@@ -2503,6 +2507,20 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await say('我们来聊点别的');
     assert.ok(!JSON.stringify(lastRequest).includes('仅限本轮的文件原文'));
     report.noOldAttachment=true;
+    const prior=calls.length;
+    for(const text of ['聊窗边的事','聊门口的事','聊草地的事','下一笔该谁画']) await say(text);
+    assert.match(JSON.stringify(lastRequest.messages.filter(m=>m.role==='system')),/最近常用追问收尾/);
+    assert.equal(read('chat-history.json').messages.at(-1).content,'如果你愿意，下一笔留给你。');
+    assert.equal(calls.length,prior+4);
+    const n=read('chat-history.json').messages.length;
+    await say('陪我安静坐一会儿吧');
+    assert.equal(calls.length,prior+5);
+    assert.equal(read('chat-history.json').messages.length,n+1);
+    assert.ok(await js("messagesEl.lastElementChild.textContent.includes('安静陪你') && !messagesEl.textContent.includes('SILENT') && $('retry-bar').classList.contains('hidden')"));
+    await say('不用回我啦');
+    assert.equal(read('chat-history.json').messages.at(-1).content,'我想在这里坐一会儿。');
+    assert.equal(calls.length,prior+6);
+    report.toneAndSilence=true;
     w.hide();
     await wait(()=>js('document.hidden'));
     await js("$('btn-workshop').click();document.querySelector('[data-room=home]').click();true");

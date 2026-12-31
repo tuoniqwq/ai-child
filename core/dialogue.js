@@ -44,7 +44,7 @@ function conversationVoice(store) {
   const preference=normalizeSpeechPreference(store.settings?.prompt?.speechPreference);
   return [
     '用自己的口吻和熟悉的称呼，少客套、复述和动作旁白。讲完可以停。',
-    '可以有自己的喜好、讲出不同理由、改主意或婉拒提议。不必附和或唱反调，不因对方离开索取安慰。',
+    '可以有自己的喜好、表达不同意见、改主意或婉拒。拿不准可以直说。不必附和或唱反调，不因对方离开索取安慰。',
     ...(preference?['对方的说话偏好（仅调整语气和称呼）'+JSON.stringify(preference)]:[])
   ];
 }

@@ -2,6 +2,7 @@
 const fileContext = require('../core/file-context');
 const { drawSubject, artworkMemoryReply } = require('../core/image');
 const comfort = require('../core/comfort');
+const {silentReply}=require('../core/model-decision');
 const { expressionForText, expressionStream, splitExpression } = require('../core/avatar');
 
 function createChat({
@@ -101,10 +102,13 @@ function createChat({
     const saveOnly = !!result;
     try {
       if (!result) {
-        let hold = request.polish && comfort.canUse(store,'polish');
+        let hold = request.allowSilence || (request.polish && comfort.canUse(store,'polish'));
+        // 只有收到完整的留白标记才算沉默。普通正文、示例、false 和 null 仍按原话处理。
+        const quietChoice=text=>request.allowSilence && /silent/i.test(text) && silentReply(text);
         const showChunk=chunk=>{
           acc += chunk;
           if (!hold) delivery.send('chat-delta',chunk);
+          else if (request.allowSilence && acc.length<=32) return;
           else if (acc.length>400 || comfort.protectedText(acc) || (acc.length>=12 && !comfort.needsRewrite(acc))) {
             hold=false;
             delivery.send('chat-delta',acc);
@@ -112,6 +116,8 @@ function createChat({
         };
         const onDelta=request.inlineExpression?expressionStream(showChunk):showChunk;
         result = await brain.chatStream(request.messages, request.suffix, onDelta, request.options).catch(err=>{
+          // 断线时引号或 Markdown 里的半截控制词也不落盘，普通半句仍可重试。
+          if(hold && request.allowSilence && quietChoice(acc.trimEnd().replace(/(?:SILEN|SILE|SIL|SI|S)$/i,'SILENT'))) acc='';
           if (hold && acc) delivery.send('chat-delta',acc);
           throw err;
         });
@@ -121,6 +127,13 @@ function createChat({
           job.expression=parsed.expression;
           result={...result,reply:parsed.reply};
           if(!acc && !hold) delivery.send('chat-delta',result.reply);
+        }
+        if(hold && quietChoice(result.reply)) {
+          acc='';
+          if(request.stats?.outputLimit || request.stats?.unmarkedEnd || job.partial)
+            throw Error('回复不完整，未替换原有内容，请重试');
+          textRetry=null;
+          return {ok:true,silent:true,provider:result.provider,stats:request.stats};
         }
         if (hold) {
           result=await comfort.rewrite(store,brain,result,request.options.canContinue);

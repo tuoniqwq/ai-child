@@ -8,6 +8,7 @@ const { storedImagePath, readImageAsDataUrl } = require('../core/imagefs');
 const { recallArchive } = require('../core/historyview');
 const { artworkQuestion, attachImage } = require('../core/image');
 const comfort = require('../core/comfort');
+const tone = require('../core/chat-tone');
 const {relatedInterest}=require('../core/life');
 const { looksLikeReminder } = require('../core/reminders');
 const {turnKind,turnNotes,needsHistory}=require('../core/dialogue');
@@ -161,7 +162,6 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
     const request = turnMessages(turn, vision, webSections, drawn);
     request.suffix=[request.suffix,...turnNotes(turn,webSections)].filter(Boolean).join('\n') || null;
     if (!drawn) {
-      request.polish = !turn.discussion && !turn.capabilityQuestion && !turn.hasAttachment && !turn.withImage && !turn.artwork && !webSections.length && !looksLikeReminder(turn.clean);
       try { await enhanceChat(request,turn,webSections); }
       catch (err) { console.log('[陪伴] 沿用普通聊天：'+err.message); }
     }
@@ -169,6 +169,16 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
     if(store.skills && !drawn && !turn.artwork && !turn.withImage && !turn.hasAttachment &&
         !turn.discussion && !turn.capabilityQuestion && !turn.userItem.localOnly && !turn.decision?.unavailable) {
       store.skills.attach(request,turn.clean,!!webSections.length);
+    }
+    // 只给闲聊附一条本机判断的提示，技能、工具和明确格式的回答不交给润色改写。
+    request.polish=!drawn && !turn.discussion && !turn.capabilityQuestion && !turn.hasAttachment &&
+      !turn.withImage && !turn.artwork && !turn.decoded && !turn.userItem.localOnly && !turn.plan &&
+      !turn.listening && !webSections.length && !looksLikeReminder(turn.clean) &&
+      !request.skills?.some(skill=>skill.id!=='company') && !/只(?:能)?(?:回答|回复|回|返回|输出|说)|SILENT/i.test(turn.clean);
+    if(request.polish && comfort.canUse(store,'polish')) {
+      request.allowSilence=tone.allowsQuiet(turn.clean);
+      const note=request.allowSilence?'想安静陪伴可以只回 SILENT，想说话也可以。':tone.hint(store,new Date(),turn.clean);
+      if(note) request.suffix=[request.suffix,note].filter(Boolean).join('\n');
     }
     request.inlineExpression=store.settings.avatar?.expressionMode==='api' && !drawn && !turn.hasAttachment &&
       !turn.artwork && !turn.withImage && !turn.decoded && !turn.discussion && !turn.userItem.localOnly && !/\[face:|只(?:能)?(?:回答|回复|回|返回|输出|说)/i.test(turn.clean);
