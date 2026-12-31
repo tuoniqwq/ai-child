@@ -6,7 +6,7 @@ const {catalog:FURNITURE,owned:possessions}=require('./house');
 const {localDateKey}=require('./util');
 const notebook=require('./first-notebook');
 const {roomSleeping}=require('./room-time');
-const {cfgOf:imageConfig,mayScheduleDrawing}=require('./image');
+const {cfgOf:imageConfig,mayScheduleDrawing,queuedDrawingReady}=require('./image');
 const {cfgOf:webConfig}=require('./web');
 
 // 选题和实际调度共享当天的可用范围。已画好的图不需要再花一次生成额度。
@@ -16,7 +16,8 @@ function tools(store,now) {
   const web=webConfig(settings.web);
   const day=localDateKey(now);
   const used=item=>item?.date===day?Number(item.count)||0:0;
-  const queued=emotion.undeliveredDrawing || (Array.isArray(emotion.pausedDrawings) && emotion.pausedDrawings.length);
+  const queued=queuedDrawingReady(store,emotion.undeliveredDrawing,now) ||
+    (Array.isArray(emotion.pausedDrawings) && emotion.pausedDrawings.some(d=>queuedDrawingReady(store,d,now)));
   const drawing=image.enabled && image.autonomous && image.maxPerDay>0;
   const generate=drawing && used(emotion.drawAutonomous)<image.maxPerDay &&
     (image.drawMode!=='pixel' || !settings.routes?.pixel || require('./provider-routing').taskAvailable(store,'pixel'));

@@ -84,6 +84,23 @@ function drawingStopped(store, subject, time, now = new Date(), includePause = t
     (Date.parse(time) || 0) <= stop.before && (!stop.until || (includePause && now.getTime() < stop.until)));
 }
 
+// 私人画和草稿即使出现在旧版待发队列里，也不能因此变成要主动分享的画。
+function isPrivateSketch(emotion,rel) {
+  if(!generatedImagePath(rel) || !Array.isArray(emotion.life?.sketches)) return false;
+  const name=s=>s.replace(/^图片[\\/]/,'').toLowerCase();
+  const key=name(rel);
+  return emotion.life.sketches.some(s=>generatedImagePath(s?.image) && name(s.image)===key);
+}
+
+function queuedDrawingReady(store,item,now) {
+  if(!item || (item.started!=null && !(Date.parse(item.started)<=+now)) ||
+     isPrivateSketch(store.emotion,item.rel) || drawingStopped(store,item.subject,item.started,now)) return false;
+  if(!item.wishId) return true;
+  const wish=store.workshopWishes?.find(w=>w.id===item.wishId);
+  if(wish && (wish.cancelledAt || wish.status==='finished' || wish.pausedUntil>+now || Date.parse(wish.time)>+now)) return false;
+  return !require('./plan-state').blocked(store.story?.plans?.find(p=>p.id===item.wishId),now);
+}
+
 // 新记录按画题和愿望时间标记格式重试。兼容旧存档里仅有的一张待重试画。
 function formatRetry(emotion,subject,time) {
   const key=subjectKey(subject);
@@ -350,7 +367,7 @@ function attachImage(messages, dataUrl) {
 
 module.exports = {
   DEFAULT_IMAGE_CFG, EDITABLE_PIXEL_SIZES, DRAW_SIZES, IMAGE_MAX_BYTES, cfgOf,
-  subjectKey, drawingStopped, mayScheduleDrawing, formatRetry, drawingInquiry, looksLikeDrawAsk, simpleDrawCancellation, drawSubject, recentArtwork, originalArtwork, artworkMemoryReply, generatedImagePath, artworkQuestion, buildGenBody, extractImage,
+  subjectKey, drawingStopped, isPrivateSketch, queuedDrawingReady, mayScheduleDrawing, formatRetry, drawingInquiry, looksLikeDrawAsk, simpleDrawCancellation, drawSubject, recentArtwork, originalArtwork, artworkMemoryReply, generatedImagePath, artworkQuestion, buildGenBody, extractImage,
   decodeDataUrl, extForMime, toDataUrl, saveImage, isInsideDir, attachImage,
   IMAGE_DIR_NAME, relFor, storedImageRoot
 };

@@ -333,6 +333,30 @@ function diaryFiles(diary, monologue) {
   return files;
 }
 
+// 记忆包不含图片。旧包中的文件名和配文不能重新授权本机已经移出队列的作品。
+function restoreDrawingQueue(emotion,local,now) {
+  const {isPrivateSketch,subjectKey}=require('./image');
+  const queue=e=>[e.undeliveredDrawing,...(Array.isArray(e.pausedDrawings)?e.pausedDrawings:[])]
+    .filter(d=>typeof d?.rel==='string');
+  const key=d=>JSON.stringify([d.rel,d.subject,d.started,d.wishId]);
+  const imported=new Set(queue(emotion).map(key));
+  const keep=queue(local).filter(d=>imported.has(key(d)) && !isPrivateSketch(local,d.rel) && !isPrivateSketch(emotion,d.rel));
+  delete emotion.undeliveredDrawing;
+  delete emotion.pausedDrawings;
+  if(keep.length) {
+    emotion.undeliveredDrawing=keep[0];
+    emotion.pausedDrawings=keep.slice(1);
+    // 旧快照可能早于本机的暂停指令。只保留这些队列项仍在生效的限制。
+    const stops=Array.isArray(emotion.drawingStops)?emotion.drawingStops.slice():[];
+    for(const stop of Array.isArray(local.drawingStops)?local.drawingStops:[]) {
+      if(!stop?.key || (stop.until && stop.until<=+now)) continue;
+      if(!keep.some(d=>subjectKey(d.subject)===subjectKey(stop.key) && (Date.parse(d.started)||0)<=stop.before)) continue;
+      if(!stops.some(r=>r?.key===stop.key && r.before===stop.before && r.until===stop.until)) stops.push(stop);
+    }
+    if(stops.length) emotion.drawingStops=stops;
+  }
+}
+
 function preparePack(store, obj) {
   const checked = validatePack(obj);
   if (!checked.ok) return checked;
@@ -405,6 +429,7 @@ function preparePack(store, obj) {
       }
       if(emotion.lastDrawTry && typeof local.lastDrawSubject==='string') emotion.lastDrawSubject=local.lastDrawSubject;
       else delete emotion.lastDrawSubject;
+      restoreDrawingQueue(emotion,local,now);
       const pause=Date.parse(local.contactPausedUntil);
       if(pause>+now && !(Date.parse(emotion.contactPausedUntil)>=pause))
         emotion.contactPausedUntil=local.contactPausedUntil;

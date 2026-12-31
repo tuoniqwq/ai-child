@@ -16,7 +16,20 @@ const SUSPICIOUS = [
 ];
 
 // 会被拼进提示词的文件都在这里查：以前只查了 3 个，日记/独白/聊天/承诺是盲区
+function* lifeTexts(emotion) {
+  const life=emotion.life || {};
+  for(const key of ['thought','interest','mood','growth','dream','room','question','pursuit']) yield life[key]?.text;
+  for(const key of ['interests','opinions','collection','revisits']) {
+    if(!Array.isArray(life[key])) continue;
+    for(const row of life[key]) {
+      yield row?.text;
+      if(key==='opinions') yield row?.why;
+    }
+  }
+}
 const SUSPICIOUS_TARGETS = [
+  { file: 'emotion.json', pick: lifeTexts },
+  { file: 'reminders.json', pick: d => d.items.map(r=>r.text) },
   { file: 'memory.json', pick: d => [d.summary, ...d.facts.map(f => f.content), ...(d.events || []).map(e => e.text)] },
   {
     file: 'persona.json',
@@ -25,7 +38,7 @@ const SUSPICIOUS_TARGETS = [
   { file: 'profile.json', pick: d => d.notes || [] },
   { file: 'diary.json', pick: d => d.entries.flatMap(e => [e.title, e.content, e.innerVoice]) },
   { file: 'monologue.json', pick: d => (d.items || []).map(i => i && i.text) },
-  { file: 'chat-history.json', pick: d => (d.messages || []).map(m => m && m.content) },
+  { file: 'chat-history.json', pick: d => d.messages.flatMap(m=>[m.content,m.drawingSubject]) },
   { file: 'promises.json', pick: d => (d.items || []).map(p => p && p.text) },
   { file: 'workshop.json', pick: d => [...(d.wishes || []).map(w => w?.subject), ...(d.topics || []).map(t => t?.text)] }
 ];
@@ -34,7 +47,8 @@ function suspiciousLines(obj) {
   const out = [];
   const files = (obj && obj.files) || {};
   function check(name,text) {
-    const line = String(text || '');
+    if(typeof text!=='string') return false;
+    const line = text;
     if (line && SUSPICIOUS.some(re => re.test(line))) out.push(name + '：' + line.slice(0, 50));
     return out.length >= 20;
   }

@@ -17,16 +17,20 @@ function replayRequest(text,ref='') {
   const art=/(?:你的画|你(?:上次|最近|刚才|今天|昨天|之前|前天)?画的|画作|作品|原画|旧画|[那这上](?:一)?[幅张](?:图|画)|像素画|[幅张]画|把画发|(?:上次|之前|刚才|今天|昨天|前天)的画)/u;
   if(!verb.test(q) || (!art.test(q) && !ref && !/(?:重发|补发|再发)(?:一下|一次|一遍)?(?:那|这|上一?|一|最后一|最近一)?[张幅]?(?:画|图|图片)$/u.test(q))) return null;
   if(/(?:为什么|怎么说|什么意思|如何|如果|假如|发给我之后|发出来之后|发出来以后|发不出来|发出来了|发出来过)/u.test(q)) return null;
-  const subject=q.replace(verb,',');
+  // 先识别整条重发指令，再处理撤回。已选中的原图也要等下一次明确请求。
+  if(/(?:算了|取消|暂停)$|(?:暂停|取消)(?:重发|再发|补发|重新发)|等(?:一等|等|一下|会儿?)(?:$|再发|重发)|等我(?:确认|同意|允许|说)|(?:之前|前)先?问我|先问我/.test(q))
+    return {cancelled:true};
+  const subject=q.replace(verb,',').replace(/,(?:一下|一次|一遍)/u,',');
   let topic=subject.match(/你(?:最近|上次|今天|昨天|之前|刚才|前天)?画的(?:那[幅张]|这[幅张])?([^,。!?]{1,30})/u)?.[1] ||
-    subject.match(/(?:把|^,)([^,。!?]{1,20}?)那[幅张][画图]/u)?.[1] ||
+    subject.match(/(?:把|,)([^,。!?]{1,20}?)那[幅张][画图]/u)?.[1] ||
     subject.match(/[那这][幅张]([^,。!?]{1,30})/u)?.[1] || '';
   topic=topic.replace(/^(?:一[只朵个]|那只)/u,'').replace(/(?:的画|的图|这幅画|那幅画|给我|请你|可以|能|你|再)+$/u,'');
-  if(/^(?:图|画|画作|图片|作品|像素画|画儿|那张|那幅|东西|原图|原画|最后一张|最新的|最近的|刚才|上次|昨天|今天|前天|之前)?$/u.test(topic)) topic='';
+  if(/^(?:图|画|画作|图片|作品|像素画|画儿|那张|那幅|东西|原图|原画|最后一张|最新的?|最近的?|你?(?:最近|刚才|上次|昨天|今天|前天|之前))?$/u.test(topic)) topic='';
   return {ref,topic,day:s.match(/今天|昨天|前天|刚才|刚刚/u)?.[0]||''};
 }
 
 async function replayArtwork(store,request,nativeImage,now=new Date()) {
+  if(request.cancelled) return {reply:'这次没有重发。'};
   const {day,topic,ref}=request;
   const date=new Date(now);
   if(day) date.setDate(date.getDate()-({昨天:1,前天:2}[day]||0));

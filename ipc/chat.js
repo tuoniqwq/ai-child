@@ -181,8 +181,8 @@ function createChat({
     textRetry = null;
     if (payload?.retryDrawing) {
       if (!drawingRetry || payload.retryDrawing !== drawingRetry.id) throw new Error('这次配文重试已过期，图片保存在本机');
+      if (!store.history.messages.includes(drawingRetry.userItem)) throw new Error('原对话已变更，图片保存在本机');
       if (drawingRetry.drawn?.pixel) {
-        if (!store.history.messages.includes(drawingRetry.userItem)) throw new Error('原对话已变更，像素画保存在本机');
         return savePixelTurn(drawingRetry, delivery);
       }
       if (!drawingRetry.result && drawingRetry.scope !== retryScope(drawingRetry.context)) throw new Error('接收方或授权已改变，请重新选择图片');
@@ -253,7 +253,7 @@ function createChat({
           notifyNote(reminderStatus);
           request.suffix='本机处理提醒的实际结果：'+reminderStatus+'。只需给画配文，不要再承诺设置提醒。';
         }
-        return finishDrawing({ ...request, reminder, scope, context, id:userItem.archiveId, rel:drawn.rel, caption:drawn.caption, subject:drawn.subject }, delivery);
+        return finishDrawing({ ...request, reminder, scope, context, userItem, id:userItem.archiveId, rel:drawn.rel, caption:drawn.caption, subject:drawn.subject }, delivery);
       }
       job = { id:userItem.archiveId, userItem, reminder, request, scope, context };
       return await streamTextJob(job, delivery);

@@ -682,6 +682,25 @@ server.listen(0,'127.0.0.1',async()=>{try {
       }
       assert.equal(asked,5);
     }
+    // 用尽生成次数后仍能分享成稿，按时间、暂停状态和私人决定选择。
+    {
+      const {s,draw}=open(),at=new Date(),future=new Date(+at+60000);
+      const entry=(key,when=at)=>({rel:'图片/画-'+key+'.png',subject:key,caption:key,started:when.toISOString()});
+      const early=entry('过会儿',future),hold={...entry('暂停'),wishId:'paused'},privateArt=entry('私藏'),ready=entry('现在');
+      fs.mkdirSync(path.join(s.dir,'图片'),{recursive:true});
+      for(const item of [early,hold,privateArt,ready])fs.copyFileSync(path.join(pkg,'assets/tray.png'),path.join(s.dir,item.rel));
+      s.workshopWishes=[{id:'paused',status:'waiting',pausedUntil:+future}];
+      s.emotion.life={sketches:[{image:privateArt.rel,time:at.toISOString()}]};
+      s.emotion.undeliveredDrawing=early;
+      s.emotion.pausedDrawings=[hold,privateArt,ready];
+      assert.equal((await draw(at))?.drawn.rel,ready.rel);
+      s.emotion.undeliveredDrawing=undefined;
+      assert.equal(await draw(at),null);
+      assert.equal((await draw(future))?.drawn.rel,early.rel);
+      s.emotion.undeliveredDrawing=undefined;
+      assert.equal((await draw(future))?.drawn.rel,hold.rel);
+      assert.equal(attempts,4);
+    }
     report.review162=true;server.close();return finish();
   }
   if(auditMode==='house') {

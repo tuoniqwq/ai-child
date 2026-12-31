@@ -4,7 +4,7 @@ const {backgroundRows} = require('./file-context');
 const {reminisce}=require('./life-links');
 const {canUse}=require('./comfort');
 const agency=require('./agency');
-const { subjectKey, drawingStopped, mayScheduleDrawing, generatedImagePath } = require('./image');
+const { subjectKey, drawingStopped, queuedDrawingReady, mayScheduleDrawing, generatedImagePath } = require('./image');
 const { decision, silentReply } = require('./model-decision');
 const { buildProactivePrompt, collectCues } = require('./prompt');
 const { inQuietHours, proactiveInterval } = require('./util');
@@ -337,7 +337,7 @@ function scheduledDrawing(store,hooks,sources,generate,now) {
   const paused=Array.isArray(store.emotion.pausedDrawings)?store.emotion.pausedDrawings:[];
   const queued=[store.emotion.undeliveredDrawing,...paused];
   return queued.some(d=>d && subjectKey(d.subject)===subjectKey(pending.subject) &&
-    !drawingStopped(store,d.subject,d.started,now)) ? pending : null;
+    queuedDrawingReady(store,d,now)) ? pending : null;
 }
 
 function chooseSource(store, sources, hooks, now, next, pending) {
@@ -366,6 +366,7 @@ function blockedCueReason(store,hooks,cue) {
     if(!current.includes(r) || r.done || r.deliveredAt || r.cancelledAt || r.dueAt!==cue.dueAt)
       return '待办或约定已变动';
   }
+  if(cue?.type==='draw' && cue.drawn && !queuedDrawingReady(store,cue.drawn,new Date())) return '这幅画暂不分享';
   const planId=cue?.planId || cue?.drawn?.wishId;
   if(planId && (store.story?.plans.some(p=>p.id===planId && require('./plan-state').blocked(p)) ||
     store.workshopWishes?.some(w=>w.id===planId && w.cancelledAt))) return '这项计划已暂停或取消';

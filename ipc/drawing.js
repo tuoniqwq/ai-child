@@ -16,7 +16,7 @@ const { localDateKey } = require('../core/diary');
 const { storedImagePath } = require('../core/imagefs');
 const { imageDimensions, checkPixels } = require('../core/image-size');
 const {
-  IMAGE_MAX_BYTES, EDITABLE_PIXEL_SIZES, subjectKey, drawingStopped, mayScheduleDrawing, formatRetry, generatedImagePath, buildGenBody,
+  IMAGE_MAX_BYTES, EDITABLE_PIXEL_SIZES, subjectKey, drawingStopped, isPrivateSketch, queuedDrawingReady, mayScheduleDrawing, formatRetry, generatedImagePath, buildGenBody,
   extractImage, decodeDataUrl, extForMime, toDataUrl, saveImage, attachImage
 } = require('../core/image');
 const comfort = require('../core/comfort');
@@ -318,13 +318,15 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     }
     const text = drawn.caption || '我刚画了一张。';
     drawn.subject = subject;
+    // 交付前复查暂停时，刚完成的画也要和队列里的记录使用同一开始时间。
+    drawn.started = started.toISOString();
     if (wishId) drawn.wishId = wishId;
     const waiting=store.emotion.undeliveredDrawing;
     if (waiting && waiting.rel!==drawn.rel) {
       const paused = Array.isArray(store.emotion.pausedDrawings) ? store.emotion.pausedDrawings : [];
       store.emotion.pausedDrawings = [...paused,waiting];
     }
-    store.emotion.undeliveredDrawing = { rel: drawn.rel, pixel: !!drawn.pixel, caption: text, subject, wishId, started:started.toISOString() };
+    store.emotion.undeliveredDrawing = { rel: drawn.rel, pixel: !!drawn.pixel, caption: text, subject, wishId, started:drawn.started };
     store.addEvent('draw', '自己画了一张：' + text);
     return drawingStopped(store,subject,started.toISOString()) || require('../core/plan-state').blocked(store.story?.plans.find(p=>p.id===wishId))
       ? null : { type: 'draw', text, drawn };
@@ -339,7 +341,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     const deferred = new Set();
     const kept = queue.filter(item=>{
       if(item.wishId && store.workshopWishes?.some(w=>w.id===item.wishId && (w.cancelledAt || w.status==='finished'))) return false;
-      if (drawingStopped(store,item.subject,item.started,now,false)) return false;
+      if (isPrivateSketch(emotion,item.rel) || drawingStopped(store,item.subject,item.started,now,false)) return false;
       try {
         const file = storedImagePath(path.join(store.dir,'图片'),item.rel);
         return generatedImagePath(item.rel) && fs.statSync(file).size<=IMAGE_MAX_BYTES &&
@@ -353,8 +355,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     });
     const index = kept.findIndex(item=>!deferred.has(item) &&
       (!requiredSubject || subjectKey(item.subject)===subjectKey(requiredSubject)) &&
-      !require('../core/plan-state').blocked(store.story?.plans.find(p=>p.id===item.wishId),now) &&
-      !drawingStopped(store,item.subject,item.started,now));
+      queuedDrawingReady(store,item,now));
     if (index>0) kept.unshift(...kept.splice(index,1));
     if (index>0 || kept.length!==queue.length || kept[0]!==emotion.undeliveredDrawing || emotion.pausedDrawings && !Array.isArray(emotion.pausedDrawings)) {
       emotion.undeliveredDrawing=kept[0];

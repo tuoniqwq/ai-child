@@ -25,7 +25,7 @@ function fixture(t) {
 
 test('画作重发能理解口语和粘贴的消息时间，保留拒发和附件保护',()=>{
   for(const q of ['孩子，我这边看不到你的画，能不能发出来','我这边看不到你的画呢,你看看能不能发出来 10/12 11:30',
-    '重发最近一幅画','把你的画发给我看看','重发上一张图','你画的能不能发出来','你能不能把画发出来？'])
+    '重发最近一幅画','请重发一下那张图','麻烦再发一次那张图','孩子，我想看看最近那幅画','我想看看你之前那幅画','把你的画发给我看看','重发上一张图','你画的能不能发出来','你能不能把画发出来？'])
     assert.deepEqual(replayRequest(q),{topic:'',day:'',ref:''},q);
   assert.equal(replayRequest('把小鸟那幅画发给我').topic,'小鸟');
   for(const q of ['不要把你的画发出来','你的画不能发出来','别重发那幅画','把你的画发给他','能不能把附件发给模型',
@@ -41,6 +41,8 @@ test('重发从归档取回真实原画并保留日期，无作品时不猜，�
   assert.equal(archived.image,bird.image);assert.match(archived.reply,/2026-10-11/);
   assert.match(archived.dataUrl,/^data:image\/png;base64,/);
   store.history.messages=[flower,{...bird,time:now.toISOString(),localOnly:true}];
+  for(const line of ['请重发小鸟那张画','帮我重发一下小鸟那幅画','麻烦再发一次小鸟那张图'])
+    assert.equal((await ask(line)).image,bird.image,line);
   assert.equal((await ask('把你昨天画的小鸟再发一次')).image,bird.image);
   assert.equal((await ask('把你今天画的小鸟再发一次')).image,undefined);
   assert.equal((await ask('重发最近一幅画')).image,flower.image);
@@ -59,4 +61,16 @@ test('重发不碰上传图、附件衍生图、本机私密消息、指定范�
   assert.equal((await ask('重发最近一幅画')).image,undefined);
   assert.equal((await ask('把刚才那幅画发给我')).image,undefined);
   assert.equal((await replayArtwork(store,{ref:bird.image},null,now)).image,bird.image);
+});
+
+test('重发前撤回或要求等确认，即使已经选中画也不读图',async t=>{
+  const {store}=fixture(t);
+  store.history.messages=[bird,flower];
+  for(const line of ['把你的画发给我，还是算了','重发最近一幅画，等我确认','把你的画发出来，先等等','重发那张图前先问我',
+    '取消重发那张图','暂停重发那幅画','先等一下再发那张画','把你画的云再发一次，取消']){
+    const request=replayRequest(line,flower.image);
+    const result=await replayArtwork(store,request,null,now);
+    assert.equal(result.image,undefined,line);
+    assert.match(result.reply,/没有重发|没发/);
+  }
 });
