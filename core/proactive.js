@@ -434,6 +434,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
       const settings=store.settings;
       const unavailable = () => {
         if (hooks.listening?.()) return '正在听你讲，等讲完再聊';
+        if (hooks.chatBusy?.()) return '正在处理你的聊天消息';
         if (store.locked) return '正在切换记忆';
         if (stopped || !store.settings.proactive) return '主动联系已关闭';
         if (store.settings!==settings) return '设置已改变，等下一轮再试';

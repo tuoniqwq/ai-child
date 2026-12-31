@@ -118,10 +118,11 @@ function chatFixture(t) {
     s.history.messages.push(userItem);
     return {userItem,clean:text,textForHistory:text,imgCfg:{},previousInteraction:iso(-1)};
   },rollbackTurn:async()=>{s.history.messages.pop();}};
-  const brain={chatStream:async(m,suffix,emit)=>{
+  const brain={chatStream:async(m,suffix,emit,options)=>{
     suffixes.push(suffix);
     for(const chunk of chunks) emit(chunk);
-    if(failure) throw Error('模拟断线');
+    if(failure===true) throw Error('模拟断线');
+    if(failure) options.reportRequest({[failure]:true,totalChars:20,windowMessages:m.length});
     return {reply:chunks.join(''),provider:'fake'};
   },chat:async()=>{extra++;return {reply:'替换后的内容'};}};
   const chat=createChat({store:s,input,requests,brain,recipients,drawing:{},collectWebSections:async()=>[],
@@ -198,6 +199,67 @@ test('已形成的短语不会被当作套路删掉，也不强制每次都说',
   const tone=require('../core/chat-tone');
   s.history.messages=['星星','星球','行星'].map(name=>row('呜哇哇，窗外有一颗'+name+'，你看见了吗？'));
   assert.equal(tone.hint(s,clock,'抬头看看'),'');
+});
+
+test('服务商截断和无结束标记的正文不再被润色成看似完整的回复',async t=>{
+  const {run,stored,extra}=chatFixture(t);
+  const reply='欢迎随时来玩，窗边还留着';
+  for(const flag of ['outputLimit','unmarkedEnd']){
+    const result=await run('小船呢',[reply],flag);
+    assert.ok(result.stats[flag]);
+    assert.equal(stored.at(-1),reply);
+  }
+  assert.equal(extra(),0);
+});
+
+test('带长空白的沉默和达到上限的半截控制词不显示也不进聊天',async t=>{
+  const {run,deltas,stored,s}=chatFixture(t);
+  s.settings.avatar.expressionMode='local';
+  const r=await run('不用回我',[' '.repeat(40),'SILENT']);
+  assert.equal(r.silent,true);
+  await assert.rejects(run('不用回我',['「SILE'],'outputLimit'),/未完整|不完整/);
+  assert.deepEqual(deltas,[]);
+  assert.deepEqual(stored,[]);
+  await run('不用回我',['SIL']);
+  assert.deepEqual(stored,['SIL']);
+});
+
+test('指定原样复述或逐字照抄时保留原话，不加表情协议或二次润色',async t=>{
+  const {run,stored,extra,suffixes}=chatFixture(t);
+  const content='很高兴为你服务，窗边有空位。';
+  for(const text of ['请原样复述下面的话','请逐字照抄这段话','一字不改地重复一遍']){
+    await run(text,[content]);
+    assert.equal(stored.at(-1),content);
+    assert.doesNotMatch(suffixes.at(-1)||'',/\[face:/);
+  }
+  assert.equal(extra(),0);
+});
+
+test('润色不替孩子选颜色或改变主意，不把主动消息和提醒当作聊天习惯',async t=>{
+  const s=setup(t),tone=require('../core/chat-tone');
+  for(const choice of ['我选蓝色。','我宁可留在这里。','我改主意了。','我偏向绿色。']){
+    const original={reply:'欢迎随时来玩，'+choice};
+    const result=await comfort.rewrite(s,{chat:async()=>({reply:'随便吧。'})},original,()=>true);
+    assert.equal(result,original);
+  }
+  s.history.messages=praise.map(row);
+  s.emotion.recentProactive=praise.map(message=>({time:iso(-1),message}));
+  assert.equal(tone.hint(s,clock,'聊点别的'),'');
+  assert.match(tone.hint(s,clock,'',true),/不必升华/);
+  s.emotion.recentProactive=[];
+  s.history.messages=praise.map(text=>({...row(text),pendingTodoId:'t'}));
+  assert.equal(tone.hint(s,clock,'聊点别的'),'');
+});
+
+test('本机时间回拨后基础和增强请求仍包含刚发出的提问',async t=>{
+  const {s,requests}=chatFixture(t);
+  s.settings.comfort.flags.recall=true;
+  const userItem={role:'user',content:'轮到我了',time:iso(1)};
+  s.history.messages=[row('旧的回答'),userItem];
+  const req=await requests.prepareRequest({userItem,clean:userItem.content,textForHistory:userItem.content,
+    previousInteraction:iso(-1),imgCfg:{}},{},[],null,true,{});
+  assert.equal(req.messages.at(-1).content,userItem.content);
+  assert.equal(req.options.basic.messages.at(-1).content,userItem.content);
 });
 
 test('同一轮的明确格式、倾听、故事技能和工具结果不触发润色或沉默',async t=>{

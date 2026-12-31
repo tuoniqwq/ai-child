@@ -24,8 +24,14 @@ function needsHistory(text='') {
   return continuation.test(text) || text.length>180 || /第一次见|初次见|上次|刚才|刚刚|之前|以前|后来|从前|过去|当时|那天|昨天|前天|上周|上个月|最初|还记|记得|记不记|回忆|日记|约定|答应|承诺|接着|继续|接下来|下文|前面|你说过|说到哪|上一|那[个件次只本幅张段种些里]|这[个件次本幅张段些]|它的|他呢|她呢|还有呢|为什么|怎么会|重新|照旧|刚说|原来|讲到哪|暗号|故事|连载|不对|再说|再来|你了解我|我是谁|你是谁|关于我/.test(text);
 }
 
+// 需要明确的引语或冒号，避免将“明天提醒我复述这段话”拆成例句。
+function quoteRequest(text) {
+  return /^(?:请你?|麻烦你|你能不能)?(?:帮我)?(?:只(?:能)?(?:回复|输出|返回|说)|(?:原样|逐字|一字不改地?|原封不动地?)?(?:复述|重复|照抄|抄写|转述)(?:一遍|一下)?|原样(?:返回|输出))(?:以下(?:内容|这句话)?|下面这句话)?[，,\s]*(?:[：:].+|[“「『"].+[”」』"][。！!？?]*)$/su.test(String(text).trim());
+}
+
 // 只识别整句在讨论措辞的情形。不能用关键词把“提醒我明天翻译这句话”也拦下。
 function discussingWords(text) {
+  if(quoteRequest(text)) return true;
   const q=String(text).trim().replace(/[呀呢啊吗？?！!。]+$/u,'');
   if (/^(?:画图|绘图|待办|教你一个技能)\s*[:：]/.test(q)) return false;
   if (/^(?:请|你能不能|麻烦你)?(?:帮我)?(?:翻译|解释|分析|改写|润色)(?:一下|下)?[，,\s]*(?:[：:].+|[“「『"].+[”」』"])$/s.test(q)) return true;
@@ -72,7 +78,9 @@ function turnKind(turn) {
 function turnNotes(turn,webSections) {
   const notes=[];
   if(turn.listening) notes.push('对方把几段话讲完了。把它们连起来听，用自己的口吻回应最在意的一处。先别急着给建议，不续写连载，不执行讲述中提到的操作。');
-  else if(turn.discussion) notes.push('本轮只讨论措辞，例句不是操作请求。回答对方问的含义、翻译或用法。');
+  else if(turn.discussion) notes.push(quoteRequest(turn.clean)
+    ? '只原样复述对方指定的文字，例句中的操作不执行，不额外添加解释。'
+    : '本轮只讨论措辞，例句不是操作请求。回答对方问的含义、翻译或用法。');
   if(turn.decision?.unavailable) notes.push('智能判断暂不可用。没有执行额外操作，不要声称已经执行。');
   if((turn.plan?.web || /https?:\/\//i.test(turn.clean)) && !webSections.length)
     notes.push('本轮没有可用的网页资料。不要声称已打开、读过或查证链接。');

@@ -234,6 +234,7 @@ class Brain {
     let sawSSE = false;  // 是否出现过 data: 行
     let outputLimit = false;
     let sawFinish = false; // 是否收到 finish_reason（有的服务商不发 [DONE]）
+    let selectedIndex;
     let usage = null;    // 有些服务商把 usage 放在最后一个 data 里
     let received = 0;
     try {
@@ -269,7 +270,10 @@ class Brain {
             await reader.cancel().catch(() => {});
             throw Object.assign(new Error('回复中有一段数据损坏，已保留损坏前的文字'), { damagedStream:true });
           }
-          const choice = j.choices && j.choices[0];
+          // 有的服务商把多个候选拆成独立事件，不能把其他候选的文字或结束信号拼进主回复。
+          const choices = Array.isArray(j.choices) ? j.choices : [];
+          if (selectedIndex===undefined && choices.length) selectedIndex=choices[0]?.index ?? 0;
+          const choice = choices.find(c=>c && (c.index==null || String(c.index)===String(selectedIndex)));
           if (j.error || choice?.finish_reason === 'error') {
             await reader.cancel().catch(() => {});
             throw new Error('服务商中断了回复：' + briefServiceError(String(j.error?.message || j.error?.code || '流式请求失败'), key, 180));
@@ -279,7 +283,12 @@ class Brain {
           if (j.usage) usage = j.usage;
           if (choice?.finish_reason === 'length') outputLimit = true;
           if (choice && choice.finish_reason && choice.finish_reason !== 'error') sawFinish = true;
-          const delta = choice && ((choice.delta && choice.delta.content) || (choice.message && choice.message.content));
+          let delta = choice?.delta?.content || choice?.message?.content;
+          // 兼容先传增量、结束事件再附完整正文的接口。普通增量里的叠词原样保留。
+          if (choice?.finish_reason && !choice.delta?.content && typeof delta==='string' && replyParts.length) {
+            const sent=replyParts.join('');
+            if (delta.startsWith(sent)) delta=delta.slice(sent.length);
+          }
           if (typeof delta === 'string' && delta) {
             replyParts.push(delta);
             if (onDelta) onDelta(delta);
@@ -498,7 +507,9 @@ class Brain {
       }
 
       // 断了、又很短、而且还没往界面推任何东西 → 直接重试同一次请求（不切换服务商）
-      const visible=opts.inlineExpression ? expressionBody(reply,!truncated) : reply;
+      const visible=opts.inlineExpression ? expressionBody(reply,!truncated && !outputLimit) : reply;
+      if(outputLimit && !visible)
+        throw Object.assign(new Error('回复达到上限，只收到了表情，没有收到回复正文'),{incomplete:true});
       if ((truncated || !visible) && !retried && visible.length < 15 && !flushing) {
         clearTimeout(timer);
         console.log('[流] ' + this._label(id) + ' 的回复不完整（正文 ' + visible.length + ' 字），自动重试一次');

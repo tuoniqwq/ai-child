@@ -1312,6 +1312,7 @@ app.whenReady().then(() => {
       } catch (err) { console.log('[续聊便签] 更新失败：' + err.message); }
     }
   }, console.log, {
+    chatBusy:()=>chatQueue.busy,
     listening:()=>windowOpen() && win.isVisible() && !win.isMinimized() && store.listeningWindow===win.webContents.id,
     passTopic:id=>{workshop.changeTopic('pass',id);sendVisible('child-workshop-changed');},
     live:async(now,allowed) => {

@@ -75,7 +75,7 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
       vision:!!(decoded || artworkData), clean:turn.clean });
     turn.historyLimit=hasAttachment || withImage || turn.artwork || drawn || turn.listening || turn.discussion ||
       turn.plan || webSections.length || needsHistory(clean) ? 40 : 16;
-    let {messages} = store._chatWindow(system,now,hasAttachment ? turn.userItem : null,turn.historyLimit);
+    let {messages} = store._chatWindow(system,now,turn.userItem,turn.historyLimit);
     if (hasAttachment) {
       const offset = messages.at(-1).content.length - textForHistory.length;
       Object.assign(options,{providerId:store.settings.active,onlyPreferred:true,
@@ -125,7 +125,7 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
         now, basic:true, requestOptions:enhanced, turnCache:turn.promptCache, previousInteraction:turn.previousInteraction,
         web:webSections, life:notes, question:turn.capabilityQuestion, clean:turn.clean
       });
-      return view._chatWindow(system,now,null,turn.historyLimit);
+      return view._chatWindow(system,now,turn.userItem,turn.historyLimit);
     };
     let window = build();
     if(recall && !turn.decision?.local && turn.clean.length>1) {
@@ -171,17 +171,18 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
       store.skills.attach(request,turn.clean,!!webSections.length);
     }
     // 只给闲聊附一条本机判断的提示，技能、工具和明确格式的回答不交给润色改写。
+    const verbatim=/只(?:能)?(?:回答|回复|回|返回|输出|说)|原样(?:复述|重复|返回|照抄|输出|转述)|逐字(?:复述|重复|照抄|抄写|输出)|一字不改|原封不动|SILENT/i.test(turn.clean);
     request.polish=!drawn && !turn.discussion && !turn.capabilityQuestion && !turn.hasAttachment &&
       !turn.withImage && !turn.artwork && !turn.decoded && !turn.userItem.localOnly && !turn.plan &&
       !turn.listening && !webSections.length && !looksLikeReminder(turn.clean) &&
-      !request.skills?.some(skill=>skill.id!=='company') && !/只(?:能)?(?:回答|回复|回|返回|输出|说)|SILENT/i.test(turn.clean);
+      !request.skills?.some(skill=>skill.id!=='company') && !verbatim;
     if(request.polish && comfort.canUse(store,'polish')) {
       request.allowSilence=tone.allowsQuiet(turn.clean);
       const note=request.allowSilence?'想安静陪伴可以只回 SILENT，想说话也可以。':tone.hint(store,new Date(),turn.clean);
       if(note) request.suffix=[request.suffix,note].filter(Boolean).join('\n');
     }
     request.inlineExpression=store.settings.avatar?.expressionMode==='api' && !drawn && !turn.hasAttachment &&
-      !turn.artwork && !turn.withImage && !turn.decoded && !turn.discussion && !turn.userItem.localOnly && !/\[face:|只(?:能)?(?:回答|回复|回|返回|输出|说)/i.test(turn.clean);
+      !turn.artwork && !turn.withImage && !turn.decoded && !turn.discussion && !turn.userItem.localOnly && !verbatim && !/\[face:/i.test(turn.clean);
     if(request.inlineExpression) {
       request.options.inlineExpression=true;
       request.suffix=[request.suffix,require('../core/avatar').FACE_HINT].filter(Boolean).join('\n');

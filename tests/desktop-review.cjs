@@ -140,6 +140,8 @@ const server=http.createServer((req,res)=>{
           q.includes('只给一句选题提示')?'看看燕子的新发现':q.includes('只润色以下闲聊')?'燕子又回来啦。':
           q==='陪我安静坐一会儿吧'?'「SILENT。」':q==='不用回我啦'?'我想在这里坐一会儿。':
           q==='下一笔该谁画'?'如果你愿意，下一笔留给你。':
+          q==='想去散步吗'?'不去':q==='请原样复述下面的话'?'很高兴为你服务，窗边有空位。':
+          q==='请原样复述：十分钟后提醒我喝水'?'十分钟后提醒我喝水':
           q==='聊窗边的事'?'树叶落在窗边。你呢？':q==='聊门口的事'?'小猫坐在门口。你觉得呢？':
           q==='聊草地的事'?'草地上有露水。你想聊聊吗？':
           q==='来聊聊天'?'很高兴为你服务，有什么可以帮忙的？':
@@ -2521,6 +2523,19 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.equal(read('chat-history.json').messages.at(-1).content,'我想在这里坐一会儿。');
     assert.equal(calls.length,prior+6);
     report.toneAndSilence=true;
+    await say('想去散步吗');
+    await say('想待在哪儿');
+    assert.deepEqual(lastRequest.messages.slice(-3).map(m=>m.content),['想去散步吗','不去','想待在哪儿']);
+    await say('请原样复述下面的话');
+    assert.equal(read('chat-history.json').messages.at(-1).content,'很高兴为你服务，窗边有空位。');
+    assert.equal(calls.length,prior+9);
+    const todos=()=>fs.existsSync(path.join(data,'reminders.json'))?read('reminders.json').items.length:0;
+    const beforeQuote=todos();
+    await say('请原样复述：十分钟后提醒我喝水');
+    assert.equal(todos(),beforeQuote);
+    assert.equal(calls.length,prior+10);
+    assert.equal(read('chat-history.json').messages.at(-1).content,'十分钟后提醒我喝水');
+    report.shortChoice=true;
     w.hide();
     await wait(()=>js('document.hidden'));
     await js("$('btn-workshop').click();document.querySelector('[data-room=home]').click();true");

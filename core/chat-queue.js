@@ -3,14 +3,17 @@
 function createChatQueue(store, pendingIO) {
   const pendingReminders = new Set();
   let activeChatTurn = Promise.resolve();
+  let queued = 0;
   let importing = false;
 
   function enqueue(run) {
     if (importing) throw new Error('正在导入记忆，暂时不能发送新消息');
+    // 按下发送就算在聊天，查文件、判断意图时 lastInteraction 尚未更新。
+    queued++;
     const turn = activeChatTurn.then(() => {
       if (store.locked) throw new Error('记忆正在切换，请重新打开程序');
       return run();
-    });
+    }).finally(()=>{queued--;});
     activeChatTurn = turn.catch(() => {});
     return turn;
   }
@@ -45,7 +48,7 @@ function createChatQueue(store, pendingIO) {
     } finally { importing = false; }
   }
 
-  return { enqueue, trackReminder, withImportGate, get importing() { return importing; } };
+  return { enqueue, trackReminder, withImportGate, get importing() { return importing; }, get busy() { return queued>0; } };
 }
 
 module.exports = { createChatQueue };

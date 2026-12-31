@@ -71,10 +71,11 @@ test('实际请求按话题扩大窗口，增强与普通请求保持同一范�
   shim.mock.restore();
   const api=createChatRequest({store:s,recipients:{retryScope:()=>true}});
   async function prepare(text,extra={}){
-    const userItem={role:'user',content:text,time:clock.toISOString()};
+    const content=extra.hasAttachment?text+'\n\n附件《样例.txt》\n山顶有风。':text;
+    const userItem={role:'user',content,time:clock.toISOString(),...(extra.hasAttachment?{textLength:text.length}:{})};
     s.history.messages.push(userItem);
     try {
-      return await api.prepareRequest({clean:text,textForHistory:text,userItem,imgCfg:s.settings.image,
+      return await api.prepareRequest({clean:text,textForHistory:content,userItem,imgCfg:s.settings.image,
         previousInteraction:s.emotion.lastInteraction,...extra},{},[],null,true,{});
     }finally{s.history.messages.pop();}
   }
@@ -93,7 +94,9 @@ test('实际请求按话题扩大窗口，增强与普通请求保持同一范�
   const next=await prepare('那第二篇呢？');
   for(const req of [next,next.options.basic]) assert.match(req.messages[0].content,/你最近写的日记/);
   assert.ok(!(await prepare('请只回复一个字')).inlineExpression);
-  const attachment=await prepare('读这份材料',{hasAttachment:true,userItem:{textLength:6}});
+  const attachment=await prepare('读这份材料',{hasAttachment:true});
+  assert.match(attachment.messages.at(-1).content,/山顶有风/);
+  assert.ok(attachment.messages.at(-1).content.startsWith('附件《',attachment.options.attachmentStart));
   assert.ok(!attachment.inlineExpression);
   assert.doesNotMatch(attachment.suffix,/face:/);
   assert.ok(!attachment.options.basic);

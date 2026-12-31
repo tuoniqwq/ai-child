@@ -1039,16 +1039,17 @@ class MemoryStore {
     const included = new Set();
     let total = 0;
     let tokens = 0;
-    for (let i = this.history.messages.length - 1; i >= 0 && tail.length < limit; i--) {
+    // 等待工具或检索期间可能有提醒插进来。请求以本轮用户发言为止，原记录不动。
+    const end = current ? this.history.messages.lastIndexOf(current) : this.history.messages.length - 1;
+    if(current && end<0) throw new Error('本轮提问已离开当前记录，请重新发送');
+    for (let i = end; i >= 0 && tail.length < limit; i--) {
       const m = this.history.messages[i];
       if (m.localOnly || (m!==current && Date.parse(m.time)>+now)) continue;
       // 安静陪伴没有助手气泡。下一句开始新一轮，不把上一句“不用回”拼成新的要求。
       if(m.role==='user' && tail.at(-1)?.role==='user' && !m.image && m.textLength==null &&
          this.history.messages[i+1]?.role==='user' && require('./chat-tone').allowsQuiet(m.content)) continue;
-      // 极短的助手回复（"好""可以""是吗"）多半是功能测试时的一问一答。留在窗口里，
-      // 模型会把它当成"我平时就这么说话"的范例，越学越短——这是自我强化的循环。
-      // 只影响这次喂给模型的内容，不改历史，用户翻记录仍能看到原文。
-      if (m.role === 'assistant' && !m.image && tail.length && String(m.content || '').trim().length <= 2) continue;
+      // “不去”“红色”也可能是完整的回答。删掉它会让前后两轮问题被合并。
+      if (m.role === 'assistant' && !m.image && !String(m.content || '').trim()) continue;
       const content = m.role === 'assistant' && generatedImagePath(m.image)
         ? '【我发出的画' + (m.drawingSubject ? '，画题：' + String(m.drawingSubject).slice(0, 100) : '') + '】' + (m.content || '')
         : m.role === 'user' && m !== current

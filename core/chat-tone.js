@@ -34,6 +34,7 @@ function familiar(store,text,now) {
 
 // 对原话及润色结果使用同一条边界，不能让润色模型代为选择或增加追问。
 function personal(store,text) {
+  if(/我(?:更|还是|自己|也)?(?:选|宁可|偏向|偏要|乐意|情愿)/u.test(text)) return true;
   return silentReply(text) || /我(?:更|最|自己|倒|还是|有点|只|也)?(?:想|要|愿意|宁愿|希望|选择|决定|觉得|认为|猜|打算|倾向|同意|反对|在意|怕)|拿不准|说不准|说不清|大概|似乎|未必|算了|再想想|改主意|留给你|如果你愿意|妈妈|爸爸|奶奶|爷爷|哥哥|姐姐|[?？]|[吗呢][。！!…]*$/u.test(text) ||
     familiar(store,text,new Date());
 }
@@ -46,6 +47,8 @@ function hint(store,now,text='',proactive=false) {
   if(!require('./comfort').canUse(store,'polish') || requested.test(text)) return '';
   const rows=proactive?store.emotion?.recentProactive:store.history?.messages;
   if(!Array.isArray(rows)) return '';
+  const sent=store.emotion?.recentProactive;
+  const proactiveRows=!proactive && Array.isArray(sent)?sent.slice(-8):[];
   const samples=[];
   for(let i=rows.length-1;i>=Math.max(0,rows.length-16) && samples.length<5;i--) {
     const m=rows[i],prev=rows[i-1];
@@ -54,7 +57,9 @@ function hint(store,now,text='',proactive=false) {
     if(proactive) {
       if(/^(?:file|web|todo|promise|userPromise|bedtime|draw):/.test(m.cue)) continue;
     } else {
-      if(m.role!=='assistant' || fromFile(m,prev)) continue;
+      if(m.role!=='assistant' || m.pendingTodoId || fromFile(m,prev)) continue;
+      // 主动消息也写入聊天记录，两条路径分开统计，避免同一轮既算主动又算回答。
+      if(proactiveRows.some(p=>p?.message===m.content && Math.abs(Date.parse(p?.time)-Date.parse(m.time))<1500)) continue;
       if(prev?.role==='user' && (prev.localOnly || prev.image || prev.textLength!=null ||
          requested.test(String(prev.content).slice(0,240)))) continue;
     }
