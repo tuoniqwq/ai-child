@@ -35,6 +35,34 @@ test('智能判断、旧版提醒解析和联网判断只发给日常聊天允�
   store.settings.providers[1].disabled=true;
   await run();assert.equal(urls.length,3);
 });
+test('表情标记不占断流缓冲，短回复重试只交付成功的那一次',async t=>{
+  const {brain}=setup(),chunks=[];
+  const content=['[face:angry]等一','[face:idle]我改主意了。'];
+  t.mock.method(global,'fetch',async()=>{
+    const text=content.shift();
+    return new Response('data: '+JSON.stringify({choices:[{delta:{content:text}}]})+'\n\n'+(content.length?'':'data: [DONE]\n\n'));
+  });
+  const result=await brain.chatStream([{role:'user',content:'你想去吗？'}],null,c=>chunks.push(c),{task:'chat',inlineExpression:true});
+  assert.equal(result.reply,'[face:idle]我改主意了。');
+  assert.deepEqual(chunks,[result.reply]);
+  assert.equal(brain.health.entry('b').count,2);
+});
+
+test('只有表情时至多补试一次，带结束标记的单个方括号仍是正文',async t=>{
+  const {brain}=setup(),chunks=[];
+  let requests=0;
+  t.mock.method(global,'fetch',async()=>{
+    requests++;
+    return Response.json({choices:[{message:{content:requests<=2?'[face:idle]':'['}}]});
+  });
+  const send=()=>brain.chatStream([{role:'user',content:'随便说点什么'}],null,c=>chunks.push(c),{task:'chat',inlineExpression:true});
+  await assert.rejects(send(),/没有收到回复正文/);
+  assert.equal(requests,2);
+  assert.deepEqual(chunks,[]);
+  assert.equal((await send()).reply,'[');
+  assert.equal(requests,3);
+});
+
 test('空回复和断流重试分别记账，不重复统计最后一次成功',async t=>{
   const {brain}=setup();
   const content=['','半句','说完了'];

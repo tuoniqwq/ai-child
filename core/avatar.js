@@ -171,20 +171,25 @@ function splitExpression(text) {
   return {reply:text.slice(match[0].length),expression:face?.key};
 }
 
+// 与断流重试共用。未收齐的协议头没有可展示的正文。
+function expressionBody(text,complete=false) {
+  const head=text.trimStart();
+  if(!complete && ((head.length<=6 && '[face:'.startsWith(head.toLowerCase())) ||
+      /^\[face:\s*[^\]\r\n]{0,18}$/i.test(head))) return '';
+  return splitExpression(head).reply;
+}
+
 function expressionStream(emit) {
-  let first=true,buffer='',trim=false;
+  let first=true,buffer='';
   return chunk=>{
     if(first){
-      buffer+=chunk;
-      const head=buffer.trimStart().toLowerCase();
-      if(buffer.length<40 && ('[face:'.startsWith(head) || (head.startsWith('[face:') && !head.includes(']')))) return;
+      buffer=(buffer+chunk).trimStart();
+      chunk=expressionBody(buffer);
+      if(!chunk) return;
       first=false;
-      chunk=splitExpression(buffer).reply;
-      trim=chunk!==buffer;
       buffer='';
     }
-    if(trim) chunk=chunk.trimStart();
-    if(chunk){trim=false;emit(chunk);}
+    if(chunk) emit(chunk);
   };
 }
 
@@ -253,4 +258,4 @@ function patLine(rnd = Math.random) {
   return PAT_LINES[Math.floor(rnd() * PAT_LINES.length) % PAT_LINES.length];
 }
 
-module.exports = { EXPRESSIONS, FACE_HINT, splitExpression, expressionStream, PIXEL_LOOK, PIXEL_DETAILS, avatarLines, portraitSubject, PET_SIZES, PET_ASPECT, PET_SIZE_LABELS, AVATAR_SIZES, ANIMATED_EXTS, normalizePetSize, petHeight, petSizeLabel, expressionForMood, expressionForText, expressionFromToken, findUserImage, patPlan, patLine };
+module.exports = { EXPRESSIONS, FACE_HINT, splitExpression, expressionBody, expressionStream, PIXEL_LOOK, PIXEL_DETAILS, avatarLines, portraitSubject, PET_SIZES, PET_ASPECT, PET_SIZE_LABELS, AVATAR_SIZES, ANIMATED_EXTS, normalizePetSize, petHeight, petSizeLabel, expressionForMood, expressionForText, expressionFromToken, findUserImage, patPlan, patLine };

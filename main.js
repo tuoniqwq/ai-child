@@ -355,7 +355,7 @@ function broadcastExpression(text, context) {
   const mode = (store.settings.avatar && store.settings.avatar.expressionMode) === 'api' ? 'api' : 'keyword';
   const seq = ++exprSeq;
   if(mode==='api' && context?.expression){
-    if(context.expression!=='idle') emitExpression(context.expression);
+    emitExpression(context.expression);
     return;
   }
   const quick = expressionForText(text);

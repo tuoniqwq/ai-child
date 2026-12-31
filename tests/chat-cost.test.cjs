@@ -44,6 +44,7 @@ test('表情与正文分块到达，气泡和保存的正文始终相同，正�
   for(const [input,expected,key] of [
     ['[face:curious]  真的吗？','真的吗？','curious'],
     [' [face:开心]\n来啦！','来啦！','happy'],
+    [' '.repeat(56)+'[face:shy]  嗯。','嗯。','shy'],
     ['[face:idle]普通的一天。','普通的一天。','idle'],
     ['[face:other]今天。','今天。',undefined],
     ['[第一章] 远方','[第一章] 远方',undefined],
@@ -87,6 +88,11 @@ test('实际请求按话题扩大窗口，增强与普通请求保持同一范�
   const memory=await prepare('还记得那只纸船叫什么吗？');
   assert.equal(memory.messages.length,41);
   assert.match(memory.messages[0].content,/晚星/);
+  assert.equal((await prepare('第二个呢？')).messages.length,41);
+  s.history.messages.at(-2).content='你最近的日记写了什么？';
+  const next=await prepare('那第二篇呢？');
+  for(const req of [next,next.options.basic]) assert.match(req.messages[0].content,/你最近写的日记/);
+  assert.ok(!(await prepare('请只回复一个字')).inlineExpression);
   const attachment=await prepare('读这份材料',{hasAttachment:true,userItem:{textLength:6}});
   assert.ok(!attachment.inlineExpression);
   assert.doesNotMatch(attachment.suffix,/face:/);
@@ -94,4 +100,62 @@ test('实际请求按话题扩大窗口，增强与普通请求保持同一范�
   s.settings.avatar.expressionMode='keyword';
   assert.ok(!(await prepare('今天午饭是面条。')).inlineExpression);
   assert.equal(s.history.messages.length,40);
+});
+
+test('单问家具价格、日记状态也能看到事实，普通闲聊不多带资料',t=>{
+  const {s}=fixture(t);populate(s,clock);
+  s.settings.diary={enabled:false};
+  s.story={frame:'本机收藏'};
+  const prompt=text=>buildSystemPrompt(s,text,{now:clock,basic:true});
+  assert.match(prompt('墙上挂着什么？'),/挂着一幅收藏画/);
+  assert.match(prompt('落地灯多少钱？'),/落地灯 20/);
+  assert.match(prompt('你今天写日记了吗？'),/日记已关/);
+  assert.doesNotMatch(prompt('我到家了'),/家具价格|日记已关|挂着一幅收藏画/);
+  assert.doesNotMatch(prompt('我家房间的落地灯多少钱？'),/家具价格/);
+});
+
+test('称呼和个人边界不被普通家庭琐事盖掉，问喜好时找回旧资料',t=>{
+  const {s}=fixture(t);populate(s,clock);
+  s.memory.facts[12].content='最爱吃蓝莓派。';
+  s.profile.notes[3]='最喜欢的颜色是湖蓝色。';
+  s.memory.facts.unshift(...Array.from({length:5},(_,i)=>({content:'妈妈摘了'+i+'个桃子。',importance:5})));
+  s.memory.facts.push({content:'对花生过敏。',importance:3,source:'confirmed'});
+  const prompt=text=>buildSystemPrompt(s,text,{now:clock,basic:true});
+  assert.match(prompt('我吃饱了。'),/花生过敏/);
+  assert.match(prompt('早安'),/习惯被叫阿禾/);
+  assert.doesNotMatch(prompt('你喜欢什么？'),/蓝莓派|湖蓝色/);
+  assert.match(prompt('我爱吃什么？'),/蓝莓派/);
+  assert.match(prompt('你记得我喜欢什么吗？'),/湖蓝色/);
+});
+
+test('只在紧接的明确追问中接续上个话题，不借用仅本机消息、附件和未来记录',t=>{
+  const {s}=fixture(t);populate(s,clock);
+  const prior=s.history.messages.at(-2);
+  prior.content='你最近的日记写了什么？';
+  const prompt=text=>buildSystemPrompt(s,text,{now:clock,basic:true});
+  assert.match(prompt('第二篇呢？'),/你最近写的日记/);
+  assert.doesNotMatch(prompt('我回来了'),/你最近写的日记/);
+  for(const patch of [{localOnly:true},{textLength:0},{time:new Date(+clock+60000).toISOString()},{time:new Date(+clock-31*60000).toISOString()},{image:'x'}]){
+    s.history.messages[s.history.messages.length-2]={...prior,...patch};
+    assert.doesNotMatch(prompt('第二篇呢？'),/你最近写的日记/);
+  }
+});
+
+test('自述保留语气、分段和犹豫，只合并重复的完整陈述',t=>{
+  const {s}=fixture(t);populate(s,clock);
+  const note='不！不！我还在想。\n\n也许吧……我明天再决定。';
+  s.persona.selfNote=note;
+  assert.ok(buildSystemPrompt(s,'早安',{now:clock,basic:true}).includes(note));
+  assert.equal(s.persona.selfNote,note);
+});
+
+test('问孩子的喜好时，旧观点只是参考，关掉性格成长后不再附上',t=>{
+  const {s}=fixture(t);populate(s,clock);
+  const opinion={time:clock.toISOString(),text:'我更喜欢听雨',why:'能听出雨点落在哪里'};
+  s.emotion.life={opinions:[{...opinion}]};
+  const prompt=()=>buildSystemPrompt(s,'你喜欢什么？',{now:clock});
+  assert.match(prompt(),/可以再次改变.*我更喜欢听雨.*能听出雨点落在哪里/);
+  s.settings.comfort.flags.growth=false;
+  assert.doesNotMatch(prompt(),/我更喜欢听雨/);
+  assert.deepEqual(s.emotion.life.opinions,[opinion]);
 });

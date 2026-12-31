@@ -1,5 +1,6 @@
 // brain.js - 大脑：OpenAI 兼容调用（流式 + 非流式）+ 多服务商自动切换 + 模型列表拉取
 
+const { expressionBody } = require('./avatar');
 const { buildSystemPrompt } = require('./prompt');
 const { isDeepStrictEqual } = require('node:util');
 const { estimateContentTokens, estimateTokens } = require('./util');
@@ -224,7 +225,7 @@ class Brain {
   }
 
   // 流式：边读边拼，返回 { reply, usage }；不认流式的服务商会把整段 JSON 塞回来，这里也兜住
-  async _readStream(resp, onDelta, renewTimeout, key) {
+  async _readStream(resp, onDelta, renewTimeout, key, inlineExpression=false) {
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
     let tail = [];
@@ -309,7 +310,7 @@ class Brain {
     }
     // 流自己结束了（不是 [DONE]）：短回复又没有结束标记，多半是连接中途断了——
     // 以前会把"好，"这种半句当完整回复存下来，看起来就是"它说话越来越短"。
-    const truncated = !sawFinish && reply.length < 200;
+    const truncated = !sawFinish && (inlineExpression ? expressionBody(reply) : reply).length < 200;
     return { reply, usage, truncated, ...(outputLimit && {outputLimit}), ...(!sawFinish && !truncated ? { unmarkedEnd:true } : {}) };
   }
 
@@ -468,13 +469,17 @@ class Brain {
       const push = chunk => {
         if (flushing) { if (onDelta) onDelta(chunk); return; }
         pre += chunk;
-        if (pre.length >= 12) { flushing = true; if (onDelta) onDelta(pre); pre = ''; }
+        if (pre.length >= 12 && (!opts.inlineExpression || expressionBody(pre).length >= 12)) {
+          flushing=true;
+          onDelta?.(pre);
+          pre='';
+        }
       };
 
       const { reply, usage, truncated, unmarkedEnd, outputLimit } = await this._readStream(resp, push, () => {
         clearTimeout(timer);
         timer = setTimeout(() => ctrl.abort(), 120000);
-      }, key).catch(err => {
+      }, key, opts.inlineExpression).catch(err => {
         if (err.damagedStream && !flushing && pre) onDelta?.(pre);
         throw err;
       });
@@ -493,12 +498,14 @@ class Brain {
       }
 
       // 断了、又很短、而且还没往界面推任何东西 → 直接重试同一次请求（不切换服务商）
-      if (truncated && !retried && reply.length < 15 && !flushing) {
+      const visible=opts.inlineExpression ? expressionBody(reply,!truncated) : reply;
+      if ((truncated || !visible) && !retried && visible.length < 15 && !flushing) {
         clearTimeout(timer);
-        console.log('[流] ' + this._label(id) + ' 的回复被截断（只收到 ' + reply.length + ' 字且无结束标记），自动重试一次');
+        console.log('[流] ' + this._label(id) + ' 的回复不完整（正文 ' + visible.length + ' 字），自动重试一次');
         opts.onInternalRetry?.('短回复中断');
         return this._request(id, messages, systemSuffix, stream, onDelta, opts, true, emptyRetry);
       }
+      if (!visible) throw new Error('只收到了表情，没有收到回复正文，请重试');
       if (truncated) throw new Error('这条回复没有收到结束标记，可能只收到了一部分');
 
       // 正常收尾：把还留在缓冲里的短内容推给界面

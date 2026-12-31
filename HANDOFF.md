@@ -45,6 +45,7 @@
 | 0.21.5 | 点名先按双重授权筛目录，再核对全名。指定路径请手选。PPT 排除隐藏页和形状，共读的 32 万字上限不用于聊天。桌面全量测试会在临时目录生成 Word 样本并验证发送。 | [文件读取](tests/review-215.test.cjs) · [文档提取](tests/review-063.test.cjs) |
 | 0.22.0 | 像素小屋进入桌面程序，六个空间共用动作图集。像素小屋只读 peek，动画不记为实际操作。停用双模式独立预览。 | [动作](renderer/pixel-child.js) · [像素小屋](renderer/pixel-room.js) · 桌面场景 house |
 | 0.22.1 | 两个窗口共用 12 种像素表情。旧存档默认优先自定义图，选择像素模式后跳过个人形象目录。 | [表情规则](core/avatar.js) · [测试](tests/pixel-avatar.test.cjs) · 桌面场景 pet-note |
+| 0.22.7 | 修复短追问、称呼与偏好、小屋价格和日记状态的遗漏。孩子的看法只作参考，保留自述里的强调与分段。流式重试按正文长度判断，平静可以覆盖上一轮表情。 | [聊天回归](tests/chat-cost.test.cjs) · [断流重试](tests/review-163.test.cjs) · 桌面场景 review-052 |
 | 0.22.6 | 闲聊最多 16 条，续聊等场景最多 40 条。记忆按话题装入，部分短句跳过意图请求。模型表情在正文开头提取，缺失时本地判断再回退。 | [用量回归](tests/chat-cost.test.cjs) · [虚构样本](tests/chat-cost-fixture.cjs) · 桌面场景 review-052 |
 | 0.22.5 | 形象改为本地留档，实际换图后的普通文字回复确认送达一次。换内置造型请给 CURRENT 新编号并在 LOOKS 里保留旧描述。 | [形象留档](core/avatar-history.js) · [提示词测试](tests/chat-context.test.cjs) · 桌面场景 pet-note |
 | 0.22.4 | 文字对话带上小屋造型与当前表情，明确的自画像画题参考内置造型。换图集时同步核对外观描述和 12 个姿势，自定义图片不传给模型。 | [形象](core/avatar.js) · [聊天上下文](tests/chat-context.test.cjs) · 桌面场景 pet-note |

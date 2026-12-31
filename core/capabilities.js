@@ -62,7 +62,7 @@ function capabilityParts(store,now,{question=false,text='',vision=false,proactiv
   const named=!!(dirs?.enabled && dirs.allowedDirs?.length && dirs.autonomousDirs?.length);
   const general=topics.includes('概览') || (question && !topics.length);
   const relevant=key=>general || topics.includes(key);
-  const compact=!proactive && !question && !topics.length;
+  const compact=!proactive && !question && !topics.length && !/日记|手记/.test(text);
   const available=[draw,sight,internet];
   if(!compact) available.push('主动联系'+contact,'日记'+(!s.diary?.enabled?'已关':paused('diary')?'暂停中':'已开'));
   const status=[

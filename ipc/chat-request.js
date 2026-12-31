@@ -171,8 +171,11 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
       store.skills.attach(request,turn.clean,!!webSections.length);
     }
     request.inlineExpression=store.settings.avatar?.expressionMode==='api' && !drawn && !turn.hasAttachment &&
-      !turn.artwork && !turn.withImage && !turn.decoded && !turn.discussion && !turn.userItem.localOnly && !/\[face:|只(?:返回|输出).*?(?:json|代码)/i.test(turn.clean);
-    if(request.inlineExpression) request.suffix=[request.suffix,require('../core/avatar').FACE_HINT].filter(Boolean).join('\n');
+      !turn.artwork && !turn.withImage && !turn.decoded && !turn.discussion && !turn.userItem.localOnly && !/\[face:|只(?:能)?(?:回答|回复|回|返回|输出|说)/i.test(turn.clean);
+    if(request.inlineExpression) {
+      request.options.inlineExpression=true;
+      request.suffix=[request.suffix,require('../core/avatar').FACE_HINT].filter(Boolean).join('\n');
+    }
     // 只在真的送达且回复已保存时确认，保留技能本的原有回调。
     const notice=turn.promptCache.avatarNotice;
     if(notice) {
