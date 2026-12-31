@@ -87,6 +87,11 @@ function questions(store,due,now) {
 function interpret(store,options,result,changes,now,finished=now) {
   const {fields,choices}=options;
   const next=enabled(store,'outreach') && choices.includes(result?.next) ? result.next : undefined;
+  // 放下旧打算不需要编一段新经历。仍然按下方的依据检查限制新行动。
+  if(fields.focus && enabled(store,'room') && result?.focus==='release') {
+    changes.focus=null;
+    if(store.emotion.life?.roomChoices?.length) changes.roomChoices=[];
+  }
   // 梦境、空结果和资料中的单独指令不能充当新经历。
   const grounded=['thought','interest','growth','mood'].some(k=>changes[k]?.text) ||
     (enabled(store,'growth') && Object.hasOwn(changes,'pursuit'));
@@ -94,10 +99,6 @@ function interpret(store,options,result,changes,now,finished=now) {
     // 缺少创作依据时，私人画也不能回退成公开活动。跳过本轮与独处开关无关。
     if(next==='sketch' || next==='draft') return 'skip';
     return next==='quiet' ? next : undefined;
-  }
-  if(fields.focus && enabled(store,'room') && result.focus==='release') {
-    changes.focus=null;
-    if(store.emotion.life?.roomChoices?.length) changes.roomChoices=[];
   }
   // 翻一页不会改变已有家具偏好，也不把这本纪念册当作用户导入的书。
   if(options.notebookOffered && result.focus==='notebook' && enabled(store,'room') && !roomSleeping(now) && !roomSleeping(finished)) {

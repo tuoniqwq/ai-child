@@ -312,7 +312,8 @@ const storyDesk=(()=>{
       const preview=node('details');preview.append(node('summary','查看将附带的笔记'),note(b.previous));
       c.append(carry,preview);
     }
-    c.append(row(button(b.note?'再读这页':'请孩子读这页',()=>run('read',{page:b.page,carry:carry.box.checked})),button('移除读物',()=>{if(confirm('移除正文、书签和笔记？'))run('closeBook');})));
+    c.append(row(button(b.note?'再读这页':'请孩子读这页',()=>run('read',{page:b.page,carry:carry.box.checked,
+      preview:{text:b.text,previous:carry.box.checked?b.previous:''}})),button('移除读物',()=>{if(confirm('移除正文、书签和笔记？'))run('closeBook');})));
   }
   function month() {
     const c=card('每月成长纪念册','按本机记录自动整理，导出包含日记摘要、收藏和作品缩略图。请保管好导出文件。');

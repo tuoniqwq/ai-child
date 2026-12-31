@@ -1252,6 +1252,16 @@ server.listen(0,'127.0.0.1',async()=>{try {
     fs.writeFileSync(novel,'第一章 你好\n窗外的燕子\n第二章 明天\n下一章不可发送');
     dialog.showOpenDialog=async()=>({canceled:false,filePaths:[novel]});
     await storyPage('共读');await storyPage('从电脑选书');await storyHas('窗外的燕子');
+    // 另一个入口在同页码换书后，旧窗口不能把未预览的新正文发出去。
+    const otherBook=path.join(base,'other-book.txt');
+    fs.writeFileSync(otherBook,'这是另一本书，不应自动送出。');
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[otherBook]});
+    await js("window.child.workshop.story('book')");
+    await storyPage('请孩子读这页');
+    await wait(()=>js("!$('room-story').hasAttribute('aria-busy') && $('workshop-status').textContent.includes('书页')"));
+    assert.equal(calls.length,count+1);
+    dialog.showOpenDialog=async()=>({canceled:false,filePaths:[novel]});
+    await storyPage('换一本书');await wait(()=>js("!$('room-story').hasAttribute('aria-busy')"));
     await storyPage('请孩子读这页');await storyHas('孩子的读书笔记');
     assert.equal(calls.length,count+2);
     assert.match(JSON.stringify(lastRequest),/窗外的燕子/);
@@ -2653,6 +2663,8 @@ server.listen(0,'127.0.0.1',async()=>{try {
   if (auditMode === 'pet-note') {
     const pet = await wait(()=>BrowserWindow.getAllWindows().find(i=>i.webContents.getURL().endsWith('pet.html')&&!i.webContents.isLoading()));
     const petJs = code => pet.webContents.executeJavaScript(code);
+    w.showInactive();pet.showInactive();
+    await wait(async()=>await js("!document.hidden") && await petJs("!document.hidden"));
     await wait(async()=>await petJs("pet.naturalWidth===280") && js("$('avatar-img').naturalWidth===280"));
     // 仅聊天窗口取上半身。桌面小人、图库和用户自己导入的图片保留原比例。
     const portrait=()=>js("(()=>{const img=$('avatar-img'),s=getComputedStyle(img);return s.objectFit==='cover' && img.clientWidth>img.clientHeight && img.clientHeight===avatarStateCache.size})()");

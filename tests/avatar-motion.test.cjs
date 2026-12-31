@@ -13,7 +13,9 @@ function setup(){
     toggle:(k,on)=>on?classes.add(k):classes.delete(k),
     contains:k=>classes.has(k),remove:k=>classes.delete(k)
   }};
+  let smile;
   class Image extends EventTarget {
+    constructor(){super();smile=this;}
     complete=true;naturalWidth=280;naturalHeight=414;
     getAttribute(k){return this[k];}
     hasAttribute(k){return !!this[k];}
@@ -37,6 +39,9 @@ function setup(){
     action:()=>frame.dataset.action,waiting:()=>!!timer,playing:()=>!!raf,
     next(){const fn=timer;timer=null;now+=3600;fn();},
     finish(){const fn=raf;raf=null;now+=1800;fn(now);},
+    loading:()=>{smile.complete=false;},
+    loaded:()=>{smile.complete=true;smile.onload();},
+    leave:()=>img.dispatchEvent(new Event('pointerleave')),
     hover:()=>img.dispatchEvent(new Event('pointerenter')),
     press:()=>img.dispatchEvent(Object.assign(new Event('pointerdown'),{button:0})),
     release:()=>window.dispatchEvent(new Event('pointerup')),
@@ -84,4 +89,16 @@ test('默认遵守系统减少动态效果，显式开关优先',()=>{
   m.reduce(true);m.update('idle','on');m.next();
   assert.equal(m.action(),'blink');
   m.update('idle','off');assert.ok(!m.playing() && !m.waiting());
+});
+
+test('启动时提前悬停，笑脸加载后补挥一次手，离开、按下或隐藏则作废',()=>{
+  for(const cancel of [null,m=>m.leave(),m=>{m.press();m.release();},m=>{m.hidden(true);m.hidden(false);},
+    m=>m.update('sleepy'),m=>m.update('idle','off'),m=>m.stop()]){
+    const m=setup();
+    m.loading();m.update('idle');m.hover();
+    assert.equal(m.action(),undefined);
+    cancel?.(m);
+    m.loaded();
+    assert.equal(m.action(),cancel?undefined:'wave');
+  }
 });

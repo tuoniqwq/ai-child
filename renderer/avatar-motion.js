@@ -78,7 +78,7 @@ const createAvatarMotion=(()=>{
     const reduce=matchMedia('(prefers-reduced-motion: reduce)');
     const smile=new Image();
     let key='',mode='system',source=null,enabled=false,held=false,dir=1;
-    let timer=0,raf=0,blinks=0,lastWave=-Infinity;
+    let timer=0,raf=0,blinks=0,lastWave=-Infinity,pendingWave=false;
     const ready=image=>image.complete && image.naturalWidth===280 && image.naturalHeight===414;
     const allowed=()=>enabled && !held && !document.hidden && !frame.classList.contains('dragging');
     function cancel(){
@@ -120,6 +120,7 @@ const createAvatarMotion=(()=>{
       tick(start);
     }
     function restart(){
+      pendingWave=false;
       cancel();
       const off=mode==='off' || (mode!=='on' && reduce.matches);
       frame.classList.toggle('motion-off',off);
@@ -140,17 +141,25 @@ const createAvatarMotion=(()=>{
       }else smile.removeAttribute('src');
       restart();
     }
-    smile.onload=()=>{if(key==='happy' && !raf)play('wave');};
+    // 平静头像有时比挥手素材先加载完。只补当前这次仍有效的悬停。
+    smile.onload=()=>{
+      const wave=pendingWave || (key==='happy' && !raf);
+      pendingWave=false;
+      if(wave)play('wave');
+    };
     img.addEventListener('pointerenter',()=>{
-      if((key==='idle'||key==='happy') && smile.hasAttribute('src'))play('wave');
+      if(!allowed() || (key!=='idle' && key!=='happy') || !smile.hasAttribute('src'))return;
+      pendingWave=!ready(smile);
+      if(!pendingWave)play('wave');
     });
-    img.addEventListener('pointerdown',e=>{if(e.button===0){held=true;cancel();}});
+    img.addEventListener('pointerleave',()=>{pendingWave=false;});
+    img.addEventListener('pointerdown',e=>{if(e.button===0){pendingWave=false;held=true;cancel();}});
     const release=()=>{if(held){held=false;schedule();}};
     window.addEventListener('pointerup',release);
     window.addEventListener('pointercancel',release);
     window.addEventListener('blur',release);
     document.addEventListener('visibilitychange',()=>{held=false;restart();});
     reduce.addEventListener('change',restart);
-    return {update,stop(){source=null;enabled=false;cancel();}};
+    return {update,stop(){pendingWave=false;source=null;enabled=false;cancel();}};
   };
 })();

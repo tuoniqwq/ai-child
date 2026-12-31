@@ -101,7 +101,7 @@ async function calendar(home,day) {
     require('./keepsakes').readAlbum(store,home)]);
   if(store.locked) throw Error('正在切换记忆');
   const plans=store.promises.items.filter(p=>[p.saidAt,p.dueAt].some(t=>dateOf(t)===day))
-    .map(p=>({text:p.text,by:p.by,when:dateOf(p.saidAt)===day?'约定':'到期',state:p.cancelledAt?'取消':p.done?'完成':p.expiredAt?'过期':'未确认完成'}));
+    .map(p=>({text:p.text,by:p.by,when:dateOf(p.saidAt)===day?'约定':'到期',state:p.cancelledAt?'取消':p.done?'完成':p.expiredAt?'过期':p.pausedUntil>Date.now()?'已暂停':'未确认完成'}));
   const cards=album.cards.filter(t=>t.date===day);
   const room=home.state.room?.house?.album?.find(s=>s.day===day);
   return {history,room,plans,cards,warning:album.warning,

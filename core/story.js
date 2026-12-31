@@ -3,7 +3,7 @@ const {randomUUID}=require('node:crypto');
 const {localDateKey,validCalendarDay,localClockAnswer}=require('./util');
 const {autonomousTopic:publicTopic}=require('./public-topic');
 const {clean,enabled,canUse}=require('./comfort');
-const {backgroundRows}=require('./file-context');
+const {backgroundRows,fromFile}=require('./file-context');
 const {subjectKey,generatedImagePath}=require('./image');
 const {visitRoom,SLOTS}=require('./room');
 const {inBedroom}=require('./house');
@@ -28,6 +28,7 @@ function valid(s) {
     (s.revisit===undefined || typeof s.revisit==='boolean') &&
     (s.semantic===undefined || typeof s.semantic==='boolean') &&
     (!s.journal || (Array.isArray(s.journal.pages) && s.journal.pages.length<=3 &&
+      (s.journal.since===undefined || Number.isFinite(s.journal.since)) &&
       s.journal.pages.every(p=>p && validCalendarDay(p.day) && short(p.text,120)))) &&
     s.plans.every(p=>short(p.subject,40) && ['research','draw','failed','done','cancelled'].includes(p.stage) &&
       (!p.image || picture(p.image)) && (!p.original || picture(p.original)) && Number.isFinite(Date.parse(p.time))) &&
@@ -54,6 +55,7 @@ function recover(raw) {
     }
   }
   if(Array.isArray(raw.journal?.pages)) s.journal={paused:!!raw.journal.paused,
+    ...(Number.isFinite(raw.journal.since)?{since:raw.journal.since}:{}),
     pages:raw.journal.pages.filter(p=>p && validCalendarDay(p.day) && short(p.text,120)).slice(0,3)};
   for(const key of ['weather','frame','book','goal','arranged','voice','arrange','pet','semantic','revisit']) {
     if(raw[key]!==undefined && valid({...s,[key]:raw[key]})) s[key]=raw[key];
@@ -109,10 +111,16 @@ function ideas(store,now) {
   if(enabled(store,'interest')) for(const item of require('./keepsakes').recentInterests(store.emotion.life,now).slice(-6)) {
     if(item.countDays>=2) list.push({subject:clean(item.text,40),source:'反复出现的兴趣 · '+item.countDays+' 天'});
   }
+  // 从新到旧只取同一话题的最后一次明确表态，不影响孩子自己的兴趣。
+  const seen=new Set();
   for(const m of recent(store,now).reverse()) {
     if(m.role!=='user') continue;
-    const match=/^我(?:最近|一直|真的|现在)?(?:有点|特别|很|挺|好)?喜欢([\p{L} ]{1,18})[啊呀！!。]*$/u.exec(m.content);
-    if(match) list.push({subject:match[1].trim(),source:'你在聊天中说喜欢'});
+    const match=/^我(?:最近|一直|真的|现在|又)?(?:有点|特别|很|挺|好)?(不再|不)?喜欢([\p{L} ]{1,18}?)(?:了)?[啊呀！!。]*$/u.exec(m.content);
+    if(!match) continue;
+    const subject=match[2].trim(),key=subject.toLowerCase();
+    if(seen.has(key)) continue;
+    seen.add(key);
+    if(!match[1]) list.push({subject,source:'你在聊天中说喜欢'});
   }
   return [...new Map(list.filter(x=>x.subject).map(x=>[x.subject,x])).values()].slice(0,6);
 }
@@ -182,10 +190,16 @@ function audit(store,now,skipClock=false) {
     if(!skipClock && date<=now && wrongClock(prev.content,last.content,date))
       notes.push('上次说的时刻与消息时间不符，重新核对本地时钟。');
   }
-  const pending=store.promises.items.filter(p=>!p.done && !p.cancelledAt && !p.expiredAt && p.by!=='user' && Date.parse(p.dueAt)<+now);
+  const pending=store.duePromises?.(now) || [];
   if(pending.length) notes.push('还有 '+pending.length+' 件到期承诺未核实完成。');
-  if(Array.isArray(store.emotion.recentProactive) && store.emotion.recentProactive.filter(p=>Date.parse(p?.time)>+now-3600000).length>=3) notes.push('一小时内已多次主动联系，先留一点空间。');
+  if(Array.isArray(store.emotion.recentProactive) && store.emotion.recentProactive.filter(p=>{
+    const age=+now-Date.parse(p?.time);
+    return age>=0 && age<3600000;
+  }).length>=3) notes.push('一小时内已多次主动联系，先留一点空间。');
   return notes;
+}
+function visibleJournal(journal,day) {
+  return {...journal,pages:journal.pages.filter(p=>p.day<=day)};
 }
 function promptLines(store,now,text='',roomRelevant=true) {
   if(!store.history?.messages || !store.promises?.items) return [];
@@ -201,8 +215,10 @@ function promptLines(store,now,text='',roomRelevant=true) {
     if(p) lines.push('用户提到的这项绘画计划当前状态为「'+p.label+'」，以此为准。');
   }
   if(roomRelevant && s.frame) lines.push('房间墙上挂着一幅收藏画，没看到原图时别猜内容。');
-  if(s.journal && enabled(store,'interest') && !s.journal.paused && /好奇心小册|小册.*进度/.test(text))
-    lines.push('好奇心小册已记下 '+s.journal.pages.length+'/3 天的兴趣，只有记满三天才算完成。');
+  if(s.journal && enabled(store,'interest') && /好奇心(?:小册|手账)|(?:小册|手账).*进度/.test(text)) {
+    const j=visibleJournal(s.journal,localDateKey(now));
+    lines.push('好奇心手账'+(j.paused?'已暂停，':'')+'已记下 '+j.pages.length+'/3 天的兴趣，只有记满三天才算完成。');
+  }
   const weather=require('./room-time').roomWeather(now,s.weather);
   if(roomRelevant && weather!=='clear') lines.push('小屋窗外模拟'+(weather==='rain'?'雨':'雪')+'，不代表现实天气。');
   return lines;
@@ -233,13 +249,15 @@ function tick(home,now=new Date()) {
   if(s.goal?.kind==='interest' && enabled(store,'interest') && clean(thought?.text))
     next.goal=goals.advance(s,'interest',new Date(thought.time),now).goal;
   if(s.goal?.kind==='drawing' && !s.goal.paused && s.goal.days.length<s.goal.target && s.goal.days.at(-1)!==day) {
-    const drawing=store.history.messages.findLast(m=>m.role==='assistant' && Date.parse(m.time)<=+now && m.image && generatedImagePath(m.image) && !m.fileOrigin && !m.localOnly);
+    const drawing=store.history.messages.findLast((m,i,rows)=>m.role==='assistant' && Date.parse(m.time)<=+now &&
+      generatedImagePath(m.image) && !m.localOnly && !fromFile(m,rows[i-1]));
     if(drawing) next.goal=goals.advance(s,'drawing',new Date(drawing.time),now).goal;
   }
   const pages=s.journal?.pages || [];
   if(enabled(store,'interest') && !s.journal?.paused && pages.length<3 && !pages.some(p=>p.day===day) &&
-    clean(thought?.text) && Date.parse(thought.time)<=+now && localDateKey(new Date(thought.time))===day) {
-    next.journal={pages:[...pages,{day,text:clean(thought.text)}]};
+    clean(thought?.text) && (s.journal?.since===undefined || Date.parse(thought.time)>s.journal.since) &&
+    Date.parse(thought.time)<=+now && localDateKey(new Date(thought.time))===day) {
+    next.journal={...s.journal,pages:[...pages,{day,text:clean(thought.text)}].sort((a,b)=>a.day.localeCompare(b.day))};
   }
   const prev=s.snapshots.find(t=>t.day===day);
   if(!prev || prev.day!==day || prev.count!==(store.emotion.totalMessages||0) || prev.growth!==currentGrowth(store,now) ||
@@ -341,7 +359,10 @@ function change(home,action,v={},now=new Date()) {
   }
   if(action==='journal') {
     if(v.reset) return save(home,{...s,journal:{pages:[],paused:true}});
-    return save(home,{...s,journal:{pages:s.journal?.pages || [],paused:v.paused===true}});
+    const journal=s.journal || {pages:[]};
+    const paused=v.paused===true;
+    // 恢复后等下一条新兴趣，避免当天刚清空的页面又被自动补回。
+    return save(home,{...s,journal:{...journal,paused,...(journal.paused && !paused?{since:+now}:{})}});
   }
   if(action==='frame') {
     if(v.image) home.readDrawing(v.image);
@@ -384,7 +405,7 @@ function change(home,action,v={},now=new Date()) {
 }
 function view(home,now=new Date()) {
   const s=get(home),store=home.store, day=localDateKey(now), b=s.book;
-  return {...s,book:b?{name:b.name,page:b.page,total:b.pages.length,text:b.pages[b.page],note:b.notes[b.page],previous:require('./reading').context(b),truncated:b.truncated}:null,
+  return {...s,...(s.journal?{journal:visibleJournal(s.journal,day)}:{}),book:b?{name:b.name,page:b.page,total:b.pages.length,text:b.pages[b.page],note:b.notes[b.page],previous:require('./reading').context(b),truncated:b.truncated}:null,
     letters:s.letters.map(t=>t.date<=day?t:{id:t.id,date:t.date,author:t.author}),
     plans:plans.describe(store,now),snapshots:s.snapshots.filter(t=>t.day<=day),
     today:day,goalLabel:goals.describe(s.goal),ideas:ideas(store,now),conflicts:conflicts(store,s),audit:audit(store,now),
