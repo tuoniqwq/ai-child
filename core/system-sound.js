@@ -43,7 +43,10 @@ async function hearClip(store,brain,samples,confirm,current=()=>true) {
   } catch {
     throw Error('没有听出结果。请检查网络和对话模型是否支持 input_audio（WAV）。未转发给其他服务商。');
   }
+  // 网络请求已经发出，不能把丢弃迟到的结果说成“没有发送”。
+  if(!valid()) throw Error('声音已发送，窗口或接收方状态有变化，结果未显示。');
   if(truncated) throw Error('声音识别结果被截断，没有收到完整回复。');
+  if(typeof result?.reply!=='string' || !result.reply.trim()) throw Error('没有收到有效的声音识别结果。');
   return {reply:result.reply};
 }
 

@@ -3,6 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const {randomUUID} = require('node:crypto');
 const { storedImageRoot } = require('./image');
 
 function checkHealth(store, deps = {}) {
@@ -10,8 +11,8 @@ function checkHealth(store, deps = {}) {
   // 1) 系统临时目录能不能写（在上面写一个探针再删掉；不放 data 里，
   //    否则会撞上备份被带进快照）—— 2) 才是 data 目录本身的写权限
   try {
-    const probe = path.join(os.tmpdir(), '.ai-child-health-' + process.pid);
-    fs.writeFileSync(probe, '1');
+    const probe = path.join(os.tmpdir(), '.ai-child-health-' + randomUUID());
+    fs.writeFileSync(probe, '1', {flag:'wx'});
     // 删除单独兜住：删不掉不等于"写不进去"，把这两件事分开报，提示才准
     try { fs.unlinkSync(probe); } catch (e2) { /* 删不掉只留一个探针文件，不影响任何功能 */ }
   } catch (e) {

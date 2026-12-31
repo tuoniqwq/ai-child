@@ -685,7 +685,10 @@ server.listen(0,'127.0.0.1',async()=>{try {
     report.review162=true;server.close();return finish();
   }
   if(auditMode==='house') {
+    // 只在动画测试副本中保持帧时钟，避免被其他窗口遮挡时 Chromium 停止逐帧绘制。
+    w.webContents.setBackgroundThrottling(false);
     w.showInactive();
+    await wait(()=>js('!document.hidden'));
     const count=calls.length;
     const click=selector=>js('document.querySelector('+JSON.stringify(selector)+').click();true');
     const press=async name=>{
@@ -2084,10 +2087,21 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await js("$('sound-share').click();true");
     await wait(()=>js("$('sound-status').textContent.includes('已取消')"));
     assert.equal(calls.length,count);
-    dialog.showMessageBox=async()=>({response:0});
+    // 已确认发送后暂时隐藏，再恢复窗口也不显示旧请求返回的声音内容。
+    let confirmations=0;
+    dialog.showMessageBox=async()=>{confirmations++;return {response:0};};
+    holding=true;release=null;
+    await js("$('sound-share').click();true");
+    await wait(()=>!!release);
+    w.hide();w.show();
+    holding=false;release();
+    await wait(()=>js("$('sound-status').textContent.includes('结果未显示')"));
+    assert.equal(await js("$('sound-status').textContent.includes('本机配文')"),false);
+    assert.equal(calls.length,count+1);
     await js("$('sound-share').click();true");
     await wait(()=>js("$('sound-status').textContent.includes('本机配文')"));
-    assert.equal(calls.length,count+1);
+    assert.equal(confirmations,2);
+    assert.equal(calls.length,count+2);
     assert.equal(lastRequest.messages.length,1);
     assert.equal(lastRequest.messages[0].content[1].type,'input_audio');
     assert.equal(Buffer.from(lastRequest.messages[0].content[1].input_audio.data,'base64').length,256044);

@@ -69,21 +69,29 @@ function createWeb({ store, brain, askBox, notifyNote }) {
     if (!canContinue()) return false;
     if (resolveReadableHosts([host]).allowed.has(host)) return true;
     if (!interactive) return false;
+    const full=(store.settings.web.allowedDomains?.length || 0)>=100;
     const opts = {
       type: 'question',
-      buttons: ['允许，并记住', '只这一次', '不允许'],
-      defaultId: 0,
-      cancelId: 2,
+      buttons: full?['只这一次','不允许']:['允许，并记住', '只这一次', '不允许'],
+      defaultId: full?1:0,
+      cancelId: full?1:2,
       title: '它想去一个网站',
       message: '要允许它读 ' + host + ' 吗？',
-      detail: '同意后这个网站会记在"已允许的网站"里，可以在设置里清掉。读到的内容只当资料，不写进你的记忆。'
+      detail: full?'网站名单已满，这次可以单独允许，不会记住新网站。':'同意后这个网站会记在"已允许的网站"里，可以在设置里清掉。读到的内容只当资料，不写进你的记忆。'
     };
     const r = await askBox(opts);
     if (!canContinue()) return false;
+    if (full) return r.response===0;
     if (r.response === 0) {
       const previous = store.settings.web.allowedDomains;
       const list = (previous || []).slice();
-      if (!list.includes(host) && list.length < 100) list.push(host);
+      if (!list.includes(host)) {
+        if(list.length>=100) {
+          notifyNote('网站名单已满，这次只允许读取一次，没有记住新网站。');
+          return true;
+        }
+        list.push(host);
+      }
       store.settings.web.allowedDomains = list;
       try { store.saveSettings(); }
       catch (err) { store.settings.web.allowedDomains = previous; throw err; }
@@ -92,16 +100,23 @@ function createWeb({ store, brain, askBox, notifyNote }) {
     return r.response === 1;
   }
 
+  const declined=Symbol('declined');
   // 读一篇正文；打不开就记日志跳过（门户站的 403 反爬很常见，不硬试、不重试）
   async function tryRead(url, cfg, interactive, canContinue, confirmedOnce=false) {
     const host = hostOf(url);
     if (!host) return null;
     if (!confirmedOnce && !(await ensureDomain(host, interactive, canContinue))) {
-      console.log('[联网] 你不同意读 ' + host + '，跳过');
-      return null;
+      return declined;
     }
     if (!canContinue()) return null;
-    const p = await readPage(url, { ...cfg, allowRedirectHost: next => canContinue() && (next === host || ensureDomain(next, interactive, canContinue)) });
+    let denied=false;
+    const p = await readPage(url, { ...cfg, allowRedirectHost: async next => {
+      if(!canContinue()) return false;
+      if(next===host || await ensureDomain(next,interactive,canContinue)) return true;
+      denied=true;
+      return false;
+    } });
+    if(denied) return declined;
     if (!p.ok) { logPageFailure(host,p.reason); return null; }
     return p;
   }
@@ -188,6 +203,7 @@ function createWeb({ store, brain, askBox, notifyNote }) {
       notifyNote('它去读网页了：' + n.host);
       const p = await tryRead(n.url, cfg, true, canContinue,intent.confirmedOnce);
       if (!canContinue()) return null;
+      if (p===declined) { notifyNote('已取消读取网页。'); return declined; }
       if (!p) { notifyNote('那个网页没读成（对方不让抓，或打不开）'); return null; }
       return { query: '', items: [], pages: [p] };
     }
@@ -222,7 +238,7 @@ function createWeb({ store, brain, askBox, notifyNote }) {
       const intent = suggested || await webIntent(text, allowed, options.signal);
       if (!intent || !canContinue()) return null;
       const got = await gatherWeb(intent, options, allowed);
-      if (!canContinue()) return null;
+      if (!canContinue() || got===declined) return null;
       if (!got) { store.skills?.result('web',false); return null; }
       const sec = buildWebSection(got);
       store.skills?.result('web',!!sec);

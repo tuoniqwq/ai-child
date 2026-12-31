@@ -7,7 +7,7 @@ function registerSound({session,handleIPC,getWin,store,brain,dialog}) {
   // getDisplayMedia 要求提供视频源，只授权发起请求的聊天页自身。渲染端立即关掉视频轨。
   session.setDisplayMediaRequestHandler((request,callback)=>{
     const win=getWin();
-    if (!win || win.isDestroyed() || !win.isVisible() || !request.userGesture || !request.audioRequested ||
+    if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized() || store?.locked || !request.userGesture || !request.audioRequested ||
         !request.frame || request.frame!==win.webContents.mainFrame || request.frame.url!==page) {
       callback(null);
       return;

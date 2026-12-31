@@ -20,8 +20,8 @@ let _warnedPlaintext = false;
 let storeRef = null;
 function bindStore(store) { storeRef = store || null; }
 
-function warnPlaintext(detail) {
-  const msg = '系统加密不可用，这把钥匙将以明文保存在 settings.json 里' + (detail ? '：' + detail : '');
+function warnPlaintext() {
+  const msg = '系统加密不可用，这把钥匙将以明文保存在 settings.json 里';
   try {
     if (storeRef && storeRef.settings) {
       if (storeRef.settings.warnedPlaintext === true) { _warnedPlaintext = true; return; } // 以前提示过
@@ -55,8 +55,9 @@ function encrypt(text) {
   if (available()) {
     try {
       return PREFIX + safeStorage.encryptString(text).toString('base64');
-    } catch (e) {
-      warnPlaintext(e.message);
+    } catch {
+      // 不转发系统异常原文，避免把输入内容带进日志或窗口。
+      warnPlaintext();
       return text;
     }
   }
