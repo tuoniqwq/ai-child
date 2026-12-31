@@ -224,8 +224,9 @@ async function readMentionedAttachment(text, cfg, limit) {
   const { names, requested } = requestedFileNames(text);
   if (!names.length && !requested.length) return null;
   if (localOnlyRequest(text)) return {reason:LOCAL_ONLY_NOTICE};
-  if (/(?:[，,。；;！!\s]|[》」』”])(?:我)?(?:那就|还是|又)?(?:先|暂时)?(?:算了|取消(?:了|吧)?|(?:别|不必|不用|不要|不需要|不想|不)(?:再)?(?:打开|读取|读|看|查看)(?:它|这个文件)?了?)[吧哈呀啦哦啊～~]*(?=[，,。；;！!\s]|谢谢|$)/u.test(text))
-    return {reason:'已撤回，这次没有读取文件。'};
+  // “算了不读了”常常连写。先认完整撤回分句，再查目录，避免触碰正文。
+  const withdrawn=/(?:^|[，,。；;！!\s》」』”"'\]])(?:我)?(?:那就|还是|又)?(?:先|暂时)?(?:算了|取消(?:了|吧|读取|阅读|打开|查看)?|(?:算了)?(?:还是|先|暂时)?(?:别|不必|不用|不要|不需要|不想|不)(?:再)?(?:打开|读取|阅读|读|看|查看)(?:它|这(?:个|份)文件|这份|这个)?了?)[吧哈呀啦哦啊～~]*(?=[，,。；;！!\s]|谢谢|$)/u;
+  if (withdrawn.test(text)) return {reason:'已撤回，这次没有读取文件。'};
   if (requested.some(name => /[\\/:]/.test(name))) return {reason:'点名读取只按文件全名查找。指定路径时，请点「文件」手动选择，避免读错同名文件。'};
   if (!names.length) return null;
   if (requested.length > 1) return {reason:'检测到多份文件，这次没有读取。请一次点名一份，或点「文件」单独选择。'};

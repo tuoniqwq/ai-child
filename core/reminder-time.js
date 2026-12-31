@@ -31,7 +31,14 @@ function readClock(q) {
     if(delay) m[0]+=delay[0];
     if(!/^(?:杯|瓶|份|张|碗)/.test(tail)) return m;
   }
-  if(m[5].endsWith('分') && !tail.startsWith('之')) return m;
+  if(m[5].endsWith('分') && !tail.startsWith('之')) {
+    // “八点三十分享照片”和“8:30分享照片”里的“分”都属于事项。
+    if(startsWithFen.test('分'+tail)) {
+      m[0]=m[0].slice(0,-1);
+      m[5]=m[5].slice(0,-1);
+    }
+    return m;
+  }
   if(classifier.test(tail) || m[5]==='半' || m[5].endsWith('分') ||
       m[5]==='十' && tail.startsWith('字路口') ||
       m[5]==='三' && tail.startsWith('明治') ||

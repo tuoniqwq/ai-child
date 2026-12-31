@@ -16,6 +16,8 @@ test('点名读取被撤回或出现第二份文件时，不读正文、不交�
     recipients:require('../core/recipients').createRecipients(s),web:{cancelAutonomous:quiet},
     fileReadSettings:()=>cfg,attachmentCharCap:()=>1000,remindersChanged:quiet,sendVisible:quiet,notifyNote:quiet});
   for(const text of ['读一下春天.txt，不用读了','读一下春天.txt，不用读了，聊点别的。','读取春天.txt，算了','打开春天.txt 先别看了哈！谢谢',
+    '读一下春天.txt，算了不读了','读一下《春天.txt》，还是算了别打开了','读一下春天.txt，先别读这份文件了',
+    '打开《春天.txt》算了不用看了，谢谢。','读一下春天.txt，取消读取','读一下春天.txt，算了还是不阅读了','帮我读一下春天.txt，别看啦，谢谢',
     '请打开《春天.txt》，再打开《夏天.txt》','打开春天.txt和小花.vue','打开春天.txt。再读一下夏天.txt']){
     const turn=await input.openUserTurn(text);
     assert.equal(turn.hasAttachment,false,text);

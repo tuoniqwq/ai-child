@@ -111,7 +111,6 @@ function acquire(room,f,now,space,gift=false) {
   } else h.extra.push(item);
   position(room,f.id,gift?'store':space,x,y);
   if(gift) h.gifts.unshift({id:f.id,time:item.acquired,state:'pending'});
-  h.stars=h.stars.filter(k=>k!==f.id);
   return true;
 }
 function act(room,v,now,home) {
@@ -213,7 +212,7 @@ function arrange(home,room,focus,now) {
     }
     const tried=new Set();
     for(const row of candidates.sort((a,b)=>finished(b)-finished(a))) {
-      if(tried.has(row.image))continue;
+      if(finished(row)>+now || tried.has(row.image))continue;
       tried.add(row.image);
       try {home.readDrawing(row.image);} catch {continue;}
       h.art=row.image;h.artKey=key;
@@ -224,10 +223,10 @@ function arrange(home,room,focus,now) {
 }
 const pixel=rel=>image(rel) && rel.startsWith('图片/像素画-') && rel.endsWith('.png');
 const finished=w=>Date.parse(w.finishedAt)||Date.parse(w.time)||0;
-function latestCanvas(state) {
+function latestCanvas(state,now=new Date()) {
   let latest;
   for(const w of state.wishes) {
-    if(w.status==='finished' && pixel(w.image) && (!latest || finished(w)>=finished(latest)))latest=w;
+    if(w.status==='finished' && pixel(w.image) && finished(w)<=+now && (!latest || finished(w)>=finished(latest)))latest=w;
   }
   return latest?.image;
 }
@@ -278,7 +277,12 @@ function update(home,action,value,now,preference,visitRoom) {
     }
   }
   if(action==='visit'||action==='tick'||action==='choose') arrange(home,room,preference,now);
-  const canvasArt=latestCanvas(home.state);
+  // 商店、赠礼、聊天购买和每日自选共用。顺便清掉旧存档里已经拥有的家具收藏。
+  if(h.stars.length) {
+    const owned=new Set(kit.owned(room).map(item=>item.id));
+    h.stars=h.stars.filter(id=>!owned.has(id));
+  }
+  const canvasArt=latestCanvas(home.state,now);
   const current=kit.layout(room).filter(p=>p.space!=='store');
   const archived=h.album[0]?.items;
   const moved=archived?.length!==current.length || current.some((p,i)=>['id','space','x','y','flip'].some(k=>p[k]!==archived[i][k]));

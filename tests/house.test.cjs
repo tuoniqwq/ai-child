@@ -204,7 +204,7 @@ test('按完成时间挑画，挂画遇到缺失原件继续找，跳过聊天�
     {role:'assistant',drawingSubject:'星',image:'图片/像素画-私人.png',localOnly:true,time:now.toISOString()}];
   const seen=[];
   home.readDrawing=rel=>{seen.push(rel);if(rel===newest.image)throw Error('missing');};
-  assert.equal(state.latestCanvas(home.state),newest.image);
+  assert.equal(state.latestCanvas(home.state,now),newest.image);
   assert.equal(room('tick').house.art,other.image);
   assert.deepEqual(seen,[newest.image,other.image]);
 });
@@ -235,4 +235,33 @@ test('游戏存档互不覆盖，错误棋盘和切换记忆期间不写入，�
   assert.deepEqual(move('chess','load'),chess);
   move('chess','end');assert.equal(move('chess','load'),null);
   assert.deepEqual(move('blocks','load'),blocks);
+});
+
+test('聊天或孩子选购旧款家具后同步移出收藏，写盘失败保留原收藏',()=>{
+  const {room,act,store,home}=fixture();
+  act('star','lamp');act('star','plant');
+  store.emotion.life.focus={id:'plant',time:now.toISOString()};
+  assert.deepEqual(room('choose').house.stars,['lamp']);
+  const save=store._save;
+  store._save=()=>{throw Error('模拟磁盘写入失败');};
+  assert.throws(()=>room('buy','lamp'),/模拟/);
+  assert.deepEqual(home.state.room.house.stars,['lamp']);
+  store._save=save;
+  assert.deepEqual(room('buy','lamp').house.stars,[]);
+});
+
+test('系统改钟后不提前把未来完成的画挂上墙或放进今天的相册',()=>{
+  const {room,act,store,home}=fixture();
+  act('buy','scope');act('projects','',{value:true});
+  store.emotion.life.focus={id:'scope',time:now.toISOString()};
+  const work=d=>({subject:'星空',status:'finished',image:'图片/像素画-星空'+d+'.png',finishedAt:later(d).toISOString()});
+  const past=work(-1),future=work(1);
+  home.state.wishes=[past,future];
+  store.history.messages=[{role:'assistant',drawingSubject:'星星',image:'图片/像素画-未来.png',time:later(2).toISOString()}];
+  const seen=[];home.readDrawing=rel=>seen.push(rel);
+  const h=room('tick').house;
+  assert.equal(h.art,past.image);
+  assert.deepEqual(seen,[past.image]);
+  assert.equal(h.album[0].canvasArt,past.image);
+  assert.equal(state.latestCanvas(home.state,later(1)),future.image);
 });

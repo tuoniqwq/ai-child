@@ -43,7 +43,8 @@ function proactiveGate(store, now, cues) {
 }
 
 function silentReply(value) {
-  return /^(?:SILENT|false|null)[。.!！…\s]*$/i.test(String(value || '').trim());
+  // 只接受整条控制词，允许模型加引号或 Markdown，不吞掉解释这个词的正常句子。
+  return /^[“「『（(\["'*_\x60\s]*(?:SILENT|false|null)[”」』）)\]"'*_\x60。.!！…\s]*$/iu.test(String(value || ''));
 }
 
 function proactiveText(reply) {
@@ -98,7 +99,14 @@ const awaitsConsent=/[，,。！!；;]\s*(?:等你(?:同意|允许|确认|点头
 function acceptedDrawing(text) {
   return drawingSubject(String(text || '').replace(awaitsConsent,''));
 }
+// 闲聊中的私人画和草稿不作为待分享的心愿，也不能被一句“画吧”改成公开作画。
+function privateDrawing(text) {
+  return /留给(?:我)?自己|(?:只|就)(?:想)?(?:给|画给)(?:我)?自己看|(?<!你)自己留着/u.test(text) ||
+    /(?:先|只)(?:当|做|留作|存为)(?:个|一张)?草稿/u.test(text) ||
+    /不(?:想|打算|准备|要|愿意)?(?:公开|分享|给你看|发(?:出来|出去|给你|到聊天|[了啦吧。！？！，,；;]|$))/u.test(text);
+}
 function drawingDeferred(tail) {
+  if(privateDrawing(tail)) return true;
   const decision=tail.replace(/(?:先)?不(?:想)?画(?:背景|底色|边框|阴影)/gu,'');
   if(/先(?:放一放|搁着|搁置)|等我有空了?再说|不(?:想|再|打算|准备)?动笔|(?:等我?|等到|等有空|改天|晚点|以后)[^。！？!?；;\n]{0,24}再(?:开始)?(?:画|动笔)/u.test(decision)) return true;
   if(awaitsConsent.test(decision) || /算了|反悔|不(?:想|再|打算|准备)?画|没答应|取消画|改天再画|先不急|等你(?:说|同意|答应|确认|允许|点头)|你(?:同意|愿意|答应|允许|觉得).{0,12}[？?吗呢]|好不好|行不行|可以吗|怎么样[？?]/u.test(decision)) return true;
@@ -122,7 +130,7 @@ function drawingSubject(text, promise = false) {
       const lead=full.slice(0,start).split(/[。！？!?；;\n]/u).at(-1);
       const tail=full.slice(start);
       if(/如果|要是|假如|也许|或许|可能|有空的话|等(?:我|你)?有空/u.test(lead) ||
-         drawingDeferred(tail)) continue;
+         privateDrawing(lead) || drawingDeferred(tail)) continue;
     }
     const subject = named[1].replace(/^(?:一?[张幅只个条朵棵]|一下)/u, '')
       .replace(/(?:给你看|送给你|给你|给他看)?[啦吧呀呢啊哦～~]*$/u, '').trim().slice(0, 100);
