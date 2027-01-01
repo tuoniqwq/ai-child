@@ -69,6 +69,8 @@ function decode(reply,keys) {
 
 // 只放行无歧义的整句。不能用“没命中关键词”排除用户委婉提出的操作。
 function simpleChat(text) {
+  if(require('./chat-tone').allowsQuiet(text) ||
+    /^(?:那[，,\s]*)?(?:为什么|为啥|然后呢|后来呢|你呢|怎么说呢)[呀啊呢哦？?！!。~～\s]*$/u.test(text.trim())) return true;
   const line=text.trim().replace(/[！!。~～呀啦啊哦呢]+$/u,'');
   return /^(?:你好|嗨|哈喽|早安|早上好|下午好|晚上好|晚安|谢谢你?|多谢|辛苦了|不客气|我回来|我回来了|我到家了|我去吃饭了|我吃饱了|我起床了|我出门了|我去睡了|哈哈+|hello|hi|good morning|good night|thanks?)$/i.test(line) ||
     /^(?:我)?(?:今天|刚刚|刚才)?(?:早饭|早餐|午饭|午餐|晚饭|晚餐|中午|晚上)?(?:吃了|吃的是|喝了|喝的是|是)(?:一(?:碗|杯|个|份))?(?:面条?|米饭|饺子|包子|馄饨|粥|牛奶|咖啡|茶|水|苹果|面包|鸡蛋|火锅|米粉|蛋糕|三明治|拉面)$/.test(line);

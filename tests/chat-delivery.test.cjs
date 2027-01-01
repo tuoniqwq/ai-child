@@ -42,6 +42,44 @@ test('准备对话期间送达的提醒不挤掉本轮提问，也不改变原�
 });
 
 const event=choice=>'data: '+JSON.stringify({choices:[choice]})+'\n\n';
+test('收到结束信号后，底层连接迟迟不关闭也能交付完整回复',async()=>{
+  const cleanup=Promise.withResolvers();
+  const resp=new Response(new ReadableStream({
+    start(c){c.enqueue(new TextEncoder().encode(event({delta:{content:'说完啦。'}})+'data: [DONE]\n'));},
+    cancel(){return cleanup.promise;}
+  }));
+  const job=new Brain({})._readStream(resp);
+  try {
+    const result=await Promise.race([job,new Promise(resolve=>setImmediate(()=>resolve(null)))]);
+    assert.equal(result?.reply,'说完啦。');
+  } finally {cleanup.resolve();await job;}
+});
+
+test('已收到响应头但正文卡住时，取消能结束流式和普通请求，不自动补发',async t=>{
+  const {s}=fixture(t),brain=new Brain(s);
+  let calls=0;
+  for(const method of ['chatStream','chat']){
+    const ctrl=new AbortController(),ready=Promise.withResolvers();
+    let controller;
+    const mock=t.mock.method(global,'fetch',async()=>{
+      calls++;
+      return new Response(new ReadableStream({start(c){controller=c;},pull(){ready.resolve();}}));
+    });
+    const opts={task:'chat',signal:ctrl.signal},args=[[{role:'user',content:'你好'}],null];
+    const job=(method==='chat'?brain.chat(...args,opts):brain.chatStream(...args,null,opts)).then(()=>false,()=>true);
+    try {
+      await ready.promise;
+      await new Promise(resolve=>setImmediate(resolve));
+      ctrl.abort();
+      assert.equal(await Promise.race([job,new Promise(resolve=>setImmediate(()=>resolve(false)))]),true);
+    } finally {
+      mock.mock.restore();
+      if(controller.desiredSize!==0) controller.close();
+      await job;
+    }
+  }
+  assert.equal(calls,2);
+});
 test('输出到上限时，未闭合的表情头不能变成聊天正文',async t=>{
   const {s}=fixture(t);
   const brain=new Brain(s),chunks=[];

@@ -200,7 +200,8 @@ function reviseTraits(store,result,now,count) {
   const today=localDateKey(now);
   let observations=list(life.traitNotes).filter(x=>recent(x,now,60) && clean(x.text));
   const changes=[];
-  const names=key=>list(result[key]).slice(0,2).map(v=>clean(v,30)).filter(Boolean);
+  // 过长的观察不截成半句话。不同经历可能有相同前缀，不能据此确认或删掉旧特点。
+  const names=key=>list(result[key]).slice(0,2).map(v=>clean(v,31)).filter(v=>v && v.length<=30);
   const added=names('traitsAdded'), faded=names('traitsFaded');
   for(const text of new Set([...faded,...added])) {
     if(added.includes(text) && faded.includes(text)) continue;

@@ -22,7 +22,7 @@ async function fetchModel(url, options, canContinue) {
     const response = await fetch(current, request);
     if (!REDIRECT_STATUS.has(response.status) || !response.headers.get('location')) return response;
     const next = new URL(response.headers.get('location'), current);
-    await response.body?.cancel().catch(() => {});
+    void response.body?.cancel().catch(() => {});
     if (next.origin !== new URL(url).origin) throw new Error('服务商接口跳转到了另一个来源，请核对接口地址');
     if ([301,302,303].includes(response.status) && request.method === 'POST') {
       const headers = new Headers(request.headers);
@@ -34,18 +34,32 @@ async function fetchModel(url, options, canContinue) {
   throw new Error('服务商接口跳转次数过多');
 }
 
-async function readResponseText(resp, maxBytes = MAX_RESPONSE_BYTES, allowPrefix = false) {
+// 响应头到达后也要能中断正文读取。cancel 会立刻结束待处理的 read，
+// 但它自己的 Promise 可能一直等底层连接回收，不能让这一步卡住聊天队列。
+function watchReader(reader,signal) {
+  const cancel=()=>{void reader.cancel().catch(()=>{});};
+  if(signal?.aborted) cancel();
+  else signal?.addEventListener('abort',cancel,{once:true});
+  return {cancel,release(){
+    signal?.removeEventListener('abort',cancel);
+    reader.releaseLock();
+  }};
+}
+
+async function readResponseText(resp, maxBytes = MAX_RESPONSE_BYTES, allowPrefix = false, signal) {
   if (!resp.body) return '';
   const reader = resp.body.getReader();
+  const {cancel,release}=watchReader(reader,signal);
   const decoder = new TextDecoder();
   const parts = [];
   let left = maxBytes;
   try {
     for (;;) {
       const { done, value } = await reader.read();
+      signal?.throwIfAborted();
       if (done) { parts.push(decoder.decode()); break; }
       if (value.byteLength > left) {
-        await reader.cancel().catch(() => {});
+        cancel();
         if (!allowPrefix) throw new Error('服务商响应超过大小限制');
         parts.push(decoder.decode(value.subarray(0, left)));
         break;
@@ -55,7 +69,7 @@ async function readResponseText(resp, maxBytes = MAX_RESPONSE_BYTES, allowPrefix
     }
     return parts.join('');
   } finally {
-    reader.releaseLock();
+    release();
   }
 }
 
@@ -210,8 +224,8 @@ class Brain {
   }
 
   // 非流式：解析 JSON
-  async _readJson(resp) {
-    const text = await readResponseText(resp);
+  async _readJson(resp,signal) {
+    const text = await readResponseText(resp,MAX_RESPONSE_BYTES,false,signal);
     let data;
     try {
       data = JSON.parse(text);
@@ -225,8 +239,9 @@ class Brain {
   }
 
   // 流式：边读边拼，返回 { reply, usage }；不认流式的服务商会把整段 JSON 塞回来，这里也兜住
-  async _readStream(resp, onDelta, renewTimeout, key, inlineExpression=false) {
+  async _readStream(resp, onDelta, renewTimeout, key, inlineExpression=false, signal) {
     const reader = resp.body.getReader();
+    const {cancel,release}=watchReader(reader,signal);
     const decoder = new TextDecoder();
     let tail = [];
     const replyParts = [];
@@ -240,9 +255,10 @@ class Brain {
     try {
       while (true) {
         const { done, value } = await reader.read();
+        signal?.throwIfAborted();
         received += value?.byteLength || 0;
         if (received > MAX_RESPONSE_BYTES) {
-          await reader.cancel().catch(() => {});
+          cancel();
           throw new Error('服务商响应超过大小限制');
         }
         if (!done && typeof renewTimeout === 'function') renewTimeout();
@@ -260,14 +276,14 @@ class Brain {
           sawSSE = true;
           const payload = t.slice(5).trim();
           if (payload === '[DONE]') {
-            await reader.cancel().catch(() => {});
+            cancel();
             return { reply: replyParts.join('').trim(), usage, truncated: false, ...(outputLimit && { outputLimit }) };
           }
           if (!payload) continue;
           let j;
           try { j = JSON.parse(payload); } catch { j = null; }
           if (!j || typeof j !== 'object' || Array.isArray(j)) {
-            await reader.cancel().catch(() => {});
+            cancel();
             throw Object.assign(new Error('回复中有一段数据损坏，已保留损坏前的文字'), { damagedStream:true });
           }
           // 有的服务商把多个候选拆成独立事件，不能把其他候选的文字或结束信号拼进主回复。
@@ -275,11 +291,11 @@ class Brain {
           if (selectedIndex===undefined && choices.length) selectedIndex=choices[0]?.index ?? 0;
           const choice = choices.find(c=>c && (c.index==null || String(c.index)===String(selectedIndex)));
           if (j.error || choice?.finish_reason === 'error') {
-            await reader.cancel().catch(() => {});
+            cancel();
             throw new Error('服务商中断了回复：' + briefServiceError(String(j.error?.message || j.error?.code || '流式请求失败'), key, 180));
           }
           try { checkFinish(choice); }
-          catch (err) { await reader.cancel().catch(() => {}); throw err; }
+          catch (err) { cancel(); throw err; }
           if (j.usage) usage = j.usage;
           if (choice?.finish_reason === 'length') outputLimit = true;
           if (choice && choice.finish_reason && choice.finish_reason !== 'error') sawFinish = true;
@@ -297,7 +313,7 @@ class Brain {
         if (start < text.length) tail.push(text.slice(start));
         if (done) break;
       }
-    } finally { reader.releaseLock(); }
+    } finally { release(); }
     const reply = replyParts.join('').trim();
     if (!reply) {
       const raw = sawSSE ? '' : rawParts.join('').trim();
@@ -444,14 +460,15 @@ class Brain {
     try {
       const usageRow=this.health.entry(id);
       opts.beforeSend?.();
+      const signal=opts.signal ? AbortSignal.any([ctrl.signal,opts.signal]) : ctrl.signal;
       const resp = await fetchModel(url, {
         method: 'POST',
         headers: Brain._headers(key),
         body: JSON.stringify(body),
-        signal: opts.signal ? AbortSignal.any([ctrl.signal,opts.signal]) : ctrl.signal
+        signal
       }, opts.canContinue);
       if (!resp.ok) {
-        const text = await readResponseText(resp, 4096, true).catch(() => '');
+        const text = await readResponseText(resp, 4096, true,signal).catch(() => '');
         throw new Error(`HTTP ${resp.status} ${briefServiceError(text, key, 300)}`);
       }
 
@@ -463,7 +480,7 @@ class Brain {
       };
 
       if (!stream) {
-        const { content, usage, outputLimit } = await this._readJson(resp);
+        const { content, usage, outputLimit } = await this._readJson(resp,signal);
         if (outputLimit) opts.reportRequest?.({ outputLimit:true });
         recordUsage(usage, content.length);
         if (!content) throw new Error('响应中没有可用的 content 字段');
@@ -488,7 +505,7 @@ class Brain {
       const { reply, usage, truncated, unmarkedEnd, outputLimit } = await this._readStream(resp, push, () => {
         clearTimeout(timer);
         timer = setTimeout(() => ctrl.abort(), 120000);
-      }, key, opts.inlineExpression).catch(err => {
+      }, key, opts.inlineExpression,signal).catch(err => {
         if (err.damagedStream && !flushing && pre) onDelta?.(pre);
         throw err;
       });
@@ -612,10 +629,10 @@ class Brain {
     try {
       const resp = await fetchModel(url, { method: 'GET', headers: Brain._headers(key), signal: ctrl.signal });
       if (!resp.ok) {
-        const text = await readResponseText(resp, 4096, true).catch(() => '');
+        const text = await readResponseText(resp, 4096, true,ctrl.signal).catch(() => '');
         throw new Error(`HTTP ${resp.status} ${briefServiceError(text, key, 200)}`);
       }
-      const data = JSON.parse(await readResponseText(resp));
+      const data = JSON.parse(await readResponseText(resp,MAX_RESPONSE_BYTES,false,ctrl.signal));
       const items = Array.isArray(data.data) ? data.data : (Array.isArray(data.models) ? data.models : []);
       const ids = items.map(m => (m && (m.id || m.name)) || '').filter(Boolean);
       return [...new Set(ids)].sort();

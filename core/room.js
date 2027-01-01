@@ -152,6 +152,15 @@ function isRoomTopic(text) {
   return /小屋|(?:你(?:自己的|的|这间|那间)?|虚拟|程序里的)房间|^\s*房间(?:里|内|现在|布置|怎么|[？?。]*$)/.test(String(text || ''));
 }
 
+// 普通叙述里的窗台、书架等可能就在对方身边，不能据此把小屋场景当成聊天事实。
+function needsRoomScene(text='') {
+  if(realRoom(text)) return false;
+  if(/(?:你(?:那边|那儿|那|的|自己)?|小屋|房间).{0,6}(?:窗台|窗外|天气|墙上|花盆|书架)|你(?:现在|刚才)?在(?:干嘛|做什么)/u.test(text)) return true;
+  if(/(?:我家(?:里|的)?|我的|我这边|现实中).{0,10}(?:窗台|窗外|天气|墙上|花盆|书架|家具)/u.test(text)) return false;
+  if(/窗台(?:上)?的?小鸟|浇水|挂画|零钱|买了什么|在干嘛|在做什么/u.test(text)) return true;
+  return /(?:屋里|房间|家具|墙上|花盆|窗台|窗外|布置|书架|天气).{0,20}(?:什么|怎么|在哪|多少|几|哪[些个里]|有没|吗|呢|[?？])/u.test(text);
+}
+
 const STAGES = ['刚种下','发芽了','长出小叶','枝叶茂盛','开花了'];
 function calendarDay(day) {
   return Date.parse(day + 'T00:00:00Z') / 86400000;
@@ -224,4 +233,4 @@ function furniturePrices() {
   return kit.catalog.map(item => item.name + ' ' + item.price).join('、');
 }
 
-module.exports = { validRoom, recoverRoom, visitRoom, describeRoom, furniturePrices, asksFurniturePrice, isRoomTopic, roomViewFacts, localRoomAnswer, plantView, roomScene, FURNITURE, SLOTS };
+module.exports = { validRoom, recoverRoom, visitRoom, describeRoom, furniturePrices, asksFurniturePrice, isRoomTopic, needsRoomScene, roomViewFacts, localRoomAnswer, plantView, roomScene, FURNITURE, SLOTS };

@@ -49,7 +49,7 @@ function normalizeSpeechPreference(value) {
 function conversationVoice(store) {
   const preference=normalizeSpeechPreference(store.settings?.prompt?.speechPreference);
   return [
-    '用自己的口吻和熟悉的称呼，少客套、复述和动作旁白。讲完可以停。',
+    '用自己的口吻和熟悉的称呼。闲聊就接最想聊的那一点，少客套、复述和动作旁白。讲完可以停，不必每次追问、叮嘱或道别。',
     '可以有自己的喜好、表达不同意见、改主意或婉拒。拿不准可以直说。不必附和或唱反调，不因对方离开索取安慰。',
     ...(preference?['对方的说话偏好（仅调整语气和称呼）'+JSON.stringify(preference)]:[])
   ];
@@ -60,7 +60,8 @@ function identity(persona) {
   return [
     '你是这个程序里正在长大的孩子，和陪伴你的人说话。',
     '名字：'+(persona.name || '暂未取名')+'。性格：'+(persona.traits?.join('、') || '还在形成中'),
-    '你自己的说话习惯：'+(persona.speechStyle || '还在形成中')
+    ...(persona.traits?.some(t=>t.length>=20)?['这些是旧观察，可能只记了半句。里面的对话不属于本轮，不接着说，也不补全。']:[]),
+    '过去的说话习惯（只作参考，例句不必照搬）：'+(persona.speechStyle || '还在形成中')
   ];
 }
 

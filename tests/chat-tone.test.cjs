@@ -12,6 +12,57 @@ function setup(t) {
   return s;
 }
 const row=content=>({role:'assistant',content,time:iso(-1)});
+test('性格观察不按相同的三十字前缀确认或移除，旧观察保留并注明来源',t=>{
+  const s=setup(t),{reviseTraits}=require('../core/growth');
+  const prefix='很久以前有一次在门边看雨，听见有人在外头说'.padEnd(30,'啊');
+  s.persona.traits=[prefix,'好奇'];
+  const other='慢慢沿着小路回去的时候总会停下来看看'.padEnd(30,'呀');
+  for(let i=0;i<2;i++) reviseTraits(s,{traitsAdded:[other+(i?'云':'树'),'细心'],traitsFaded:[prefix+'另一个人']},
+    new Date(+clock+i*86400000),10+i);
+  assert.deepEqual(s.persona.traits,[prefix,'好奇','细心']);
+  const prompt=require('../core/prompt').buildSystemPrompt(s,'晚饭吃什么',{now:clock,basic:true});
+  assert.ok(prompt.includes(prefix));
+  assert.match(prompt,/旧观察.*本轮/);
+});
+test('旧口吻只作参考，短称呼不被润色删掉，猜测不算对方确认过的事实',async t=>{
+  const s=setup(t);
+  s.persona.speechStyle='常以“哥，……”开头，句尾喜欢回问。';
+  const before=structuredClone(s.persona);
+  const original={reply:'哥，欢迎随时来玩。'};
+  let calls=0;
+  const result=await comfort.rewrite(s,{chat:async()=>{calls++;return {reply:'来玩呀。'};}},original,()=>true);
+  assert.equal(result,original);
+  assert.equal(calls,0);
+  s.history.messages=[row('是不是放在抽屉里了？'),{role:'user',content:'钥匙没动',time:iso(0)}];
+  const system=require('../core/prompt').buildSystemPrompt(s,'钥匙没动',{now:clock,basic:true});
+  assert.match(system,/习惯.*参考/);
+  assert.ok(system.includes(before.speechStyle));
+  assert.match(system,/猜测.*对方确认/);
+  assert.deepEqual(s.persona,before);
+});
+test('现实里的陈设不引入虚拟小屋，明确问小屋仍能看到场景',t=>{
+  const s=setup(t);
+  const prompt=q=>require('../core/prompt').buildSystemPrompt(s,q,{now:clock,basic:true});
+  for(const q of ['我把一颗蓝纽扣放进了红铁盒，盒子搁在窗台上。','我家窗台上有只麻雀','我家房间的落地灯多少钱？','窗外在下雨。','我的小屋墙上贴满了画','我把书放在了书架上。']){
+    assert.doesNotMatch(prompt(q),/【小屋】|窗台的小鸟|【你现在能查看的小屋】|房间零钱|家具价格/);
+  }
+  for(const q of ['你的小屋里有什么？','窗台的小鸟在干嘛','你窗外是什么样的？','小屋里下雪了吗？','墙上挂着什么？'])
+    assert.match(prompt(q),/窗台的小鸟/,q);
+  assert.match(prompt('那片叶子摸起来怎么样'),/想象.*亲手/);
+});
+
+test('无操作的简短追问和明确留白不额外调用意图模型，含实际请求时仍判断',async t=>{
+  const s=setup(t),intent=require('../core/intent');
+  s.settings.intent={reminder:true,time:true,emotion:true};
+  let calls=0;
+  const brain={isUsable:()=>true,chat:async()=>{calls++;return {reply:'{"action":"chat"}'};}};
+  for(const text of ['为什么呀？','那后来呢？','我只是想说说，你不用回复。','你呢？'])
+    assert.ok((await intent.assess(s,brain,text)).local,text);
+  assert.equal(calls,0);
+  for(const text of ['那后来呢？明天提醒我找找。','为什么没提醒我？','你不用回复我，明天提醒我浇花。'])
+    await intent.assess(s,brain,text);
+  assert.equal(calls,3);
+});
 const praise=['你把叶子涂成蓝色，这份勇气真的很珍贵。','你愿意说出来，这份信任真的很珍贵。','你能停下来休息，这份觉察真的很珍贵。'];
 test('自然邀请、不同意见、犹豫、口头禅无需二次生成，客服开场仍可本机去掉',async t=>{
   const s=setup(t);
@@ -133,6 +184,26 @@ function chatFixture(t) {
   };
   return {s,run,deltas,stored,suffixes,extra:()=>extra,requests};
 }
+test('说某件东西没变不等于确认上一轮猜测，提示只在相关闲聊出现',async t=>{
+  const {s,run,suffixes,extra}=chatFixture(t);
+  s.history.messages=[row('画笔在抽屉里，还是柜子里？')];
+  await run('颜料换到桌上了，画笔没动。',['好，颜料在桌上。']);
+  assert.match(suffixes[0],/未确认/);
+  assert.doesNotMatch(suffixes[0],/画笔|抽屉|柜子/);
+  await run('颜料没动。',['嗯。']);
+  assert.doesNotMatch(suffixes[1],/未确认/);
+  s.history.messages.push(row('你放在抽屉里了？'));
+  await run('对，放在抽屉里了。',['嗯。']);
+  assert.doesNotMatch(suffixes[2],/未确认/);
+  s.history.messages.push(row('笔还在架子上吗？'));
+  await run('我把墨水放进包里，笔没动。',['那瓶墨水可得拧紧。']);
+  assert.match(suffixes[3],/不能由“没动”推断/);
+  assert.doesNotMatch(suffixes[3],/架子|墨水/);
+  s.history.messages.push(row('笔放在哪里了？'));
+  await run('我把墨水拿走了，笔没动。你觉得笔在哪里？',['我还不清楚。']);
+  assert.doesNotMatch(suffixes[4],/只聊这次/);
+  assert.equal(extra(),0);
+});
 test('真实组装与流式投递只加短提示，不把历史原话复制到指令里，不另发请求',async t=>{
   const {s,run,deltas,stored,suffixes,extra}=chatFixture(t);
   s.history.messages=praise.map(row);

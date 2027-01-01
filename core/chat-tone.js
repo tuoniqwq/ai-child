@@ -15,6 +15,8 @@ function familiar(store,text,now) {
     for(const part of style.matchAll(/[“「『"‘]([^”」』"’\n]{1,32})[”」』"’]/gu))
       if(text.includes(part[1])) return true;
     const first=text.split(/[，,。！!？?～~…\s]/u,1)[0];
+    // 习惯中可能写作“哥，……”，省略号不属于实际称呼。
+    if(first.length===1 && /[，,]/u.test(text[1]) && (style.includes('“'+first+'，') || style.includes('「'+first+'，'))) return true;
     if(first.length>=2 && first.length<=12 && style.includes(first)) return true;
   }
   // 用户指定的称呼有时只写在说话偏好里，避免第二次生成把它改掉。

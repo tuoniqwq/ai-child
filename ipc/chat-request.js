@@ -165,6 +165,8 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
       try { await enhanceChat(request,turn,webSections); }
       catch (err) { console.log('[陪伴] 沿用普通聊天：'+err.message); }
     }
+    // 技能可能在最后一问前插入资料。只查看已选入对话的上一句，不能把资料当成它的提问。
+    const previous=request.messages.at(-2);
     // 工具选择、授权、联网和增强都已结束。只给普通文字回复附上本轮的做法。
     if(store.skills && !drawn && !turn.artwork && !turn.withImage && !turn.hasAttachment &&
         !turn.discussion && !turn.capabilityQuestion && !turn.userItem.localOnly && !turn.decision?.unavailable) {
@@ -176,7 +178,15 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
       !turn.withImage && !turn.artwork && !turn.decoded && !turn.userItem.localOnly && !turn.plan &&
       !turn.listening && !webSections.length && !looksLikeReminder(turn.clean) &&
       !request.skills?.some(skill=>skill.id!=='company') && !verbatim;
-    if(request.polish && comfort.canUse(store,'polish')) {
+    if(request.polish && previous?.role==='assistant' && /[?？]|我猜|也许|可能是/.test(previous.content) &&
+      /没(?:有)?(?:动|变|改|换|挪)|照旧|原封未动|还是原(?:样|来那样)|保持原样/.test(turn.clean)) {
+      const moved=/(?:放|拿|挪|搬|移|搁|装|塞)(?:回|进|到|出|走|去)/u.test(turn.clean) &&
+        /没(?:有)?(?:动|挪)|原封未动/u.test(turn.clean) && !/[?？]|请|告诉我|说说|你觉得|你想|你选/u.test(turn.clean);
+      const note=moved
+        ? '先核对：对方有没有说过没动的东西在哪里？不能由“没动”推断它和别的东西放在一起。只聊这次被移动的东西，别提另一件。'
+        : '只接对方明确说出的变化。说某样东西没变，并未确认你上一轮猜的地点或选项。对方没说过原状就略过，不补猜，也不必追问。';
+      request.suffix=[request.suffix,note].filter(Boolean).join('\n');
+    } else if(request.polish && comfort.canUse(store,'polish')) {
       request.allowSilence=tone.allowsQuiet(turn.clean);
       const note=request.allowSilence?'想安静陪伴可以只回 SILENT，想说话也可以。':tone.hint(store,new Date(),turn.clean);
       if(note) request.suffix=[request.suffix,note].filter(Boolean).join('\n');
