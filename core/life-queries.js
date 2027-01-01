@@ -141,7 +141,9 @@ function queryLife(store,workshop,query,text,now=new Date()) {
     }
     case 'plant': {
       const p=workshop.getPlant(now);
-      return !p?'小花盆还没种下小苗。':p.wateredToday?'今天已经浇过水了。':'今天还没有浇水。';
+      if(!p)return '小花盆还没种下小苗。';
+      return (p.wateredToday?'今天已经浇过水了。':'今天还没有浇水。')+
+        (p.faded?p.advice:p.drinkingRain?'小院正在下雨。':'盆土湿度 '+p.moisture+'%，'+p.condition+'。');
     }
     case 'album': return '「成长 → 成长相册」里可以按月份找旧画、共创和日记。点开一张画，还能接着一起画。';
     default: return '';

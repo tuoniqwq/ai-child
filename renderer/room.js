@@ -60,15 +60,22 @@ function drawRoom(items, now = new Date(), weather='clear', art, view={}) {
   };
   weather=roomWeather(now,weather);
   houseArt.base(ctx,rect,space,decor,light,now,weather);
-  if(outside && Number.isInteger(view.plantStage)) {
+  function drawPlant(){
+    ctx.save();
+    if(!outside)ctx.translate(0,-14);
     const stage=view.plantStage,y=58-stage*3;
     rect('#824850',90,60,13,8);rect('#ed996b',88,58,17,3);
     if(stage>0){
       rect('#447452',96,y-4,2,62-y);
-      rect('#9ccd72',91,y,6,3);rect('#6ca267',98,y-2,5,3);
-      if(stage>=3)rect(stage===4?view.flowerColor||'#ff9c9e':'#ffca73',94,y-7,6,6);
+      if(view.botany?.wilted || view.botany?.faded){
+        rect('#9b9954',92,y,4,6);rect('#ac9f52',98,y-1,4,6);
+      }else{
+        rect('#9ccd72',91,y,6,3);rect('#6ca267',98,y-2,5,3);
+      }
+      if(stage>=3)rect(view.botany?.faded?'#a87954':stage===4?view.flowerColor||'#ff9c9e':'#ffca73',94,y-7,6,6);
       if(stage===4)rect('#ffe5a6',96,y-5,2,2);
     }
+    ctx.restore();
   }
   if(!outside){
   rect('#513e55',170,24,24,21);
@@ -95,7 +102,9 @@ function drawRoom(items, now = new Date(), weather='clear', art, view={}) {
     rect('#b1e6cf',x-2,y-5,2,4);rect('#56805b',x,y-11,1,6);rect('#93be75',x-3,y-8,3,2);
     rect(color,x-4,y-13,9,4);rect(color,x-2,y-15,5,8);rect('#efac58',x-1,y-12,3,3);
   }
-  if(!outside && flowers?.window)vase(96,53,flowers.window);
+  const livePlant=Number.isInteger(view.plantStage) && (view.botany?view.botany.site===space:outside);
+  if(!outside && flowers?.window)vase(livePlant?106:96,53,flowers.window);
+  if(livePlant)drawPlant();
   const place=space==='study'?'desk':space==='bedroom'?'bed':null;
   if(place && flowers?.[place] && !items.some(p=>p.id===place))vase(135,63,flowers[place]);
   const bird=view.garden?.visitor;

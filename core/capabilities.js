@@ -99,8 +99,8 @@ function capabilityParts(store,now,{question=false,text='',vision=false,proactiv
     lines.push('点开原画可选「就这张画提问」，看图可单次授权。一起画可选像素画和区域，点「轮到它」，另存修改版。');
     if (image.enabled && image.vision && !paused('vision') && !paused('pixel') && comfort.canUse(store,'canvas')) lines.push('共创看图已开，可将整张画布交给看图服务。');
   }
-  if (/浇水|花盆|种花/.test(text)) lines.push('小花盆每天浇一次，可手动浇。房间自主生活'+
-    (comfort.enabled(store,'room')?'已开':'已关')+'，自动浇水'+(store.autoWater?'已开':'已关')+'，两者都开启且程序运行时，7点至21点可自动浇。');
+  if (/浇水|花盆|种花/.test(text)) lines.push('小花盆每天最多浇一次，可手动浇。房间自主生活'+
+    (comfort.enabled(store,'room')?'已开':'已关')+'，自动浇水'+(store.autoWater?'已开':'已关')+'，两者都开启且程序运行时，7点至21点按土壤干湿补水。');
   if (/小花盆|种花|留种|压花/.test(text)) lines.push('花开可在小花盆里留种、摆花或做共读书签。自主换种'+
     (store.workshopGarden?.auto?'已开，独处时可选':'未开')+'，聊天不直接换种。');
   if (general || /相册|生活手记|画画进度|做了什么|心愿/.test(text)) lines.push('可问今天的小屋活动、完成事项、兴趣或某幅画的进度，也能说“打开成长相册”或“打开生活手记”。只在本机翻记录，不凭标题猜画面或日记内容。');

@@ -111,6 +111,20 @@
           </div>
         </div>
         <div id="plant-controls" class="hidden">
+          <div class="plant-weather">
+            <div class="workshop-row">
+              <label for="plant-site">摆放</label>
+              <select id="plant-site">
+                <option value="study">书房窗边</option>
+                <option value="balcony">有顶阳台</option>
+                <option value="yard">露天小院</option>
+              </select>
+              <span id="plant-sky"></span>
+            </div>
+            <div class="plant-gauge"><span>盆土湿度</span><meter id="plant-soil" aria-label="盆土湿度" min="0" max="100" low="20" high="82" optimum="55"></meter><span id="plant-moisture"></span></div>
+            <div class="plant-gauge"><span id="plant-phase">生长</span><progress id="plant-growth" aria-label="生长进度" max="100"></progress><span id="plant-percent"></span></div>
+            <p id="plant-advice" aria-live="polite"></p>
+          </div>
           <form id="plant-name-form" class="workshop-row">
             <label for="plant-name">植物名字</label><input id="plant-name" maxlength="18" required>
             <button class="mini" type="submit">改名</button>

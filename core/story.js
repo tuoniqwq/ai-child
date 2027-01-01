@@ -355,7 +355,14 @@ function change(home,action,v={},now=new Date()) {
   }
   if(action==='settings') {
     if(['arrange','voice','pet','semantic','revisit'].includes(v.key)) return save(home,{...s,[v.key]:v.value===true});
-    if(v.key==='weather') return save(home,{...s,weather:v.value});
+    if(v.key==='weather'){
+      const next=require('./garden').settle(home.state,now);
+      if(next.plant){
+        if(next.plant.climate.at>require('./plant-climate').hour(now))throw Error('请先核对电脑时间');
+        next.plant.climate.weather=v.value;
+      }
+      return save(home,{...s,weather:v.value},next);
+    }
   }
   if(action==='journal') {
     if(v.reset) return save(home,{...s,journal:{pages:[],paused:true}});

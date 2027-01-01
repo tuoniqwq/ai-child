@@ -23,7 +23,7 @@ const journal=(()=>{
       water.checked=data.autoWater;
       water.disabled=false;
     }
-    $('care-hint').textContent=data.roomOn?'程序运行时，早上 7 点到晚上 9 点之间浇一次。你浇过，它就不再浇。':
+    $('care-hint').textContent=data.roomOn?'程序运行时，早上 7 点到晚上 9 点看土补水，一天最多一次。土湿、露天淋雨或花期结束就不浇。':
       '需要先在「设置 → 陪伴增强」开启房间自主生活。关闭期间不会自动浇水。';
     const results=$('daily-results');
     results.replaceChildren(...data.results.map(text=>element('span',text)));

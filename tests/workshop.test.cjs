@@ -61,7 +61,7 @@ test('花盆本地跨天成长，同一天浇水一次，名字和花盆随记�
   const first = new Date(2026,11,31,23,50), next = new Date(2027,0,1,0,5);
   assert.equal(room.getPlant(first),null);
   assert.equal(room.tendPlant('plant',null,first).stage,0);
-  assert.equal(room.getPlant(next).stage,1);
+  assert.equal(room.getPlant(next).stage,0,'刚过午夜十五分钟，不能直接发芽');
   room.tendPlant('water',null,next);
   assert.equal(room.tendPlant('water',null,next).waters,1);
   room.tendPlant('rename','本地小苗',next);
@@ -73,6 +73,7 @@ test('花盆本地跨天成长，同一天浇水一次，名字和花盆随记�
   assert.equal(fromPack.name,'本地小苗');
   assert.equal(fromPack.pot,'blue');
   assert.equal(fromPack.wateredToday,true);
+  assert.deepEqual(fromPack.climate,room.getPlant(next).climate);
 });
 
 test('修改版持久保存为独立图，拒绝越界文件路径、错误尺寸和导入锁期间的写入', async t=>{

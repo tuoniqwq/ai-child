@@ -3,20 +3,14 @@ const {randomUUID}=require('node:crypto');
 const {localDateKey,validCalendarDay}=require('./util');
 const {enabled}=require('./comfort');
 const kit=require('./house');
-const kinds={
-  pink:{title:'小粉花',color:'#f293ae',days:10,bonus:4},
-  sun:{title:'向日葵',color:'#ffbe48',days:14,bonus:6},
-  blue:{title:'矢车菊',color:'#85afff',days:8,bonus:2},
-  snow:{title:'白雏菊',color:'#fff5db',days:12,bonus:5}
-};
+const climate=require('./plant-climate');
+const {kinds,known,typeOf}=climate;
 const birds=[
   {title:'白尾斑的小麻雀',color:'#b47b55',mark:'#fff9da'},
   {title:'胸口金黄的山雀',color:'#54738b',mark:'#ffce56'},
   {title:'翅尖浅蓝的灰雀',color:'#837687',mark:'#9cd9f2'}
 ];
 const spots=['bed','desk','window'];
-const known=kind=>typeof kind==='string' && Object.hasOwn(kinds,kind);
-const typeOf=p=>known(p?.kind)?p.kind:'pink';
 const empty=()=>({flowers:[],displays:{},visits:[],names:{},auto:false});
 const nickname=s=>typeof s==='string' && /^[\p{Script=Han}]{1,6}$/u.test(s);
 const index=i=>Number.isInteger(i)&&i>=0&&i<birds.length;
@@ -41,10 +35,10 @@ function marks(g,book){
   return book?.uid?(g?.flowers||[]).filter(f=>f.mark?.uid===book.uid && book.pages[f.mark.page])
     .map(f=>({page:f.mark.page,title:kinds[f.kind].title,color:kinds[f.kind].color})):[];
 }
-function seed(kind,now,pot='clay',parent,child=false){
+function seed(kind,now,pot='clay',parent,child=false,weather,site){
   if(!known(kind))throw Error('没有这种种子');
   return {name:kind==='pink'?'小苗':kinds[kind].title,kind,pot,planted:localDateKey(now),watered:null,waters:0,
-    generation:(parent?.generation||0)+1,plantedBy:child?'child':'user',...(parent?{parent:parent.id}:{})};
+    climate:climate.initial(now,weather,site),generation:(parent?.generation||0)+1,plantedBy:child?'child':'user',...(parent?{parent:parent.id}:{})};
 }
 // 留种只存一次母株快照，后续改名、浇水或移动书签不重置这一代。
 function collect(g,p,today){
@@ -53,6 +47,16 @@ function collect(g,p,today){
   g.flowers.unshift({id,kind:typeOf(p),name:p.name,planted:p.planted,bloomed,generation:p.generation||1,
     byChild:p.byChild||0,byUser:p.byUser||0,waters:p.waters,plantedBy:p.plantedBy,parent:p.parent});
   return {...p,bloomed,flowerId:id};
+}
+function settle(state,now){
+  if(!state.plant)return state;
+  let plant=climate.advance(state.plant,now,state.story?.weather);
+  let garden=state.garden;
+  if(plant.faded && !garden?.flowers.some(f=>f.id===plant.flowerId)){
+    garden=structuredClone(garden||empty());
+    plant=collect(garden,plant,localDateKey(now));
+  }
+  return {...state,plant,garden};
 }
 function change(state,action,value,now,stage,child=false){
   const today=localDateKey(now),g=structuredClone(state.garden||empty());
@@ -70,7 +74,7 @@ function change(state,action,value,now,stage,child=false){
     const parent=g.flowers.find(f=>f.id===value?.from);
     if(value?.from && (!parent || parent.used))throw Error('这颗种子已经用过了');
     if(parent)parent.used=true;
-    p=seed(parent?.kind||value?.kind,now,p?.pot,parent,child);
+    p=seed(parent?.kind||value?.kind,now,p?.pot,parent,child,story?.weather,p?.climate?.site);
   } else if(action==='press'){
     const f=g.flowers.find(f=>f.id===value),book=story?.book;
     if(!f || !book?.pages[book.page])throw Error('先选一本共读的书，再夹入压花');
@@ -99,7 +103,7 @@ function arrival(state,now){
   const start=7+(n*13%9);
   if(now.getHours()<start || now.getHours()>=start+4)return;
   const feeder=kit.layout(state.room).some(p=>p.id==='feeder' && p.space!=='store');
-  const chance=3+Number(!!state.plant?.bloomed)+Number(feeder)*2;
+  const chance=3+Number(!!state.plant?.bloomed && !state.plant.faded)+Number(feeder)*2;
   if((n*17+Math.floor(n/7))%7>=chance)return;
   const bird=Math.abs(Math.floor(n/2))%birds.length;
   const number=(g.visits.find(v=>v.bird===bird)?.number||0)+1;
@@ -127,7 +131,7 @@ function offer(store,now){
       fields.visitor='模拟小屋窗边来了'+describe(garden,visit).title+'，第'+visit.number+'次。想观察填 watch'+
         (garden.names[visit.bird]?'':'，想取名就填 name: 后接一至六个汉字')+'，没兴趣留空。';
     }
-    if(garden?.auto && (!plant || (plant.bloomed && Date.parse(localDateKey(now))-Date.parse(plant.bloomed)>=3*86400000))){
+    if(garden?.auto && (!plant || (plant.faded && plant.faded<=localDateKey(now)))){
       const recent=[plant,...garden.flowers.filter(f=>f.id!==plant?.flowerId)].filter(f=>f?.plantedBy==='child').slice(0,4).map(f=>kinds[typeOf(f)].title);
       fields.seed='花盆允许自己播种，想种就填 pink 小粉花 / sun 向日葵 / blue 矢车菊 / snow 白雏菊 的英文键，想保留原样就留空。'+
         (recent.length?'你以前挑过：'+recent.join('、'):'');
@@ -161,4 +165,4 @@ function hint(store,now=new Date(),inspiration=false,speaking=false){
   return '模拟小屋的窗边来客：'+v.day+' '+describe(g,v).title+'第'+v.number+'次来，'+
     (v.observed?(speaking?'我留意过':'你留意过'):'只有来访记录')+'，'+(current(g,now)===v?'还在窗边':'已飞走')+'。';
 }
-module.exports={kinds,typeOf,valid,marks,seed,change,view,arrival,scene,offer,decide,hint};
+module.exports={kinds,typeOf,valid,marks,seed,settle,change,view,arrival,scene,offer,decide,hint};

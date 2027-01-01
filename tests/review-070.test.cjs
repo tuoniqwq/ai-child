@@ -97,9 +97,10 @@ test('房间按本地时段换景，种花、浇水和跨天同步到对话，�
   workshop.tendPlant('rename','保密的花名',now);
   assert.match(read(now),/今天还没浇水/);
   workshop.tendPlant('water',null,now);
-  assert.match(read(now),/发芽了，今天浇过水/);
+  assert.match(read(now),/刚种下，今天浇过水/);
+  assert.match(read(now),/盆土湿度/);
   assert.doesNotMatch(read(now),/保密的花名/);
   assert.match(buildProactivePrompt(store,now,[]),/今天浇过水/);
-  assert.match(read(new Date(2026,5,2,0,1)),/小鸟睡着了。小花盆发芽了，今天还没浇水/);
+  assert.match(read(new Date(2026,5,2,0,1)),/小鸟睡着了。小花盆刚种下，今天还没浇水/);
   assert.match(localRoomAnswer('你能看看小屋吗？',store.workshopRoom,store.workshopPlant),/窗台的小鸟/);
 });

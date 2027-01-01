@@ -12,31 +12,33 @@ function fixture(previous={}) {
   const home=new Workshop(store);
   return {home,store,reopen:()=>new Workshop(store)};
 }
-test('旧花盆保持十天花期，留种去重，下一代独立计时，重开后仍能找到母株',()=>{
+test('旧花盆继承花苞进度，留种去重，下一代独立计时，重开后仍能找到母株',()=>{
   const old={name:'一朵花',planted:'2026-05-01',waters:0,watered:null,pot:'blue'};
   const {home,reopen}=fixture({plant:old});
   assert.deepEqual(home.state.plant,old);
   assert.equal(home.getPlant(day(10)).stage,3);
   assert.throws(()=>home.tendPlant('collect',null,day(10)),/开花/);
-  home.tendPlant('water',null,day(10));
-  home.tendPlant('collect',null,day(10));
-  home.tendPlant('collect',null,day(10));
+  assert.equal(home.tendPlant('water',null,day(10)).stage,3);
+  home.tendPlant('collect',null,day(12));
+  home.tendPlant('collect',null,day(12));
   const {flowers}=home.state.garden;
   assert.equal(flowers.length,1);
   assert.equal(flowers[0].byUser,1);
-  home.tendPlant('sow',{from:flowers[0].id,current:flowers[0].id},day(11));
+  home.tendPlant('sow',{from:flowers[0].id,current:flowers[0].id},day(13));
   const next=reopen();
-  assert.equal(next.getPlant(day(11)).stage,0);
+  assert.equal(next.getPlant(day(13)).stage,0);
   assert.equal(next.state.plant.generation,2);
   assert.equal(next.state.plant.pot,'blue');
   assert.equal(next.state.garden.flowers[0].name,old.name);
   assert.equal(next.state.garden.flowers[0].used,true);
-  assert.throws(()=>next.tendPlant('sow',{kind:'sun'},day(11)));
+  assert.throws(()=>next.tendPlant('sow',{kind:'sun'},day(13)));
   assert.ok(validWorkshop(next.state));
 });
 test('共读压花绑定书和页，摆花独立于家具，失败不写内存',()=>{
   const {home,store}=fixture();
-  home.tendPlant('plant','sun',day(1));
+  home.tendPlant('plant','pink',day(1));
+  home.setAutoWater(true);
+  for(let d=1;d<=16;d++)home.careForPlant(day(d));
   home.tendPlant('collect',null,day(16));
   const {id}=home.state.garden.flowers[0];
   home.state.story={book:{name:'同名书',pages:['正文','续页'],page:1,notes:{}}};
@@ -118,14 +120,17 @@ test('换种前先留母株，手动抢先种下、过早的选择或未授权�
   const choice=garden.offer(store,day(1));
   home.tendPlant('plant','blue',day(1));
   home.acceptGarden(choice,{seed:'sun'},day(1));
-  assert.equal(home.getPlant(day(9)).stage,4);
-  home.careForPlant(day(9));
-  assert.equal(garden.offer(store,day(11)).fields.seed,undefined);
-  const allowed=garden.offer(store,day(12));
-  home.acceptGarden(allowed,{seed:'__proto__'},day(12));
-  home.acceptGarden(allowed,{seed:'sun'},day(12,21));
+  home.setAutoWater(true);
+  for(let d=1;d<=28;d++){
+    home.careForPlant(day(d));
+    if(!home.state.plant.faded)assert.equal(garden.offer(store,day(d)).fields.seed,undefined);
+  }
+  assert.ok(home.state.plant.faded);
+  const allowed=garden.offer(store,day(29));
+  home.acceptGarden(allowed,{seed:'__proto__'},day(29));
+  home.acceptGarden(allowed,{seed:'sun'},day(29,21));
   assert.equal(home.state.plant.kind,'blue');
-  home.acceptGarden(allowed,{seed:'snow'},day(12));
+  home.acceptGarden(allowed,{seed:'snow'},day(29));
   assert.equal(home.state.plant.kind,'snow');
   assert.equal(home.state.garden.flowers[0].kind,'blue');
   assert.ok(validWorkshop(home.state));

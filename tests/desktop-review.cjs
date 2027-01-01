@@ -757,6 +757,10 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await wait(()=>js("$('house-panel').textContent.includes('小鸟')"));
     await click('#home-plant');
     await wait(()=>js("$('plant-status').textContent.includes('旧花') && $('plant-water').disabled"));
+    assert.ok(await js("$('plant-sky').textContent.includes('模拟') && $('plant-soil').value>0 && $('plant-advice').textContent.length>5"));
+    await js("$('plant-site').value='yard';$('plant-site').dispatchEvent(new Event('change'));true");
+    await wait(()=>js("$('plant-advice').textContent.includes('小院可以接雨水')"));
+    assert.equal(read('workshop.json').plant.climate.site,'yard');
     await click('#plant-collect');
     await wait(()=>js("$('flower-album').textContent.includes('旧花')"));
     await click('#flower-album button:nth-child(2)');
@@ -3279,7 +3283,8 @@ server.listen(0,'127.0.0.1',async()=>{try {
   await wait(()=>read('workshop.json').plant.pot==='blue');
   await js("document.getElementById('plant-water').click();true");
   await wait(()=>js("document.getElementById('plant-water').disabled"));
-  assert.match(await js("document.getElementById('plant-status').textContent"),/三花小苗.*发芽了/);
+  assert.match(await js("document.getElementById('plant-status').textContent"),/三花小苗.*刚种下/);
+  assert.equal(await js("$('plant-growth').value"),0);
   assert.equal(read('workshop.json').plant.waters,1);
   await sleep(220);
   fs.writeFileSync(path.join(base,'小花盆.png'),(await w.webContents.capturePage()).toPNG());

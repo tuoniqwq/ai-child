@@ -291,12 +291,14 @@
     const now = new Date();
     roomTimer = setTimeout(refreshRoomScene, 60000 - (now.getSeconds()*1000 + now.getMilliseconds()));
     house.draw(now);
-    // 午夜只重读花盆，不重新进入房间，也不让异步读取打断下一次整分刷新。
+    // 整点只重读花盆，不重新进入房间，也不打断下一次整分刷新。
     const snapshot=confirmedRoom;
-    if(snapshot.plantStage!=null && snapshot.gardenDay!==now.toDateString()){
+    const hour=Math.floor(+now/3600000);
+    if(snapshot.plantStage!=null && snapshot.gardenHour!==hour){
       api.plant().then(plant=>{
         if(snapshot!==confirmedRoom || !visible() || activeTab!=='home' || document.hidden)return;
-        snapshot.gardenDay=now.toDateString();
+        snapshot.gardenHour=hour;
+        snapshot.botany=plant;
         snapshot.plantStage=plant?.stage;snapshot.flowerColor=plant?.color;snapshot.watered=plant?.wateredToday;
         house.draw(new Date());
       }).catch(()=>{ /* 下一分钟重试，保留上次确认的花盆。 */ });
@@ -361,7 +363,7 @@
     try {
       const result = await task;
       confirmedRoom = result;
-      result.gardenDay=new Date().toDateString();
+      result.gardenHour=Math.floor(+new Date()/3600000);
       for(const key of ['frame','recentArt']) {
         if(!result[key]) continue;
         window.child.readImage(result[key],{thumb:true}).then(async pic=>{
@@ -404,13 +406,18 @@
     square('#171b29',17,63,38,3);
     square(pot,24,51,24,12);
     square(rim,22,48,28,5);
-    square('#6c4948',25,49,22,2);
+    square(plant?.moisture<24?'#bd8860':plant?.moisture>65?'#442e38':'#6c4948',25,49,22,2);
     if (plant && plant.stage > 0) {
+      const droop=plant.wilted || plant.faded;
       const tip = 48 - plant.stage * 8;
-      square('#68ab77',35,tip,3,48-tip);
+      square(plant.faded?'#b79661':'#68ab77',35,tip,3,48-tip);
       for (let i=0; i<plant.stage; i++) {
         const y = 43 - i*7;
-        if (i%2 === 0) {
+        if(droop){
+          const x=i%2?38:29;
+          square(plant.faded?'#bb945d':'#85a868',x,y,6,3);
+          square(plant.faded?'#a97950':'#71945e',i%2?42:27,y+2,4,5);
+        }else if (i%2 === 0) {
           square('#74b97e',26-i,y-3,9+i,4);
           square('#9dce8c',28-i,y-4,5,1);
         } else {
@@ -418,11 +425,20 @@
           square('#a8d89a',42,y-5,4,1);
         }
       }
-      if (plant.stage === 4) {
+      if(plant.faded){
+        square('#946344',31,13,11,7);square('#d7ab64',33,11,7,6);
+        for(const x of [32,36,40])square('#724334',x,15,2,3);
+        square(plant.color,24,45,5,2);square(plant.color,44,44,3,3);
+      }else if(plant.stage===3){
+        square('#9bca76',32,tip-3,9,6);square(plant.color,34,tip-6,5,6);
+      }else if (plant.stage === 4) {
+        pen.save();
+        if(droop)pen.translate(4,4);
         square(plant.color,29,13,15,7);
         square(plant.color,33,9,7,14);
         if(plant.kind==='sun'||plant.kind==='snow')for(const x of [30,39])for(const y of [10,18])square(plant.color,x,y,4,4);
         square(plant.kind==='sun'?'#994f35':'#f2cc89',34,14,5,5);
+        pen.restore();
       }
     } else if (plant) {
       square('#c7a073',34,45,4,3);
@@ -434,24 +450,33 @@
     $('plant-seed').textContent=plant?'换种一盆':'种下一盆';
     const pick=$('plant-kind');
     if(!pick.options.length)for(const [kind,s] of Object.entries(garden.kinds))
-      pick.add(new Option(s.title+' · '+s.days+' 天，浇水最多提前 '+s.bonus+' 天',kind));
+      pick.add(new Option(s.title+' · '+s.tip,kind));
     $('plant-collect').classList.toggle('hidden',plant?.stage!==4 || ready);
     $('plant-auto').checked=garden.auto;
-    $('garden-help').textContent='不浇也会开，不会枯萎。开启后，空盆或开花满三天，它可以在独处时挑新种子，也可以不换。换种前会自动留种。'+
+    $('garden-help').textContent='生长按小屋模拟的四季、光照和水分变化，适宜时约 1～3 周开花。缺水能恢复，花谢自动留种。开启后，空盆或花谢时它可以在独处时自己挑种子，也可以不换。'+
       (enabled?'':'目前小屋自主活动已关闭。');
     renderFlowers(garden,ready);
     $('plant-controls').classList.toggle('hidden',!plant);
-    $('plant-status').textContent=plant ? `${plant.name} · 第 ${plant.days+1} 天 · ${plant.label}` : '种一盆小苗，日子到了会长出新叶。';
+    $('plant-status').textContent=plant ? `${plant.name} · 第 ${plant.days+1} 天 · ${plant.label}` : '种一盆小苗，光照、水分和温度都会影响长势。';
     if (!plant) return;
     $('plant-status').textContent+=' · '+plant.species+' 第 '+(plant.generation||1)+' 代'+
-      (plant.plantedBy==='child'?' · 它挑的':'')+(plant.remaining?' · 约 '+plant.remaining+' 天开花':'');
+      (plant.plantedBy==='child'?' · 它挑的':'');
+    $('plant-site').value=plant.site;
+    $('plant-sky').textContent='模拟'+plant.sky+' · '+plant.temperature+'℃ · 光照'+plant.light;
+    $('plant-soil').value=plant.moisture;
+    $('plant-moisture').textContent=plant.moisture+'%';
+    $('plant-phase').textContent=plant.stage===4?'花期':'生长';
+    $('plant-growth').value=plant.stage===4?Math.round(100*plant.flowerDays/garden.kinds[plant.kind].bloom):plant.progress;
+    $('plant-percent').textContent=plant.faded?(ready?'已留种':'待留种'):plant.stage===4?'余约 '+plant.flowerDays+' 天':plant.progress+'%';
+    $('plant-advice').textContent=plant.condition+' · '+plant.advice+' '+garden.kinds[plant.kind].tip+'。'+
+      (plant.site==='yard'?'小院可以接雨水。':'这里能避雨。');
     const name = $('plant-name');
     // 换盆、浇水和定时刷新不能覆盖未提交的名字。改名返回时也保留后来输入的新草稿。
     if (name.value === name.defaultValue || name.value === submittedName) name.value = plant.name;
     name.defaultValue = plant.name;
     $('plant-pot').value = plant.pot;
-    $('plant-water').disabled = plant.wateredToday;
-    $('plant-water').textContent = plant.wateredToday ? (plant.wateredBy==='child'?'它今天浇过了':'今天已浇水') : '浇水';
+    $('plant-water').disabled = !plant.canWater;
+    $('plant-water').textContent = plant.faded?'花期已过':plant.wateredToday ? (plant.wateredBy==='child'?'它今天浇过了':'今天已浇水') : plant.canWater?'浇水':'暂停浇水';
   }
 
   function renderFlowers(garden,ready){
@@ -496,12 +521,13 @@
       const plant=await api.plant(true);
       if (turn !== revision || !visible()) return;
       renderPlant(plant,action === 'rename' ? value : undefined);
-      tell({plant:'种好了。',water:'浇好水了。',pot:'换好花盆了。',rename:'名字已保存。',sow:'新种子入土了。',
+      tell({plant:'种好了。',water:'浇好水了。',pot:'换好花盆了。',site:'花盆搬好了。',rename:'名字已保存。',sow:'新种子入土了。',
         press:'压花已夹进共读书里。',display:'花的位置已保存。',collect:'这朵花和种子都收好了。',autoGrow:'自主播种设置已保存。'}[action]);
     } catch (e) {
       if(currentTab(turn,'plant')){
         tell(friendlyError(e));
         if(action==='autoGrow')$('plant-auto').checked=!value;
+        if(action==='site' && activePlant)$('plant-site').value=activePlant.site;
       }
     } finally {tending--;$('plant-auto').disabled=tending>0;}
   }
@@ -510,6 +536,7 @@
   $('plant-auto').onchange=e=>tend('autoGrow',e.target.checked);
   $('plant-collect').onclick=()=>tend('collect');
   $('plant-water').addEventListener('click', () => tend('water'));
+  $('plant-site').onchange=e=>tend('site',e.target.value);
   $('plant-pot').addEventListener('change', e => tend('pot',e.target.value));
   $('plant-name-form').addEventListener('submit',e=>{e.preventDefault();tend('rename',$('plant-name').value);});
   setInterval(async()=>{

@@ -204,6 +204,8 @@ function propose(store,p,source,route,now=new Date()) {
       const plant=store.workshopPlant;
       if(!plant) return {reply:'小花盆还没种下小苗。'};
       if(plant.watered===localDateKey(now)) return {reply:'今天已经浇过水了，不用再浇。'};
+      const status=require('./plant-climate').view(plant,now,store.story?.weather);
+      if(!status.canWater)return {reply:status.faded || status.clockBack?status.advice:'小花盆的土还很湿，先不用浇。'};
       return {confirm:'现在给小屋的小花盆浇一次水',plant,day:localDateKey(now)};
     }
     case 'buy': case 'move': case 'walk': {

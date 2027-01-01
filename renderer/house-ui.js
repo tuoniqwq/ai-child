@@ -37,7 +37,7 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active,water}) {
       if(data.plantStage==null)return show('plant');
       const previous=space;
       if(!await water() || !available() || space!==previous)return;
-      travel('balcony');
+      travel(data.botany?.site||'balcony');
     }
     const from=location();
     resetPreview();
@@ -125,11 +125,12 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active,water}) {
       $('home-bird').textContent='窗边来客';$('home-bird').classList.remove('arrived');
       if(tab==='一起' && selected==='bird')renderPanel();
     }
-    $('home-plant').textContent=data.plantStage===4?'小花盆 · 已开花':'小花盆';
-    $('pixel-water').lastChild.textContent=data.watered?'已浇':'浇花';
-    $('pixel-water').disabled=!!data.watered;
+    const p=data.botany;
+    $('home-plant').textContent='小花盆'+(p?' · '+(p.faded?'花期已过':p.wilted?'缺水':data.plantStage===4?'已开花':p.condition):'');
+    $('pixel-water').lastChild.textContent=p?.faded?'花谢':data.watered?'已浇':'浇花';
+    $('pixel-water').disabled=!!p && !p.canWater;
     drawRoom(here(),now,data.weather,data.art,{space,decor:h.decor,book:h.book,shelfSpace:visibleShelf(list),canvasArt:data.canvasArt,
-      uses:h.uses,plantStage:data.plantStage,flowerColor:data.flowerColor,garden:data.garden,bookPage:data.bookPage,blocks:h.blocks,draft:window.currentSketch?.(),pending:data.pendingArt});
+      uses:h.uses,plantStage:data.plantStage,botany:p,flowerColor:data.flowerColor,garden:data.garden,bookPage:data.bookPage,blocks:h.blocks,draft:window.currentSketch?.(),pending:data.pendingArt});
     const season=['冬','春','夏','秋'][Math.floor(((now.getMonth()+1)%12)/3)];
     const skyName={clear:'晴',rain:'雨',snow:'雪'}[roomWeather(now,data.weather)];
     $('house-caption').textContent=season+' · '+scene.title+' · 模拟'+skyName+'　'+(data.newLetters?'有 '+data.newLetters+' 封信可拆':'点家具互动，拖动可搬家');
@@ -269,7 +270,7 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active,water}) {
     const fixture=houseArt.fixture(space);
     hotspot({...fixture,id:'fixture'},()=>interact(fixture.use));
     hotspot({id:'window',name:'看看窗外',x:96,y:54,w:57,h:40},()=>interact('sky'));
-    if(['yard','balcony'].includes(space))hotspot({id:'garden',name:'照顾花盆',x:96,y:68,w:18,h:28},()=>show('plant'));
+    if(space===data.botany?.site)hotspot({id:'garden',name:'照顾花盆',x:96,y:space==='study'?54:68,w:18,h:28},()=>show('plant'));
     const bird=data.garden?.visitor;
     $('home-bird').textContent=bird?'来客 · '+bird.title:'窗边来客';
     $('home-bird').classList.toggle('arrived',!!bird);

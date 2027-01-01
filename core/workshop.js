@@ -12,6 +12,7 @@ const agency=require('./agency');
 const {enabled}=require('./comfort');
 const plans=require('./plan-state');
 const garden=require('./garden');
+const climate=require('./plant-climate');
 
 const WORKSHOP_FILE = 'workshop.json';
 const POTS = ['clay','green','blue'];
@@ -30,7 +31,14 @@ function workshopDefaults() {
 function validPlant(plant) {
   return plant === null || !!(plant && typeof plant.name === 'string' && POTS.includes(plant.pot) &&
     validCalendarDay(plant.planted) && (plant.watered === null || validCalendarDay(plant.watered)) &&
-    Number.isSafeInteger(plant.waters) && plant.waters >= 0);
+    Number.isSafeInteger(plant.waters) && plant.waters >= 0 && climate.valid(plant.climate) &&
+    (plant.faded===undefined || validCalendarDay(plant.faded)));
+}
+function recoverPlant(plant){
+  if(validPlant(plant))return plant;
+  if(!plant || typeof plant!=='object')return null;
+  const {climate:damaged,faded,...old}=plant;
+  return validPlant(old)?old:null;
 }
 const validWish = w => w && ['id','subject','quote','time'].every(k => typeof w[k] === 'string' && w[k]) &&
   states.includes(w.status) && (w.status !== 'finished' || validDrawing(w.image));
@@ -66,7 +74,7 @@ function loadWorkshop(store) {
   const repaired = { ...source, autoWater:source.autoWater===true,
     garden:garden.valid(source.garden)?source.garden:undefined,
     story:require('./story').recover(source.story),
-    plant: validPlant(source.plant) ? source.plant : null, room:recoverRoom(source.room),
+    plant: recoverPlant(source.plant), room:recoverRoom(source.room),
     wishes:recoverList(source.wishes, validWish, 'id'), editions:recoverList(source.editions, validEdition, 'image'),
     topics:recoverList(source.topics, validTopic, 'id').slice(0,50)
   };
@@ -383,7 +391,18 @@ class Workshop {
   }
 
   getPlant(now = new Date()) {
-    return plantView(this.state.plant,now);
+    return plantView(this.state.plant,now,this.state.story?.weather);
+  }
+
+  // 生长不依赖模型或自主开关。每日本地存一次，开花和自然留种时立即保存。
+  growPlant(now=new Date()){
+    const p=this.state.plant;
+    if(!p || p.faded || this.store.locked || p.planted>localDateKey(now) ||
+      p.watered>localDateKey(now) || (p.climate && p.climate.at>=climate.hour(now)))return false;
+    const next=garden.settle(this.state,now);
+    if(p.climate && p.climate.at+24>climate.hour(now) && p.bloomed===next.plant.bloomed && !next.plant.faded)return false;
+    this.commit(next);
+    return true;
   }
 
   acceptGarden(offer,result,now) {
@@ -407,38 +426,43 @@ class Workshop {
 
   // 与手动浇水共用按日去重。不开机的日子不补浇，不为浏览相册改变植物。
   careForPlant(now=new Date()) {
-    const plant=this.state.plant;
-    if(!plant || this.store.locked) return false;
-    const today=localDateKey(now);
+    if(!this.state.plant || this.store.locked)return false;
+    const view=this.getPlant(now);
     if(this.state.autoWater===true && now.getHours()>=7 && now.getHours()<21 &&
-        plant.planted<=today && (!plant.watered || plant.watered<today)) {
+        view.canWater && view.needsWater && !view.drinkingRain && view.temperature>3) {
       this.tendPlant('water',null,now,true);
       return true;
     }
-    if(!plant.bloomed && plantView(plant,now).stage===4)
-      this.commit({...this.state,plant:{...plant,bloomed:today}});
+    this.growPlant(now);
     return false;
   }
 
   tendPlant(action, value, now = new Date(), automatic=false) {
     const today = localDateKey(now);
-    let plant = this.state.plant;
+    const view=this.getPlant(now);
+    if(view?.clockBack && ['site','water','collect','sow'].includes(action))throw Error('电脑时间早于花盆记录，请核对时间');
+    const state=garden.settle(this.state,now);
+    let plant = state.plant;
     if (action === 'plant') {
-      plant ||= garden.seed(value??'pink',now);
+      plant ||= garden.seed(value??'pink',now,'clay',null,false,state.story?.weather);
     } else if(['collect','autoGrow','sow','press','display'].includes(action)){
-      this.commit(garden.change(this.state,action,value,now,this.getPlant(now)?.stage));
+      this.commit(garden.change(state,action,value,now,view?.stage));
       return this.getPlant(now);
     } else {
       if (!plant) throw new Error('先种下一盆植物');
       plant = { ...plant };
       if (action === 'water') {
         if (plant.watered === today) return this.getPlant(now);
-        if (plant.planted>today || plant.watered && plant.watered > today) throw new Error('电脑时间早于种植或上次浇水，请核对日期');
+        if(plant.faded)throw Error('花期已经结束，可以种下一代。');
+        if(!view.canWater)throw Error('盆土已经很湿了，先让它排水。');
+        plant.climate.soil=Math.min(100,plant.climate.soil+40);
         plant.watered = today;
         plant.wateredBy=automatic?'child':'user';
         const who=automatic?'byChild':'byUser';
         plant[who]=(plant[who]||0)+1;
         plant.waters++;
+      } else if(action==='site' && climate.isSite(value)){
+        plant.climate.site=value;
       } else if (action === 'rename') {
         const name = typeof value === 'string' && value.trim().slice(0,18);
         if (!name) throw new Error('请填一个名字');
@@ -447,8 +471,7 @@ class Workshop {
         plant.pot = value;
       } else throw new Error('无法执行这项花盆操作');
     }
-    if (!plant.bloomed && plantView(plant,now).stage===4) plant={...plant,bloomed:today};
-    let next={...this.state,plant};
+    let next={...state,plant};
     if(action==='water' && plant.flowerId && next.garden){
       const flowers=next.garden.flowers.map(f=>f.id===plant.flowerId?
         {...f,waters:plant.waters,byUser:plant.byUser||0,byChild:plant.byChild||0}:f);

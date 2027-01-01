@@ -155,27 +155,14 @@ function isRoomTopic(text) {
 // 普通叙述里的窗台、书架等可能就在对方身边，不能据此把小屋场景当成聊天事实。
 function needsRoomScene(text='') {
   if(realRoom(text)) return false;
+  if(/你(?:自己)?(?:种|养)的(?:那盆|那株|那朵)?(?:小?花|向日葵|矢车菊|白雏菊)|你(?:的|那盆|那株)(?:小?花|向日葵|矢车菊|白雏菊)(?:开|长|谢|缺|蔫|还|怎么|现在|需要)/u.test(text))return true;
   if(/(?:你(?:那边|那儿|那|的|自己)?|小屋|房间).{0,6}(?:窗台|窗外|天气|墙上|花盆|书架)|你(?:现在|刚才)?在(?:干嘛|做什么)/u.test(text)) return true;
   if(/(?:我家(?:里|的)?|我的|我这边|现实中).{0,10}(?:窗台|窗外|天气|墙上|花盆|书架|家具)/u.test(text)) return false;
   if(/窗边来客|窗台(?:上)?的?小鸟|浇水|挂画|零钱|买了什么|在干嘛|在做什么/u.test(text)) return true;
   return /(?:屋里|房间|家具|墙上|花盆|窗台|窗外|布置|书架|天气).{0,20}(?:什么|怎么|在哪|多少|几|哪[些个里]|有没|吗|呢|[?？])/u.test(text);
 }
 
-const STAGES = ['刚种下','发芽了','长出小叶','枝叶茂盛','开花了'];
-function calendarDay(day) {
-  return Date.parse(day + 'T00:00:00Z') / 86400000;
-}
-
-function plantView(plant, now) {
-  if (!plant) return null;
-  const today = localDateKey(now);
-  const days = Math.max(0, calendarDay(today) - calendarDay(plant.planted));
-  const garden=require('./garden'),kind=garden.typeOf(plant),species=garden.kinds[kind];
-  const growth = days + Math.min(plant.waters,species.bonus);
-  const stage = [1,3,6,species.days].filter(limit => growth >= limit).length;
-  return { ...plant,kind,days,stage,label:STAGES[stage],wateredToday:plant.watered===today,
-    color:species.color,species:species.title,remaining:Math.max(0,species.days-growth) };
-}
+const plantView=require('./plant-climate').view;
 
 function roomScene(now, plant, speaking=false) {
   const {label,night}=roomTime(now);
@@ -183,7 +170,7 @@ function roomScene(now, plant, speaking=false) {
   const pot=view ? '小花盆'+view.label+'，今天'+(view.wateredToday?'浇过水':'还没浇水')+'。'+
     (view.wateredToday && view.wateredBy==='child'?(speaking?'是我浇的。':'是你在小屋浇的。'):'') : '小花盆还没种。';
   return '挂钟跟着电脑时间走，窗外是'+label+'，窗台的小鸟'+(night?'睡着了':'醒着')+'。'+pot+
-    (view && plant.kind?'种的是'+view.species+'，第'+(plant.generation||1)+'代。':'');
+    (view?'种的是'+view.species+'，第'+(plant.generation||1)+'代。'+view.place+'，模拟'+view.temperature+'℃，盆土湿度'+view.moisture+'%，'+view.condition+'。':'');
 }
 
 function notebookLocation(room) {

@@ -75,4 +75,12 @@
 #flower-album article {display:grid;gap:6px;padding:11px;border:1px solid #474961;border-radius:9px;background:#262839}
 #flower-album strong {font-size:14px;overflow-wrap:anywhere}
 #flower-album .mini {font-size:12px}
+.plant-weather {display:grid;gap:6px;border:1px solid #41445b;background:#232638;border-radius:10px;padding:10px 12px;font-size:12px}
+#plant-site {padding:4px;background:#191c2b;border:1px solid #535972;border-radius:6px;color:#ffdb9d}
+#plant-sky {color:#d7dbee}
+.plant-gauge {display:grid;grid-template-columns:62px minmax(40px,1fr) 62px;align-items:center;gap:8px}
+.plant-gauge :last-child {text-align:right}
+.plant-gauge meter,.plant-gauge progress {width:100%;height:12px;accent-color:#86cba5}
+#plant-advice {color:#f4d499;line-height:1.55;margin:0}
+#room-plant #plant-canvas {width:min(146px,50vw)}
 @media(max-width:390px){#pixel-actions{gap:2px}#pixel-actions button{font-size:11px}}
