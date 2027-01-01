@@ -13,7 +13,7 @@ const {relatedInterest}=require('../core/life');
 const { looksLikeReminder } = require('../core/reminders');
 const {turnKind,turnNotes,needsHistory}=require('../core/dialogue');
 
-function createChatRequest({ store, recipients, notifyNote, getWin }) {
+function createChatRequest({ store, brain, recipients, notifyNote, getWin }) {
   const { imageCfg, fileRoute, currentVisionRoute, visionScope, retryScope, visionTarget } = recipients;
 
   // 这一轮发出去多少：只算数、只打日志，不动 messages
@@ -75,7 +75,8 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
       vision:!!(decoded || artworkData), clean:turn.clean });
     turn.historyLimit=hasAttachment || withImage || turn.artwork || drawn || turn.listening || turn.discussion ||
       turn.plan || webSections.length || needsHistory(clean) ? 40 : 16;
-    let {messages} = store._chatWindow(system,now,turn.userItem,turn.historyLimit);
+    turn.historyProvider=target?.providerId || (hasAttachment ? store.settings.active : brain?.firstAvailable('chat'));
+    let {messages} = store._chatWindow(system,now,turn.userItem,turn.historyLimit,turn.historyProvider);
     if (hasAttachment) {
       const offset = messages.at(-1).content.length - textForHistory.length;
       Object.assign(options,{providerId:store.settings.active,onlyPreferred:true,
@@ -125,7 +126,7 @@ function createChatRequest({ store, recipients, notifyNote, getWin }) {
         now, basic:true, requestOptions:enhanced, turnCache:turn.promptCache, previousInteraction:turn.previousInteraction,
         web:webSections, life:notes, question:turn.capabilityQuestion, clean:turn.clean
       });
-      return view._chatWindow(system,now,turn.userItem,turn.historyLimit);
+      return view._chatWindow(system,now,turn.userItem,turn.historyLimit,turn.historyProvider);
     };
     let window = build();
     if(recall && !turn.decision?.local && turn.clean.length>1) {

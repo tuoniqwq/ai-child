@@ -148,3 +148,68 @@ test('主动消息在生成中遇到新提问，即使提问还未落盘也不�
   assert.equal(busy,true);
   assert.deepEqual(sent,[]);
 });
+
+test('输出见底且无正文时，流式和整包都只请求一次，不换服务商',async t=>{
+  const {s}=fixture(t),brain=new Brain(s),usage=[];
+  s.settings.providers.push({...s.settings.providers[0],id:'other'});
+  brain.onUsage=u=>usage.push(u);
+  const messages=[{role:'system',content:'背景'},...Array.from({length:31},(_,i)=>({role:i%2?'assistant':'user',content:String(i)}))];
+  for(const stream of [true,false]){
+    let calls=0;
+    const body={choices:[{finish_reason:'length',message:{content:''}}],usage:{total_tokens:72}};
+    const mock=t.mock.method(global,'fetch',async()=>{
+      calls++;
+      return stream?new Response('data: '+JSON.stringify(body)+'\n\ndata: [DONE]\n'):Response.json(body);
+    });
+    await assert.rejects(brain.chatStream(messages,null,assert.fail,{task:'chat'}),/上限/);
+    assert.equal(calls,1);
+    mock.mock.restore();
+  }
+  assert.deepEqual(usage.map(u=>u.unclassified),[72,72]);
+});
+
+test('流式分段不能延长硬截止时间，已收到的用量即使断线也只结算一次',async t=>{
+  const {s}=fixture(t),brain=new Brain(s),usage=[];
+  brain.onUsage=u=>usage.push(u);
+  const first='data: '+JSON.stringify({choices:[{delta:{content:'等'}}],usage:{total_tokens:42}})+'\n\n';
+  const ctrl=new AbortController(),timeout=setTimeout(()=>ctrl.abort(),1000);
+  t.mock.method(global,'fetch',async()=>new Response(new ReadableStream({
+    start(c){c.enqueue(new TextEncoder().encode(first));}
+  })));
+  try{
+    await assert.rejects(brain.chatStream([row('user','试试')],null,()=>{},{task:'chat',deadline:Date.now()+80,signal:ctrl.signal}));
+    assert.equal(ctrl.signal.aborted,false);
+    assert.deepEqual(usage.map(u=>u.unclassified),[42]);
+  }finally{clearTimeout(timeout);}
+});
+
+test('损坏的尾包不丢已知用量，未回报时只记一次未知',async t=>{
+  const {s}=fixture(t),brain=new Brain(s),usage=[];
+  brain.onUsage=u=>usage.push(u);
+  for(const stats of [{prompt_tokens:20,completion_tokens:30},undefined]){
+    const first={choices:[{delta:{content:'前文'}}],usage:stats};
+    const mock=t.mock.method(global,'fetch',async()=>new Response('data: '+JSON.stringify(first)+'\n\ndata: {broken\n'));
+    await assert.rejects(brain.chatStream([row('user','试试')],null,()=>{},{task:'chat'}),/损坏/);
+    mock.mock.restore();
+  }
+  assert.deepEqual(usage.map(u=>[u.prompt,u.completion,u.unknown]),[[20,30,false],[0,0,true]]);
+  const [health]=brain.health.snapshot();
+  assert.deepEqual([health.count,health.tokens,health.unknown],[2,50,1]);
+});
+
+test('有结束原因但没有 DONE 的长连接仍交付正文，并接收尾部用量',async t=>{
+  const {s}=fixture(t),brain=new Brain(s),usage=[];
+  brain.onUsage=u=>usage.push(u);
+  const timer=new AbortController(),timeout=setTimeout(()=>timer.abort(),4000);
+  t.mock.method(global,'fetch',async()=>new Response(new ReadableStream({
+    start(c){
+      c.enqueue(new TextEncoder().encode(event({delta:{content:'收到啦'},finish_reason:'stop'})));
+      c.enqueue(new TextEncoder().encode('data: {"choices":[],"usage":{"total_tokens":35}}\n\n'));
+    }
+  })));
+  try{
+    const result=await brain.chatStream([row('user','试试')],null,()=>{},{task:'chat',signal:timer.signal});
+    assert.equal(result.reply,'收到啦');
+    assert.deepEqual(usage.map(u=>u.unclassified),[35]);
+  }finally{clearTimeout(timeout);}
+});

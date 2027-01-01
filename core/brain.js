@@ -168,6 +168,11 @@ class Brain {
     return orderFor(this.store.settings,task);
   }
 
+  firstAvailable(task) {
+    const usable=id=>this.isUsable(id);
+    return this.health.available(this._candidateOrder(task),usable).find(usable);
+  }
+
   // 请求头：有钥匙就带上，本机模型没钥匙就不带
   static _headers(key) {
     const h = { 'Content-Type': 'application/json' };
@@ -224,7 +229,7 @@ class Brain {
   }
 
   // 非流式：解析 JSON
-  async _readJson(resp,signal) {
+  async _readJson(resp,signal,reportUsage) {
     const text = await readResponseText(resp,MAX_RESPONSE_BYTES,false,signal);
     let data;
     try {
@@ -232,6 +237,7 @@ class Brain {
     } catch (e) {
       throw new Error('对方回的不是 JSON（可能不是 OpenAI 兼容接口）');
     }
+    reportUsage?.(data?.usage);
     checkFinish(data?.choices?.[0]);
     if (data?.error) throw new Error('服务商报告回复失败，未收到完整内容');
     const content = data?.choices?.[0]?.message?.content;
@@ -239,7 +245,7 @@ class Brain {
   }
 
   // 流式：边读边拼，返回 { reply, usage }；不认流式的服务商会把整段 JSON 塞回来，这里也兜住
-  async _readStream(resp, onDelta, renewTimeout, key, inlineExpression=false, signal) {
+  async _readStream(resp, onDelta, renewTimeout, key, inlineExpression=false, signal, reportUsage) {
     const reader = resp.body.getReader();
     const {cancel,release}=watchReader(reader,signal);
     const decoder = new TextDecoder();
@@ -248,6 +254,7 @@ class Brain {
     const rawParts = []; // 兼容直接返回一段 JSON 的服务商
     let sawSSE = false;  // 是否出现过 data: 行
     let outputLimit = false;
+    let finishTimer;
     let sawFinish = false; // 是否收到 finish_reason（有的服务商不发 [DONE]）
     let selectedIndex;
     let usage = null;    // 有些服务商把 usage 放在最后一个 data 里
@@ -290,15 +297,19 @@ class Brain {
           const choices = Array.isArray(j.choices) ? j.choices : [];
           if (selectedIndex===undefined && choices.length) selectedIndex=choices[0]?.index ?? 0;
           const choice = choices.find(c=>c && (c.index==null || String(c.index)===String(selectedIndex)));
+          if (j.usage) { usage=j.usage; reportUsage?.(usage); }
           if (j.error || choice?.finish_reason === 'error') {
             cancel();
             throw new Error('服务商中断了回复：' + briefServiceError(String(j.error?.message || j.error?.code || '流式请求失败'), key, 180));
           }
           try { checkFinish(choice); }
           catch (err) { cancel(); throw err; }
-          if (j.usage) usage = j.usage;
           if (choice?.finish_reason === 'length') outputLimit = true;
-          if (choice && choice.finish_reason && choice.finish_reason !== 'error') sawFinish = true;
+          if (choice?.finish_reason && !sawFinish) {
+            sawFinish=true;
+            // 有些接口只给结束原因，随后补用量，连接却一直不关。
+            finishTimer=setTimeout(cancel,1500);
+          }
           let delta = choice?.delta?.content || choice?.message?.content;
           // 兼容先传增量、结束事件再附完整正文的接口。普通增量里的叠词原样保留。
           if (choice?.finish_reason && !choice.delta?.content && typeof delta==='string' && replyParts.length) {
@@ -313,25 +324,27 @@ class Brain {
         if (start < text.length) tail.push(text.slice(start));
         if (done) break;
       }
-    } finally { release(); }
+    } finally { clearTimeout(finishTimer); release(); }
     const reply = replyParts.join('').trim();
     if (!reply) {
       const raw = sawSSE ? '' : rawParts.join('').trim();
       if (raw.startsWith('{')) {
         const j = JSON.parse(raw);
+        reportUsage?.(j.usage);
         if (j.error || j.choices?.[0]?.finish_reason === 'error') {
           throw new Error('服务商报告回复失败，未收到完整内容');
         }
         checkFinish(j.choices?.[0]);
         const c = j?.choices?.[0]?.message?.content;
         usage = j?.usage || usage;
+        outputLimit = j.choices?.[0]?.finish_reason === 'length';
         if (typeof c === 'string' && c.trim()) {
           const reply = c.trim();
           if (onDelta) onDelta(reply);
           return { reply, usage, truncated:false, ...(j.choices[0].finish_reason === 'length' && {outputLimit:true}) };
         }
       }
-      return { reply: '', usage, truncated: false };
+      return { reply: '', usage, truncated: false, ...(outputLimit && {outputLimit}) };
     }
     // 流自己结束了（不是 [DONE]）：短回复又没有结束标记，多半是连接中途断了——
     // 以前会把"好，"这种半句当完整回复存下来，看起来就是"它说话越来越短"。
@@ -455,8 +468,10 @@ class Brain {
     const {body,fitted,timed,settle} = prepared;
     const ctrl = new AbortController();
     const timeout = stream ? 120000 : opts.extra && !opts.basic ? 30000 : 60000;
-    let timer = setTimeout(() => ctrl.abort(), opts.deadline ? Math.min(timeout,Math.max(1,opts.deadline-Date.now())) : timeout);
-    const deadline = stream ? setTimeout(() => ctrl.abort(), MAX_STREAM_MS) : null;
+    // 读到分段只重置空闲计时，不能推迟整轮截止时间。
+    const remaining=opts.deadline ? Math.max(1,opts.deadline-Date.now()) : Infinity;
+    let timer = setTimeout(() => ctrl.abort(), Math.min(timeout,remaining));
+    const deadline = stream ? setTimeout(() => ctrl.abort(), Math.min(MAX_STREAM_MS,remaining)) : null;
     try {
       const usageRow=this.health.entry(id);
       opts.beforeSend?.();
@@ -479,10 +494,15 @@ class Brain {
         this._emitUsage(id, { model:body.model }, usage, promptChars, replyLength, usageRow);
       };
 
+      // HTTP 已成功，尾包损坏或断流也结算一次。用量可能在最后一个有效分段里。
+      let receivedUsage;
+      const rememberUsage=usage=>{receivedUsage=usage;};
+      const readFailed=err=>{recordUsage(receivedUsage,0);throw err;};
       if (!stream) {
-        const { content, usage, outputLimit } = await this._readJson(resp,signal);
+        const { content, usage, outputLimit } = await this._readJson(resp,signal,rememberUsage).catch(readFailed);
         if (outputLimit) opts.reportRequest?.({ outputLimit:true });
         recordUsage(usage, content.length);
+        if (!content && outputLimit) throw Object.assign(Error('回复达到输出上限，没有收到正文'),{incomplete:true});
         if (!content) throw new Error('响应中没有可用的 content 字段');
         opts.onFitted?.(fitted);
         return content;
@@ -504,13 +524,14 @@ class Brain {
 
       const { reply, usage, truncated, unmarkedEnd, outputLimit } = await this._readStream(resp, push, () => {
         clearTimeout(timer);
-        timer = setTimeout(() => ctrl.abort(), 120000);
-      }, key, opts.inlineExpression,signal).catch(err => {
+        timer = setTimeout(() => ctrl.abort(), timeout);
+      }, key, opts.inlineExpression,signal,rememberUsage).catch(err => {
         if (err.damagedStream && !flushing && pre) onDelta?.(pre);
-        throw err;
+        return readFailed(err);
       });
       recordUsage(usage, reply.length);
       if (!reply) {
+        if(outputLimit) throw Object.assign(Error('回复达到输出上限，没有收到正文'),{incomplete:true});
         if (flushing) throw new Error('流式响应为空');
         const {keep,nextTry} = this._shorterWindow(cfg,timed,systemSuffix,fitted,emptyRetry,opts.attachmentStart,id);
         console.log('[空回复] ' + this._label(id) + ' 没出声，改用最近 ' + keep + ' 条上下文再试');
@@ -644,7 +665,7 @@ class Brain {
   // 便捷方法：带完整系统提示词的一轮
   async talk(systemSuffix) {
     const now=new Date(), requestOptions={task:'chat'};
-    const {messages} = this.store._chatWindow(buildSystemPrompt(this.store,'',{now,requestOptions,basic:true}),now,null);
+    const {messages} = this.store._chatWindow(buildSystemPrompt(this.store,'',{now,requestOptions,basic:true}),now,null,40,this.firstAvailable('chat'));
     return this.chat(messages, systemSuffix, requestOptions);
   }
 

@@ -1027,12 +1027,12 @@ class MemoryStore {
     return this._chatWindow(systemPrompt, now).messages;
   }
 
-  _chatWindow(systemPrompt, now = new Date(), current = this.history.messages.at(-1), limit=40) {
+  _chatWindow(systemPrompt, now = new Date(), current = this.history.messages.at(-1), limit=40, providerId) {
     const cfg = this.settings.prompt || {};
     const [winMin, winMax] = PROMPT_LIMITS.windowChars;
     const maxChars = clampInt(cfg.windowChars, winMin, winMax, 8000);
     // 再按"这个模型能吃多长"卡一刀：留 15% 给回复，剩下的给系统提示词+对话
-    const ctx = contextTokensOf(this.settings);
+    const ctx = contextTokensOf(this.settings,providerId);
     const sysTokens = estimateTokens(systemPrompt);
     const tokenBudget = Math.max(200, Math.floor(ctx * WINDOW_SHARE) - sysTokens);
     const tail = [];
@@ -1174,9 +1174,9 @@ const DEFAULT_CONTEXT_TOKENS = 8192;
 //  - core/brain.js 的 _trimToContext（0.9）是发请求前按"这一家自己的上下文"再裁一刀的最后保险
 // 改这里之前先看 brain.js 那一处注释，两处比例刻意不同。
 const WINDOW_SHARE = 0.85;
-function contextTokensOf(settings) {
+function contextTokensOf(settings,providerId=settings?.active) {
   const list = (settings && settings.providers) || [];
-  const active = list.find(p => p && p.id === (settings && settings.active));
+  const active = list.find(p => p && p.id === providerId);
   const n = Number(active && active.contextTokens);
   return Number.isFinite(n) && n >= 1000 ? Math.min(2000000, Math.round(n)) : DEFAULT_CONTEXT_TOKENS;
 }

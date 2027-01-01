@@ -44,7 +44,7 @@ function createChat({
       delivery.persisted(job.item);
       drawingRetry = null;
       job.reminder?.();
-      broadcastExpression(reply, job.context);
+      broadcastExpression(reply, {...job.context,providerId:provider,canContinue:job.options.canContinue});
       maybeReflect();
       return { ok: true, provider, stats: job.stats };
     } catch (err) {
@@ -182,7 +182,7 @@ function createChat({
     if(job.partial && request.skillsUsed && !request.stats?.outputLimit && !request.stats?.unmarkedEnd)
       store.skills?.finish(request.skills,reply);
     if(!saveOnly && job.partial) void require('../core/reply-review').check(store,brain,job.userItem,job.partial,job.context,provider).catch(()=>{});
-    broadcastExpression(reply, {...job.context,expression:job.expression});
+    broadcastExpression(reply, {...job.context,expression:job.expression,providerId:provider,canContinue:request.options.canContinue});
     maybeReflect();
     return { ok:true, provider, stats:request.stats };
   }

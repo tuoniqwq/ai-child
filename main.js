@@ -12,6 +12,7 @@ const { artworkIndex } = require('./core/artwork-index');
 const { pathToFileURL } = require('url');
 const { MemoryStore, contextTokensOf } = require('./core/memory');
 const { Brain } = require('./core/brain');
+const { taskAvailable } = require('./core/provider-routing');
 const { createReflectLoop } = require('./core/reflect');
 const { startProactive, inQuietHours } = require('./core/proactive');
 const { decrypt, UNCHANGED } = require('./core/secure');
@@ -79,6 +80,10 @@ function dataDir() {
   const portable = path.join(path.dirname(app.getPath('exe')), 'data');
   if (fs.existsSync(portable)) return portable;
   return path.join(app.getPath('home'), '.ai-child');
+}
+
+function chatReady() {
+  return taskAvailable(store,'chat',brain);
 }
 
 function hasUsable() {
@@ -345,8 +350,10 @@ function emitExpression(key, duration=8000) {
 }
 
 // API 模式：一次很短的非流式请求（不占用聊天流，避免干扰回复）
-async function apiExpression(text,task='chat') {
-  const { reply } = await brain.chat([{ role: 'user', content: EXPR_PROMPT + String(text).slice(0, 300) }],null,{task});
+async function apiExpression(text,{expressionTask:task='chat',providerId,canContinue}={}) {
+  // 已生成的文字只交回原服务商。设置变化时沿用本地表情。
+  const { reply } = await brain.chat([{ role: 'user', content: EXPR_PROMPT + String(text).slice(0, 300) }],null,
+    {task,providerId,onlyPreferred:!!providerId,canContinue});
   return expressionFromToken(reply);
 }
 
@@ -362,7 +369,8 @@ function broadcastExpression(text, context) {
   if (quick) emitExpression(quick);
   // 表情沿用原任务的服务商名单。含文件或图片的对话只在本地判断表情。
   if (quick || context?.hasAttachment || context?.decoded || context?.artwork || mode !== 'api') return;
-  apiExpression(text,context?.expressionTask).then((key) => {
+  if (context?.canContinue && !context.canContinue()) return;
+  apiExpression(text,context).then((key) => {
     if (seq !== exprSeq) return; // 期间又来了更新的回复，旧结果作废
     if (key && key !== quick) emitExpression(key);
   }).catch((e) => console.log('[表情] 模型判断失败，沿用关键词结果：' + e.message));
@@ -686,7 +694,7 @@ function setupIPC() {
     store, brain, workshop, artworks, recipients, web, queue:chatQueue, sendVisible, nativeImage,
     attachmentCharCap, fileReadSettings, notifyNote, askBox, remindersChanged
   });
-  const requests = createChatRequest({ store, recipients, notifyNote, getWin:() => win });
+  const requests = createChatRequest({ store, brain, recipients, notifyNote, getWin:() => win });
   const chat = createChat({
     store, brain, input, requests, recipients, drawing, collectWebSections:web.collectWebSections,
     broadcastExpression, emitExpression, notifyNote, maybeReflect:createReflectLoop(store,brain)
@@ -744,7 +752,7 @@ function registerChatIPC(sendMessageFlow, publicSettings) {
       persona: { name: store.persona.name, traits: store.persona.traits },
       settings: publicSettings(),
       history: store.history.messages.slice(-100),
-      ready: hasUsable(),
+      ready: chatReady(),
       presets: PRESETS, // 常用服务商预设，供设置页的"添加服务商"下拉使用
       emotion: { intimacy: store.emotion.intimacy, mood },
       avatarExpression: expressionForMood(mood),
@@ -768,10 +776,11 @@ function registerChatIPC(sendMessageFlow, publicSettings) {
     const version=++renameVersion;
     let reaction = null;
     try {
-      const { reply } = await brain.talk(`[系统事件：养育者刚刚给你取名叫「${trimmed}」。用你自己的方式回应这件事，一两句话]`);
+      const original=store.settings,active=original.active;
+      const { reply,provider } = await brain.talk(`[系统事件：养育者刚刚给你取名叫「${trimmed}」。用你自己的方式回应这件事，一两句话]`);
       if(version!==renameVersion || store.locked) return {ok:false};
       store.addMessage('assistant', reply);
-      broadcastExpression(reply);
+      broadcastExpression(reply,{providerId:provider,canContinue:()=>!store.locked && store.settings===original && store.settings.active===active});
       reaction = reply;
     } catch (e) {
       console.log('[取名] 回应失败：' + e.message);
@@ -1191,7 +1200,7 @@ function applySettings(incoming, settings, web) {
   if (previous.resident !== store.settings.resident) {
     if (store.settings.resident) createTray(); else destroyTray();
   }
-  return { ok: true, ready: hasUsable() };
+  return { ok: true, ready: chatReady() };
 }
 
 // ============ 生命周期 ============
@@ -1297,7 +1306,7 @@ app.whenReady().then(() => {
   const roomTimer=setInterval(updateRoom,60000);
   app.once('will-quit',()=>clearInterval(roomTimer));
 
-  proactiveLoop = startProactive(store, brain, (msg, cue) => {
+  proactiveLoop = startProactive(store, brain, (msg, cue, providerId) => {
     const drawn = cue?.drawn;
     const item = store.addMessage('assistant', msg, drawn ? { image: drawn.rel, drawingSubject: drawn.subject } : cue?.type === 'file' ? {fileOrigin:fileContext.origin(cue.route)} : undefined);
     if (drawn) drawing.recordWishDrawing(drawn.subject, drawn.rel, drawn.wishId);
@@ -1308,7 +1317,7 @@ app.whenReady().then(() => {
       catch (err) { console.log('[画图] 聊天已保存，待发队列稍后同步：' + err.message); }
     }
     if (drawn?.pixel) emitExpression(expressionForText(msg));
-    else broadcastExpression(msg, {hasAttachment:cue?.type === 'file',expressionTask:'proactive'});
+    else broadcastExpression(msg, {hasAttachment:cue?.type === 'file',expressionTask:'proactive',providerId});
     pushTextOrQueue(item, store.persona.name || '你的孩子');
     rememberPetNote(item);
     if(drawn && store.story?.pet!==false && petWin && !petWin.isDestroyed()) {

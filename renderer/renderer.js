@@ -427,6 +427,18 @@ const earlyProactive = [];
 const earlyReminders = new Map();
 const DRAFT_KEY = 'ai-child-draft'; // 输入框草稿（localStorage）
 
+function updateChatBanner(ready) {
+  const chat=settings?.routes?.chat;
+  const message=ready || !chat ? '' : chat.length
+    ? '日常聊天名单里没有可用的服务商，请在「设置 → 服务商优先级」检查勾选和配置。'
+    : '日常聊天已暂停，请在「设置 → 服务商优先级」重新勾选或恢复默认。';
+  $('banner-chat').textContent=message;
+  $('banner-chat').classList.toggle('hidden',!message);
+  $('banner-default').classList.toggle('hidden',!!message);
+  $('banner').classList.toggle('hidden',ready);
+  return message;
+}
+
 async function init() {
   try {
     const state = await window.child.getState();
@@ -436,7 +448,7 @@ async function init() {
     if (state.persona.name) {
       showChildName(state.persona.name);
     }
-    if (!state.ready) $('banner').classList.remove('hidden');
+    updateChatBanner(state.ready);
 
     // 一次性拼好再插：逐条 addBubble 会让每个气泡都触发一次 scrollTop=messagesEl.scrollHeight
     // （强制重排），100 条历史 ≈ 100 次布局
@@ -937,12 +949,15 @@ async function fetchModelsFor(card) {
   const btn = card.querySelector('.p-fetch');
   const baseUrl = card.querySelector('.p-url').value.trim();
   const typed = card.querySelector('.p-key').value.trim();
+  const current=()=>card.isConnected && baseUrl===card.querySelector('.p-url').value.trim() &&
+    typed===card.querySelector('.p-key').value.trim();
   if (!baseUrl) { setCardStatus(card, '请先填写接口地址', true); return; }
   btn.disabled = true;
   setCardStatus(card, '正在获取…');
   try {
     // 钥匙框留空 = 用这家已保存的钥匙（本机模型则不带钥匙）
     const r = await window.child.listModels({ id: card.dataset.id, baseUrl, apiKey: typed || UNCHANGED });
+    if (!current()) return;
     if (!r.ok) throw new Error(r.error);
     if (!r.models.length) { setCardStatus(card, '对方没有返回任何模型，请手动填写模型名', true); return; }
     fillModelPick(card.querySelector('.p-model-pick'), r.models);
@@ -951,8 +966,9 @@ async function fetchModelsFor(card) {
     setCardStatus(card, `拉到 ${r.models.length} 个模型，在右边下拉框里选`);
     card.querySelector('.p-model-pick').focus();
   } catch (e) {
-    setCardStatus(card, '没拉到：' + friendlyError(e) + '。可以直接手动填写模型名', true);
+    if(current()) setCardStatus(card, '没拉到：' + friendlyError(e) + '。可以直接手动填写模型名', true);
   } finally {
+    if(card.isConnected && !current()) setCardStatus(card,'接口或钥匙已变更，请重新获取模型。');
     btn.disabled = false;
   }
 }
@@ -991,6 +1007,8 @@ $('provider-list').addEventListener('click', async (e) => {
   if (e.target.classList.contains('p-del')) {
     syncProvidersFromDOM();
     const id = card.dataset.id;
+    if (($('set-image-vision-provider').value || settings?.image?.resolvedVisionId)===id)
+      $('set-image-vision-model').value='';
     providers = providers.filter(p => p.id !== id);
     if (activeId === id) activeId = priorityEditor.value().global?.find(k=>providers.some(p=>!p.disabled && p.id===k)) || providers.find(p=>!p.disabled)?.id || null;
     // 只摘这一张卡片，别的卡片不重建；删掉默认那家后把新默认的标记刷一遍
@@ -1031,15 +1049,18 @@ $('provider-list').addEventListener('change', (e) => {
   if (e.target.name !== 'default-provider') return;
   // 先把"刚点的这家"记为默认，再刷标记。以前漏了这一句：代码按旧 activeId
   // 把所有卡片重勾一遍，用户选第二家会被立刻弹回第一家，保存时也仍是旧值。
-  activeId = card.dataset.id;
+  const previous=activeId,requested=card.dataset.id;
+  activeId = requested;
   markDefaultCards();
   priorityEditor.render();
   // 立刻写盘生效。以前只改界面上的单选，必须再点一次"保存"才算数，
   // 直接关掉设置页就又回到原来那家，看起来就是"这个按钮没用"。
   (async () => {
+    let saved=false;
     try {
-      const r = await window.child.setActiveProvider(activeId);
+      const r = await window.child.setActiveProvider(requested);
       if (r && r.ok) {
+        saved=true;
         if (settings) settings.active = r.active;
         setCardStatus(card, '已设为默认，立刻生效（本页其他改动仍要点保存）', false);
       } else {
@@ -1047,6 +1068,12 @@ $('provider-list').addEventListener('change', (e) => {
       }
     } catch (err) {
       setCardStatus(card, '没切成默认：' + friendlyError(err), true);
+    } finally {
+      if (!saved && card.isConnected && activeId===requested) {
+        activeId=providers.some(p=>p.id===previous && !p.disabled) ? previous : settings.active;
+        markDefaultCards();
+        priorityEditor.render();
+      }
     }
   })();
 });
@@ -1409,7 +1436,6 @@ async function send(textOverride, previousTurn, draw = false, listening = false)
       liveBubble.remove();
       addBubble('note','它选择安静陪你一会儿。');
       setStatus('idle');
-      $('banner').classList.add('hidden');
       $('retry-bar').classList.add('hidden');
       return;
     }
@@ -1425,7 +1451,6 @@ async function send(textOverride, previousTurn, draw = false, listening = false)
       + (r?.stats?.outputLimit ? ' · 达到输出上限，回复可能没说完' : r?.stats?.unmarkedEnd ? ' · 未收到明确结束标记' : ''));
     scrollBottom();
     setStatus('idle');
-    $('banner').classList.add('hidden');
     $('retry-bar').classList.add('hidden');
   } catch (e) {
     flushDelta();
@@ -1827,9 +1852,10 @@ $('btn-save-settings').addEventListener('click', async () => {
     // 只有"保存本身失败"才叫没保存上
     const nextVision=s.image.visionProviderId || s.image.providerId || providers.find(p=>
       !p.disabled && p.baseUrl && (p.hasKey || p.apiKey || isLocal(p.baseUrl)))?.id;
-    if(s.routes.vision?.length!==0 && s.image.vision && settings.image?.vision && settings.image.resolvedVisionId &&
-        nextVision && nextVision!==settings.image.resolvedVisionId &&
-        (s.routes.vision || providers.find(p=>p.id===settings.image.resolvedVisionId)?.disabled) &&
+    const oldVision=settings.image?.resolvedVisionId;
+    const address=list=>list.find(p=>p.id===nextVision)?.baseUrl?.trim();
+    if(s.routes.vision?.length!==0 && s.image.vision && settings.image?.vision && oldVision &&
+        nextVision && (nextVision!==oldVision || address(providers)!==address(settings.providers)) &&
         !confirm('看图服务将改为「'+visionRecipient(providers,s.image)+'」。已开启的画后检查和共创看图也会使用它，确认保存？')) return;
     r = await window.child.saveSettings(s);
   } catch (e) {
@@ -1856,13 +1882,8 @@ $('btn-save-settings').addEventListener('click', async () => {
     addBubble('note', '设置已经保存了，只是界面没刷新成功（' + friendlyError(e) + '），重开设置页看看。');
     return;
   }
-  if (r.ready) {
-    $('banner').classList.add('hidden');
-    addBubble('note', '配置已保存。跟它打个招呼吧。');
-  } else {
-    $('banner').classList.remove('hidden');
-    addBubble('note', '配置已保存，但还没有能用的服务商：需要一家填了钥匙，或者是本机模型。');
-  }
+  const issue=updateChatBanner(r.ready);
+  addBubble('note',r.ready?'配置已保存。跟它打个招呼吧。':'配置已保存。'+(issue || '还没有能用的服务商，请填写钥匙或使用本机模型。'));
 });
 
 // ============ 朗读（系统自带语音，离线） ============

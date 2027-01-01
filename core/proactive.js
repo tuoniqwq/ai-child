@@ -509,7 +509,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
       if (blockedCue) return blockedCue;
       if (!source && cues.length) store.emotion.proactiveTopic = (cursor + 1) % cues.length;
       recordAttempt(store, now, cue, priorTries);
-      let message;
+      let message,providerId;
       let reason;
       if (cue?.type === 'bedtime') {
         message=cue.text;
@@ -529,7 +529,8 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
         // 选题、查资料期间可能已经跨过整点或午夜，发请求时重新读取本机时间。
         if(!source) options.companyHint=store.skills?.hint('company');
         const prompt=buildProactivePrompt(store,new Date(),list,options);
-        const { reply } = await brain.chat([{ role:'user',content:prompt }],null,options);
+        const { reply,provider } = await brain.chat([{ role:'user',content:prompt }],null,options);
+        providerId=provider;
         const blockedAfterReply = unavailable() || cueBlocked();
         if (blockedAfterReply) return blockedAfterReply;
         if (truncated) return '主动消息未完成，这次没有发送';
@@ -540,7 +541,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
           return '这次没有新的合适内容';
         }
       }
-      if (await deliver(message, cue) === false) return '本轮还没有投递成功';
+      if (await deliver(message, cue, providerId) === false) return '本轮还没有投递成功';
       if(cue?.type==='bedtime') store.skills?.invited(now);
       else if(!source) store.skills?.result('company');
       rememberDelivery(store,cue,wish,recent,keyOf,message,reason,saveDeliveryState);

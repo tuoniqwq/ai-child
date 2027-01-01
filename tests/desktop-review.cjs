@@ -1080,6 +1080,8 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.match(await js("$('priority-paused').textContent"),/日常聊天.*图片识别/);
     await saveOrder();
     assert.deepEqual(read('settings.json').routes.chat,[]);
+    assert.equal(await js("window.child.getState().then(s=>s.ready)"),false);
+    assert.match(await js("$('banner').innerText"),/日常聊天已暂停/);
     assert.deepEqual(read('settings.json').routes.vision,[]);
     assert.equal(await js("settings.image.resolvedVisionId"),'');
     assert.match(await js("window.child.sendMessage('测试暂停').catch(e=>String(e))"),/暂停/);
@@ -1091,6 +1093,49 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await saveOrder();
     assert.equal((await js("window.child.sendMessage('测试恢复')")).provider,'test');
     assert.equal(calls.length,6);
+    assert.equal(await js("window.child.getState().then(s=>s.ready)"),true);
+    await js("$('btn-settings').click();$('btn-add-provider').click();$('provider-list').lastElementChild.querySelector('.radio input').click();true");
+    await wait(()=>js("$('provider-list').lastElementChild.querySelector('.p-status').textContent.includes('没切成默认')"));
+    assert.equal(await js("activeId"),'test');
+    await js("$('provider-list').lastElementChild.querySelector('.p-del').click();true");
+    // 同一轮事件中修改接口，旧列表返回后不得回填。
+    const stale=await js(`(async()=>{
+      const card=document.querySelector('.provider-card[data-id=test]'),url=card.querySelector('.p-url'),model=card.querySelector('.p-model');
+      const old=url.value,prior=model.value;
+      model.value='';
+      const pending=fetchModelsFor(card);
+      url.value=old+'/changed';
+      await pending;
+      const value=model.value;
+      url.value=old;model.value=prior;
+      return value;
+    })()`);
+    assert.equal(stale,'');
+    await task('global');
+    await js("document.querySelector('#priority-list [data-id=other] input').click();true");
+    await task('vision');
+    await js("$('priority-reset').click();$('set-image-vision-provider').value='test';$('set-image-vision-model').value='old-model';$('set-image-vision').checked=true;$('set-avatar-expr').value='api';true");
+    await saveOrder();
+    assert.equal(await js("settings.image.resolvedVisionId"),'test');
+    // 回复在途时切换名单，旧文字不能再交给新服务判断表情。
+    holding=true;release=null;
+    const pending=js("window.child.sendMessage('窗边有一只纸船。')");
+    await wait(()=>release);
+    await js("window.child.saveSettings({...collectSettings(),routes:{chat:['other']}})");
+    holding=false;release();
+    assert.equal((await pending).provider,'test');
+    await sleep(200);
+    assert.equal(calls.length,7);
+    await js("$('btn-settings').click();document.querySelector('.provider-card[data-id=test] .p-del').click();true");
+    assert.equal(await js("$('set-image-vision-model').value"),'');
+    const asked=await js(`(()=>{
+      const old=window.confirm;let prompt='';
+      try{window.confirm=text=>{prompt=text;return false;};$('btn-save-settings').click();}
+      finally{window.confirm=old;}
+      return prompt;
+    })()`);
+    assert.match(asked,/看图服务.*other/);
+    assert.equal(read('settings.json').image.visionProviderId,'test');
     report.priority=true;server.close();return finish();
   }
   if (auditMode==='review-110') {

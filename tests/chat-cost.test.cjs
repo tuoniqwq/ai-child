@@ -162,3 +162,27 @@ test('问孩子的喜好时，旧观点只是参考，关掉性格成长后不�
   assert.doesNotMatch(prompt(),/我更喜欢听雨/);
   assert.deepEqual(s.emotion.life.opinions,[opinion]);
 });
+
+test('历史按聊天首选和冷却状态取舍，文件仍遵守专属接收方，增强窗口一致',async t=>{
+  const {s}=fixture(t);populate(s,clock);
+  const Module=require('node:module'),load=Module._load;
+  const shim=t.mock.method(Module,'_load',function(name,...rest){return name==='electron'?{}:load.call(this,name,...rest);});
+  const {createChatRequest}=require('../ipc/chat-request');
+  shim.mock.restore();
+  s.settings.providers[0].contextTokens=1000;
+  s.settings.providers.push({...s.settings.providers[0],id:'large',contextTokens:32000});
+  s.settings.routes.chat=['large','fake'];
+  const brain=new (require('../core/brain').Brain)(s);
+  const api=createChatRequest({store:s,brain,recipients:{retryScope:()=>true}});
+  for(const item of s.history.messages)item.content='今天一起聊聊天。'.repeat(16);
+  const userItem={role:'user',content:'今晚吃面。',time:clock.toISOString()};
+  s.history.messages.push(userItem);
+  const prepare=(extra={})=>api.prepareRequest({clean:userItem.content,textForHistory:userItem.content,userItem,
+    imgCfg:s.settings.image,previousInteraction:s.emotion.lastInteraction,...extra},{},[],null,true,{});
+  const daily=await prepare();
+  assert.equal(daily.messages.length,17);
+  assert.equal(daily.options.basic.messages.length,17);
+  assert.ok((await prepare({hasAttachment:true})).messages.length<17);
+  brain.health.entry('large').until=Date.now()+60000;
+  assert.ok((await prepare()).messages.length<17);
+});
