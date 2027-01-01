@@ -15,11 +15,22 @@ const empty=()=>({flowers:[],displays:{},visits:[],names:{},auto:false});
 const nickname=s=>typeof s==='string' && /^[\p{Script=Han}]{1,6}$/u.test(s);
 const index=i=>Number.isInteger(i)&&i>=0&&i<birds.length;
 const count=n=>Number.isSafeInteger(n)&&n>=0;
+const generationOf=p=>count(p?.generation) && p.generation>0?p.generation:1;
+function validObservation(o){
+  return o && known(o.kind) && climate.isSite(o.site) && validCalendarDay(o.day) &&
+    count(o.progress) && o.progress<=100 && count(o.moisture) && o.moisture<=100 && count(o.generation) && o.generation>0;
+}
+// 新增的观察记录单独恢复，避免连带丢弃旧收藏与用户设置。
+function recover(g){
+  if(valid(g))return g;
+  if(!g || g.observations===undefined)return;
+  const {observations,...base}=g;
+  if(valid(base))return {...base,observations:Array.isArray(observations)?observations.filter(validObservation).slice(-12):[]};
+}
 function valid(g){
   if(g===undefined)return true;
   if(g?.observations!==undefined && (!Array.isArray(g.observations) || g.observations.length>12 ||
-    !g.observations.every(o=>o && known(o.kind) && climate.isSite(o.site) && validCalendarDay(o.day) &&
-      count(o.progress) && o.progress<=100 && count(o.moisture) && o.moisture<=100 && count(o.generation))))return false;
+    !g.observations.every(validObservation)))return false;
   if(!g || !Array.isArray(g.flowers) || !Array.isArray(g.visits) || g.visits.length>60 ||
     typeof g.auto!=='boolean' || ![g.displays,g.names].every(o=>o && typeof o==='object' && !Array.isArray(o)))return false;
   const ids=new Set();
@@ -47,7 +58,7 @@ function seed(kind,now,pot='clay',parent,child=false,weather,site){
 function collect(g,p,today){
   if(g.flowers.some(f=>f.id===p.flowerId))return p;
   const id=randomUUID(),bloomed=validCalendarDay(p.bloomed)?p.bloomed:today;
-  g.flowers.unshift({id,kind:typeOf(p),name:p.name,planted:p.planted,bloomed,generation:p.generation||1,
+  g.flowers.unshift({id,kind:typeOf(p),name:p.name,planted:p.planted,bloomed,generation:generationOf(p),
     byChild:p.byChild||0,byUser:p.byUser||0,waters:p.waters,plantedBy:p.plantedBy,parent:p.parent});
   return {...p,bloomed,flowerId:id};
 }
@@ -134,12 +145,16 @@ function experience(g,now){
 }
 function offer(store,now){
   const garden=store.workshopGarden,plant=store.workshopPlant,fields={};
-  const visit=current(garden,now);
+  const visit=current(garden,now),day=localDateKey(now);
+  let observation;
   if(enabled(store,'room') && now.getHours()>=7 && now.getHours()<19){
-    if(plant && !plant.faded && canUse(store,'growth') && garden?.observations?.at(-1)?.day!==localDateKey(now)){
+    if(plant && !plant.faded && canUse(store,'growth') && !garden?.observations?.some(o=>o.day>=day)){
       const v=climate.view(plant,now,store.story?.weather);
-      if(!v.clockBack && !v.faded)fields.observePlant=report(plant,now,store.story?.weather)+experience(garden,now)+
-        '想记一次观察填 watch，也可以留空。观察不会浇水或移盆。';
+      if(!v.clockBack && !v.faded){
+        observation={day,kind:v.kind,generation:generationOf(v),site:v.site,progress:v.progress,moisture:v.moisture};
+        fields.observePlant=formatReport(v)+experience(garden,now)+
+          '想记一次观察填 watch，也可以留空。观察不会浇水或移盆。';
+      }
     }
     if(visit && !visit.observed){
       fields.visitor='模拟小屋窗边来了'+describe(garden,visit).title+'，第'+visit.number+'次。想观察填 watch'+
@@ -151,16 +166,17 @@ function offer(store,now){
         (recent.length?'你以前挑过：'+recent.join('、'):'');
     }
   }
-  return {garden,plant,fields,visit,day:localDateKey(now)};
+  return {garden,plant,fields,visit,day,hour:climate.hour(now),observation};
 }
 function decide(store,state,offered,result,now){
   if(!offered || store.locked || offered.garden!==state.garden || offered.plant!==state.plant)return;
   const fresh=offer(store,now);
   let next=state;
-  if(offered.fields.observePlant && fresh.fields.observePlant && offered.day===fresh.day && result.observePlant==='watch'){
-    const g=structuredClone(state.garden||empty()),v=climate.view(state.plant,now,state.story?.weather);
-    g.observations=[...(g.observations||[]).slice(-11),{day:fresh.day,kind:v.kind,generation:v.generation||1,
-      site:v.site,progress:v.progress,moisture:v.moisture}];
+  if(offered.day!==fresh.day)return;
+  if(offered.observation && offered.hour===fresh.hour && offered.fields.observePlant===fresh.fields.observePlant &&
+      fresh.observation && result.observePlant==='watch'){
+    const g=structuredClone(state.garden||empty());
+    g.observations=[...(g.observations||[]).slice(-11),fresh.observation];
     next={...next,garden:g};
   }
   if(offered.fields.seed && fresh.fields.seed && known(result.seed)){
@@ -187,11 +203,13 @@ function hint(store,now=new Date(),inspiration=false,speaking=false){
 }
 
 function report(plant,now,weather){
-  const v=climate.view(plant,now,weather);
+  return formatReport(climate.view(plant,now,weather));
+}
+function formatReport(v){
   if(!v)return '小花盆还没种下小苗。';
   if(v.clockBack)return '模拟小花盆：'+v.species+'。'+v.advice;
   const progress=v.faded?'花期已过':v.bloomed?'花期还剩约'+v.flowerDays+'天':'生长进度'+v.progress+'%';
-  return ['模拟小花盆：'+v.species+'，第'+(v.generation||1)+'代，'+v.label+'，'+progress+'。',
+  return ['模拟小花盆：'+v.species+'，第'+generationOf(v)+'代，'+v.label+'，'+progress+'。',
     '位置：'+v.place+'，'+v.sky+'，'+v.temperature+'℃，光照'+v.light+'，盆土湿度'+v.moisture+'%，'+v.condition+'。',
     (v.wateredToday?'今天已经浇过水。':'今天还没浇水。')+(v.clockBack || v.faded ? v.advice :
       (v.drinkingRain?'正在淋雨，先观察水分。':v.wateredToday && v.needsWater?'今天不能重复浇水。':v.advice))].join('');
@@ -212,4 +230,4 @@ function guidance(store,now,room,chat){
   }
   return lines;
 }
-module.exports={kinds,typeOf,valid,marks,seed,settle,change,view,arrival,scene,offer,decide,hint,report,guidance};
+module.exports={kinds,typeOf,valid,recover,marks,seed,settle,change,view,arrival,scene,offer,decide,hint,report,guidance};

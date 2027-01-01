@@ -212,7 +212,7 @@ function createChat({
     const {userItem,plan,imgCfg}=turn;
     const status=[reminderStatus].filter(Boolean);
     const stop=reason=>answerLocally(userItem,[...status,reason].join('\n'),'本机助手',delivery);
-    const current=()=>!store.locked && store.settings===turn.intentSettings && fileRoute()===turn.initialFileRoute &&
+    const current=()=>plan.current() && fileRoute()===turn.initialFileRoute &&
       store.history.messages.includes(userItem) && store.settings.web?.enabled && imageCfg().enabled;
     let drawn;
     try{
@@ -256,7 +256,7 @@ function createChat({
     const turn = await openUserTurn(payload);
     const { clean, withImage, decoded, imgCfg, userItem, reminder, artwork, localReply, localProvider, drawRequested } = turn;
     const drawingTopic = turn.plan?.drawing || (drawRequested ? drawSubject(clean) : '');
-    if (turn.plan && (turn.intentSettings!==store.settings || turn.initialFileRoute!==fileRoute() || store.locked))
+    if (turn.plan && ((turn.plan.combined && !turn.plan.current()) || turn.intentSettings!==store.settings || turn.initialFileRoute!==fileRoute() || store.locked))
       return answerLocally(userItem,'设置已变更，这次没有执行。','本机助手',delivery);
     if (turn.action) return answerLocally(userItem,executeSuggestion(turn.action),'本机助手',delivery);
     if (turn.plan?.timed?.dueAt && Date.parse(turn.plan.timed.dueAt)<=Date.now())

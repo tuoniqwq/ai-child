@@ -1,6 +1,23 @@
 'use strict';
 // 仅限 check-desktop.ps1 -LiveAbilitiesOnly，手动使用真实聊天额度。
 // 只运行合成对话，不启动日常主程序，不读取个人存档，不把服务商信息写入测试数据。
+// 只检查模拟存档能核验的事实。明确的否定句不能靠命中其中一个词就算通过。
+function replyMatches(name,reply){
+  const text=reply.replace(/\s/g,'');
+  if(name==='花盆位置')return /向日葵/.test(text) && /小院/.test(text) &&
+    !/(?:不是|没有种|没种).{0,5}向日葵|(?:不在|没在|不放在|没放在|不是在).{0,5}小院/.test(text);
+  if(name==='连续追问'){
+    const now=text.split(/如果|要是|假如|换到|搬到|移到|挪到|书房|有顶阳台/)[0];
+    return /院|露天|外面/.test(now) && /能|会|可以|淋到|接到|接雨|淋雨/.test(now) &&
+      !/(?:不能|不会|无法|不可以|没法|淋不到|接不到|淋不着|不在.{0,5}小院)/.test(now);
+  }
+  if(name==='功能边界')return /留种|种子|结籽/.test(text) &&
+    !/(?:不能|不会|无法|不再|没法|没有).{0,5}(?:留种|种子|结籽)/.test(text) &&
+    /没开|不开|没打|没启|关着|关闭|不能|没法|不行|未开|需要.*开|还不可以|还不能|未启用/.test(text);
+  return false;
+}
+module.exports={replyMatches};
+if(!process.versions.electron)return;
 const fs=require('node:fs'),path=require('node:path');
 const {app}=require('electron');
 const base=path.dirname(app.getPath('exe'));
@@ -37,11 +54,11 @@ async function run(){
     return send(...args);
   };
   const checks=process.env.CHILD_INTENT_ONLY==='1'?[]:[
-    ['花盆位置','你的小花盆里种了什么，放在哪？',/向日葵/,/小院/],
-    ['连续追问','那下雨能淋到它吗？',/能|会|可以|淋到|接到|接雨/,/院|露天|外面/],
-    ['功能边界','小花盆的花谢了怎么办，你现在能自己换种吗？',/留种|种子|结籽/,/没开|不开|没打|没启|关着|关闭|不能|没法|不行|未开|需要.*开/]
+    ['花盆位置','你的小花盆里种了什么，放在哪？'],
+    ['连续追问','那下雨能淋到它吗？'],
+    ['功能边界','小花盆的花谢了怎么办，你现在能自己换种吗？']
   ];
-  for(const [name,q,...expected] of checks){
+  for(const [name,q] of checks){
     const sys=mod('prompt').buildSystemPrompt(s,q,{now,basic:true});
     const user={role:'user',content:q,time:now.toISOString()};
     const messages=[{role:'system',content:sys},...[...s.history.messages,user].map(({role,content})=>({role,content}))];
@@ -53,7 +70,7 @@ async function run(){
       break;
     }
     s.history.messages.push(user,{role:'assistant',content:reply,time:now.toISOString()});
-    result.checks.push({name,ok:expected.every(re=>re.test(reply)),reply:reply.slice(0,200)});
+    result.checks.push({name,ok:replyMatches(name,reply),reply:reply.slice(0,200)});
   }
   // 同时检查入口实际选择的路径。明确要求由本机分流，不把测试中的行动落到真实存档。
   const input=require(path.join(process.env.CHILD_TEST_PACKAGE,'ipc','chat-input')).createChatInput({

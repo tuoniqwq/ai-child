@@ -72,7 +72,7 @@ function loadWorkshop(store) {
   const source = { ...defaults, ...store._load(WORKSHOP_FILE, defaults) };
   if (validWorkshop(source)) return source;
   const repaired = { ...source, autoWater:source.autoWater===true,
-    garden:garden.valid(source.garden)?source.garden:undefined,
+    garden:garden.recover(source.garden),
     story:require('./story').recover(source.story),
     plant: recoverPlant(source.plant), room:recoverRoom(source.room),
     wishes:recoverList(source.wishes, validWish, 'id'), editions:recoverList(source.editions, validEdition, 'image'),

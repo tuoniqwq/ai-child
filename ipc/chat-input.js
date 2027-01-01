@@ -157,6 +157,8 @@ function createChatInput({
     if(drawingInquiry(clean) && decision?.action!=='progress')
       return {reply:'你是想查画画进度，还是想看看某幅画？可以告诉我画题，我先不画新的。'};
     if (!decision) return {};
+    if(['plant','room','water','site'].includes(decision.action) && require('../core/ability-book').realPlant(clean))
+      return {decision:{...decision,action:'chat'}};
     if(decision.action==='album') return {reply:await albumSummary(store,workshop)};
     if(['activity','results','interests','progress','plant'].includes(decision.action)) {
       const topic=decision.action==='progress' && clean.includes(decision.text)?decision.text:'';
@@ -273,14 +275,17 @@ function createChatInput({
     let { attachment } = media;
     if(!localOnly && !capabilityQuestion && !fileReply && !artwork && !attachment && !withImage && !payload?.artworkRef){
       const settings=store.settings;
-      const plan=require('../core/research-drawing').planFor(clean,settings);
+      const research=require('../core/research-drawing');
+      const plan=research.planFor(clean,settings);
       if(plan){
         const stop=localReply=>({localReply,localProvider:'本机助手',hasAttachment:false,directDraw:false});
         if(plan.reply)return stop(plan.reply);
+        plan.current=research.watchSettings(store);
         const answer=await askBox({type:'question',title:'确认这几步操作',message:plan.confirm+'？',
           detail:'只搜索列出的词。缺少搜索结果就不画图。取消后所有步骤都不执行。',
           buttons:['确认','取消'],defaultId:1,cancelId:1});
         if(answer.response!==0)return stop('已取消，没有搜索、画图或设置提醒。');
+        if(!plan.current())return stop('设置已变化，没有搜索、画图或设置提醒。');
         return {plan,timed:plan.timed,intentSettings:settings,hasAttachment:false,directDraw:true};
       }
     }

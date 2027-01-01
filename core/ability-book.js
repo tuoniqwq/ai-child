@@ -7,7 +7,7 @@ const topics = {
   文件:/文件|文档|附件|pdf|word|excel|ppt/i,
   联网:/上网|联网|搜索|查资料|网址|网页|链接|https?:\/\//i,
   主动联系:/主动|自己(?:画|上网)|找我聊天|联系我/,
-  花盆:/小花盆|花盆|(?:小屋|你).{0,6}(?:那|这)盆花|移盆|(?:能|会|允许|自主|自己)换种|浇水|种花|自主播种|留种|压花|你(?:自己)?(?:的|那盆|那株|种的|养的)(?:那盆|那株|那朵)?(?:小粉花|小花|花儿|向日葵|矢车菊|白雏菊)/,
+  花盆:/小花盆|花盆|(?:小屋|你).{0,6}(?:那|这)盆花|移盆|(?:能|会|允许|自主|自己)换种(?!说法|方式|语气|表达|风格|思路|方法|话题)|浇水|种花|自主播种|留种|压花|你(?:自己)?(?:的|那盆|那株|种的|养的)(?:那盆|那株|那朵)?(?:小粉花|小花|花儿|向日葵|矢车菊|白雏菊)/,
   创作间:/小世界|成长树|作息|一起看电影|放映室|画展|展览|小调|哼歌|旅行地图|小收藏|合写|一起写书|你(?:能|会)写书|创作间|四季|疑惑|惊喜/,
   小屋:/小屋|房间|家具|浇水|花盆|种花|相册|生活手记|画画进度|做了什么|心愿/,
   故事页:/成长|心情记录|自己的打算|纠错|长期目标|画画计划|重画|挂画|收藏|暗号|写信|信箱|读书|读物|月册/,
@@ -19,7 +19,7 @@ const topics = {
 };
 function topicsFor(text) {
   const found=Object.keys(topics).filter(key=>topics[key].test(text || ''));
-  return realPlant(text) ? found.filter(k=>k!=='花盆') : found;
+  return realPlant(text) ? found.filter(k=>k!=='花盆' && k!=='小屋') : found;
 }
 
 // 添加一个聊天操作时，操作名和简述只登记一次。解码白名单和对话里的操作说明从此处生成。
@@ -50,7 +50,7 @@ const rules = {
   emotion:'tone优先区分想倾诉vent、只要陪伴company、明确求建议advice。也可选tired、upset、happy、playful。没依据留空，不诊断。'
 };
 function realPlant(text){
-  return /(?:我家的?|我的|我这边|现实(?:里|中)?|外面的).{0,10}(?:花盆|花|向日葵|雏菊|矢车菊|浇水|植物)/u.test(text||'');
+  return /(?:我家的?|我的|我种的|我养的|我这边|现实(?:里|中)?|外面的).{0,10}(?:花盆|花|向日葵|雏菊|矢车菊|浇水|植物)/u.test(text||'');
 }
 const gardenFollow=/^(?:那|所以|然后|现在|今天|它|这|还|要|能|花|叶子|多久|大概|什么时候|下雨|雨水|会|需要|放|可以|怎么|土).{0,20}(?:开花|花期|花谢|谢了|留种|种子|发芽|淋|雨水|日照|阳光|温度|湿度|缺水|长大|长得|水分|要浇|搬到|挪到|蔫|枯萎|再种)/u;
 const follow=/^(?:那|它|这个|这项|那个|这要|还|然后|具体|接着|再|怎么|在哪|能不能|可以|要不要|你能|要我|我能){1,3}(?:要|还|能|需要|可以|自己|帮我|再|怎么|在哪里|在哪|用|做|看|开|打开|关|关闭|设置|操作|弄|试|知道|允许|授权|同意|确认|手动|自动|收费|一次|呢|什么|条件|步骤|吗|呀|啊|[？?，,。 ]){0,12}$/u;
@@ -69,7 +69,9 @@ function conversationTopics(text,history,current,now){
     const q=m.content;
     if(typeof q!=='string'||q.length>180||q.includes('附件《')||realPlant(q))break;
     const prior=topicsFor(q).filter(k=>k!=='概览');
+    if(prior.includes('提醒') && /提醒我|叫我|喊我/.test(q))return isPlant?[]:['提醒'];
     if(prior.includes('花盆'))return ['花盆'];
+    if(!isPlant && prior.length===2 && prior.includes('主动联系') && /自己(?:上网|画)/.test(q))return prior;
     if(prior.length)return !isPlant && prior.length===1 ? prior : [];
     if(!(gardenFollow.test(q)||follow.test(q)))break;
   }

@@ -253,7 +253,7 @@ class SkillBook {
     });
   }
   invitation(now) {
-    if(now.getHours()<20 || now.getHours()>=23 || this.data.invited===localDateKey(now)) return null;
+    if(this.readOnly || now.getHours()<20 || now.getHours()>=23 || this.data.invited===localDateKey(now)) return null;
     if(this.store.emotion?.recentProactive?.some?.(m=>m?.cue?.startsWith?.('bedtime:') &&
       localDateKey(new Date(m.time))===localDateKey(now))) return null;
     const row=this.data.custom.find(s=>s.enabled && s.serial);

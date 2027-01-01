@@ -45,6 +45,7 @@
 | 0.21.5 | 点名先按双重授权筛目录，再核对全名。指定路径请手选。PPT 排除隐藏页和形状，共读的 32 万字上限不用于聊天。桌面全量测试会在临时目录生成 Word 样本并验证发送。 | [文件读取](tests/review-215.test.cjs) · [文档提取](tests/review-063.test.cjs) |
 | 0.22.0 | 像素小屋进入桌面程序，六个空间共用动作图集。像素小屋只读 peek，动画不记为实际操作。停用双模式独立预览。 | [动作](renderer/pixel-child.js) · [像素小屋](renderer/pixel-room.js) · 桌面场景 house |
 | 0.22.1 | 两个窗口共用 12 种像素表情。旧存档默认优先自定义图，选择像素模式后跳过个人形象目录。 | [表情规则](core/avatar.js) · [测试](tests/pixel-avatar.test.cjs) · 桌面场景 pet-note |
+| 0.22.19 | 组合查画会排除混入的提醒及隐私词，确认后复核接收方。花盆观察跨整点失效，坏记录单独恢复。现实植物不引导虚拟操作，连载只参考本技能练习。实测也检查否定句。 | [组合查画](core/research-drawing.js) · [花盆](core/garden.js) · [回归](tests/abilities.test.cjs) |
 | 0.22.18 | 聊天操作的分组、说明和话题判断见能力清单。新增操作时同步补判断规则、执行核验和测试。连续追问只借用分类。移盆须确认，组合查画先记提醒。独处观察花盆是可选项，记录真实模拟读数，不改性格。 | [能力清单](core/ability-book.js) · [回归](tests/abilities.test.cjs) · 桌面 review-110 · [可选实测](BUILD.md#真实对话能力测试) |
 | 0.22.17 | 花盆按小时模拟水分、光温和花期。切换位置和模拟天气前先结算过去。旧花一次性继承进度，花谢自动留种，不补写照料。自主换种等待花谢。 | [生长](core/plant-climate.js) · [恢复、花期与跨日测试](tests/plant-climate.test.cjs) · 桌面场景 house、review-068、default |
 | 0.22.16 | 「我们的家」共用六个房间与像素动作，浇花真实写入。旧花不重种，留种、摆花、压花和来客保存在 workshop.json 的 garden。自主换种默认关闭。独处时可忽略来客，只有明确选择才记观察或名字。 | [花盆与窗边](core/garden.js) · [存档和跨日测试](tests/garden.test.cjs) · 桌面场景 house、review-068、review-110 |

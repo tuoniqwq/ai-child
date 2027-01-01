@@ -43,10 +43,16 @@ function canOpenNotebook(store,now) {
 function practice(store,choices){
   if(!canUse(store,'growth') || !store.skills?.enabled)return '';
   const rows=[];
-  for(const [choice,id,label] of [['draw','art','画图'],['web','web','查资料'],['bedtime','writing','讲故事']]){
+  for(const [choice,id,label] of [['draw','art','画图'],['web','web','查资料']]){
     if(!choices.includes(choice) || !store.skills.enabled(id))continue;
     const p=store.skills.data?.progress?.[id];
     if(p && (p.done || p.failed))rows.push(label+'完成'+p.done+'次'+(p.retry?'，上次未完成':''));
+  }
+  if(choices.includes('bedtime')){
+    // 连载的 done 是收到好评的次数，实际练习次数另记在 tries。
+    const serial=store.skills.data?.custom?.find(s=>s.serial && s.enabled);
+    const tries=serial && store.skills.data.progress[serial.id]?.tries;
+    if(tries)rows.push('睡前连载练习'+tries+'次');
   }
   return rows.length?' 技能本记录：'+rows.join('、')+'。可再试、探索别的或休息，次数不代表你的喜好。':'';
 }

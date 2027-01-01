@@ -60,7 +60,9 @@ function capabilityParts(store,now,{question=false,text='',vision=false,proactiv
   const internet=web.enabled ? '联网已开' : '联网已关';
   const dirs=s.fileAccess;
   const named=!!(dirs?.enabled && dirs.allowedDirs?.length && dirs.autonomousDirs?.length);
-  const general=topics.includes('概览') || (question && !topics.length);
+  // “提醒功能怎么开”只需要提醒说明。“你有哪些功能？比如提醒呢”仍保留总览。
+  const overviewAsked=/(?:什么|哪些|啥|多少)(?:功能|能力|本事|技能|工具)|(?:功能|能力)有哪些|能做什么|能干啥|会什么/.test(text);
+  const general=(topics.includes('概览') && (topics.length===1 || overviewAsked)) || (question && !topics.length);
   const relevant=key=>general || topics.includes(key);
   const compact=!proactive && !question && !topics.length && !/日记|手记/.test(text);
   const available=[draw,sight,internet];

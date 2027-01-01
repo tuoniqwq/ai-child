@@ -10,7 +10,7 @@ const {describeRoom,roomViewFacts,furniturePrices,SLOTS} = require('./room');
 const kit=require('./house');
 const fileContext = require('./file-context');
 
-const {groups,rules,allowedGroups}=require('./ability-book');
+const {groups,rules,allowedGroups,realPlant,siteRequest}=require('./ability-book');
 const tones = {
   vent:'对方想倾诉。听具体发生了什么，先别开方子，不给情绪下定义。',
   company:'对方想有人陪一会儿。简单接住这句话就好，不追问，不催着振作。',
@@ -178,7 +178,7 @@ function propose(store,p,source,route,now=new Date()) {
     case 'resume': return {confirm:'解除临时暂停，仍遵守主动联系和勿扰设置'};
     case 'topic': return text ? {confirm:'添加下次可以主动聊的便签「'+text+'」'} : missing;
     case 'site': {
-      const target=require('./ability-book').siteRequest(source);
+      const target=siteRequest(source);
       if(!target || !store.settings.intent?.room || !store.settings.comfort?.enabled)return missing;
       const plant=store.workshopPlant;
       if(!plant)return {reply:'小花盆还没种下小苗。'};
@@ -188,7 +188,8 @@ function propose(store,p,source,route,now=new Date()) {
       return {confirm:'把小花盆从'+v.place+'搬到'+climate.sites[target],plant,target,day:localDateKey(now)};
     }
     case 'water': {
-      if(!/浇|给.{0,5}花.{0,5}水/.test(source) || /别|不|没|假如|如果|提醒|明天|以后|每天|自动|定时|已经|浇过|昨天|现实|我家|家里|小时后|分钟后/.test(source)) return missing;
+      if(realPlant(source) || !/浇|给.{0,5}花.{0,5}水/.test(source) ||
+        /怎么|如何|用法|需要|应该|算了|取消|[“”「」"‘’]|别|不|没|假如|如果|提醒|明天|以后|每天|自动|定时|已经|浇过|昨天|现实|我家|家里|小时后|分钟后/.test(source)) return missing;
       const plant=store.workshopPlant;
       if(!plant) return {reply:'小花盆还没种下小苗。'};
       if(plant.watered===localDateKey(now)) return {reply:'今天已经浇过水了，不用再浇。'};
