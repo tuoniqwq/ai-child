@@ -265,9 +265,21 @@ function view(s,now=new Date()){
     stops:data.paused.includes('travel')?[]:stops(s,now),unread:unread(s,now),
     growth:enabled(s,'growth'),proactive:!!s.settings.proactive};
 }
-function guidance(text){
-  if(!/小世界|成长树|作息|一起看电影|放映室|画展|展览|小调|哼歌|旅行地图|小收藏|合写|创作间|四季|疑惑|惊喜/.test(text||''))return [];
-  return ['小屋 → 创作间可以看成长树、作息和四季，标记旅行地图、一起写书、分享单帧电影画面。可以拒绝邀请，没有看到画面或完成记录时不要假装做过。'];
+const pageLabels={world:'小世界',tree:'成长树',rhythm:'作息',movie:'放映室',gallery:'画展',music:'小调',travel:'旅行地图',
+  collection:'小收藏',book:'合写',seasons:'四季',doubt:'疑惑',gift:'惊喜'};
+function guidance(text,topics=require('./ability-book').topicsFor(text),store){
+  if(!topics.includes('创作间'))return [];
+  const lines=['小屋 → 创作间可以看成长树、作息和四季，标记旅行地图、一起写书、分享单帧电影画面。',
+    '放映室需逐次确认，不能连续看屏幕。小世界可保留私人页，也能自选小调、礼物、收藏和画展。',
+    '可以拒绝邀请，没有看到画面或完成记录时不要假装做过。'];
+  if(store){
+    try{
+      const data=state(store);
+      if(data.paused.length)lines.unshift('当前暂停：'+data.paused.map(k=>pageLabels[k]).join('、')+'。');
+      if(data.resting)lines.push('小世界已经暂时放下。');
+    }catch{lines.unshift('暂时无法核对创作间的开关。');}
+  }
+  return lines;
 }
 function hint(s,text,now=new Date()){
   const lines=[];
@@ -281,4 +293,4 @@ function hint(s,text,now=new Date()){
   }
   return lines;
 }
-module.exports={guidance,decision,full,state,change,accept,offer,view,hint,unread,revise,kinds,period};
+module.exports={guidance,decision,full,state,change,accept,offer,view,hint,unread,revise,kinds,period,pageLabels};

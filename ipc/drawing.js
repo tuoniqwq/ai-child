@@ -285,12 +285,12 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     return provider;
   }
 
-  async function drawForText(subject, delivery, provider) {
+  async function drawForText(subject, delivery, provider, show=true) {
     // 慢的时候才提示：一两秒就出图的话，多一条灰字只会显得吵
     const slowHint = setTimeout(() => notifyNote('它去画「' + subject + '」了，要等十几秒'), 12000);
     try {
       const drawn = await drawImage({ provider, prompt:subject, caption:subject, show:false });
-      delivery.send('child-image', { ...drawn, kind:'draw' });
+      if(show)delivery.send('child-image', { ...drawn, kind:'draw' });
       return { ...drawn, subject };
     } catch (e) {
       console.log('[画图] 失败：' + e.message);

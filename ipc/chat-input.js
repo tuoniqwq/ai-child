@@ -146,10 +146,13 @@ function createChatInput({
     if (/^恢复主动(?:聊天|联系)[。！!]*$/.test(clean) && store.emotion.contactPausedUntil) {
       return {decision:{action:'resume'},plan:{confirm:'解除临时暂停，仍遵守主动联系和勿扰设置'},settings};
     }
-    const water=/^(?:请|你|帮我|给我|去|现在|给|把|小屋的|小屋里|小花盆|花盆|小花|花){0,8}浇(?:点|一下|一次|些)?水(?:吧|啦|呀)?[。！!]*$/.test(clean);
+    const water=/^(?:请|你|帮我|给我|去|现在|给|把|小屋的|小屋里的?|小花盆|花盆|小花|花){0,8}浇(?:点|一下|一次|些)?水(?:吧|啦|呀)?[。！!]*$/.test(clean);
+    const site=require('../core/ability-book').siteRequest(clean);
+    if(site && !(settings.comfort?.enabled && settings.intent?.room))
+      return {reply:'聊天里的小屋互动还没开。可以去「小屋 → 小花盆」手动移盆。'};
     if(water && !(settings.comfort?.enabled && settings.intent?.room))
       return {reply:'聊天里的小屋互动还没开。可以去「小屋 → 小花盆」手动浇水。'};
-    const decision=water?{action:'water'}:await intent.assess(store,brain,clean);
+    const decision=site?{action:'site'}:water?{action:'water'}:await intent.assess(store,brain,clean);
     if (changed()) return stale;
     if(drawingInquiry(clean) && decision?.action!=='progress')
       return {reply:'你是想查画画进度，还是想看看某幅画？可以告诉我画题，我先不画新的。'};
@@ -192,7 +195,7 @@ function createChatInput({
     try { reply=intent.apply(store,workshop,decision,plan); }
     catch (err) { return '这次没有完成：'+err.message; }
     if (['change','cancel'].includes(decision.action)) remindersChanged(plan.record?.id);
-    if (['walk','move','buy','topic','water'].includes(decision.action)) sendVisible('child-workshop-changed');
+    if (['walk','move','buy','topic','water','site'].includes(decision.action)) sendVisible('child-workshop-changed');
     return reply;
   }
 
@@ -268,6 +271,19 @@ function createChatInput({
     const {capabilityQuestion}=media;
     const { fileReply, artwork, localOnly, initialFileRoute, visionOn } = media;
     let { attachment } = media;
+    if(!localOnly && !capabilityQuestion && !fileReply && !artwork && !attachment && !withImage && !payload?.artworkRef){
+      const settings=store.settings;
+      const plan=require('../core/research-drawing').planFor(clean,settings);
+      if(plan){
+        const stop=localReply=>({localReply,localProvider:'本机助手',hasAttachment:false,directDraw:false});
+        if(plan.reply)return stop(plan.reply);
+        const answer=await askBox({type:'question',title:'确认这几步操作',message:plan.confirm+'？',
+          detail:'只搜索列出的词。缺少搜索结果就不画图。取消后所有步骤都不执行。',
+          buttons:['确认','取消'],defaultId:1,cancelId:1});
+        if(answer.response!==0)return stop('已取消，没有搜索、画图或设置提醒。');
+        return {plan,timed:plan.timed,intentSettings:settings,hasAttachment:false,directDraw:true};
+      }
+    }
     const pair=!localOnly && !capabilityQuestion && !fileReply && !artwork && pairedTasks(clean);
     let { localReply, localProvider, timed, view } = pair && (pair.draw || (!attachment && !withImage))
       ? {localReply:pair.clock,localProvider:'本机提醒',timed:pair.timed}

@@ -3,7 +3,7 @@ const inner=require('./inner-life');
 const {avatarContext}=require('./avatar-history');
 const comfort = require('./comfort');
 const {capabilityLines,capabilityParts} = require('./capabilities');
-const {topicsFor,needsHistory,continuation,identity,conversationVoice,normalizeSpeechPreference}=require('./dialogue');
+const {needsHistory,continuation,identity,conversationVoice,normalizeSpeechPreference}=require('./dialogue');
 const {inspiration}=require('./life-links');
 const { soundHint } = require('./system-sound');
 const {backgroundRows} = require('./file-context');
@@ -237,7 +237,7 @@ function backgroundLines(store, opts) {
   const text = opts.clean ?? opts.userText;
   const roomTopic = Object.hasOwn(store, 'workshopRoom') && isRoomTopic(text);
   const priceQuestion=asksFurniturePrice(text);
-  const roomRelevant=roomTopic || priceQuestion || needsRoomScene(text);
+  const roomRelevant=roomTopic || priceQuestion || (needsRoomScene(text) && !require('./ability-book').realPlant(text));
   const selfNote=uniqueSentences(p.selfNote);
   // 房间问题优先装入实时布置，小上下文裁剪时也能保留。
   const roomFacts = roomTopic ? [
@@ -249,7 +249,7 @@ function backgroundLines(store, opts) {
     ...(/你(?:是怎么(?:诞生|来[的到]|被(?:做|创造)|记住|长大)|从哪(?:里|儿)?来|的来历|是被谁|是谁做|怎么记住|怎么长大)|谁(?:创造|开发|做)(?:了|的)你/.test(text || '') ?
       ['关于来历：这个程序由 tuoniqwq 和 OpenAI Codex 一起开发。你借助模型回答，靠本地存档延续经历，可能记错。知道来历不等于亲历或读过纪念册。'] : []),
     ...require('./story').promptLines(store,opts.now,text,roomRelevant),
-    ...require('./atelier').guidance(text),
+    ...require('./atelier').guidance(text,opts.topics,store),
     '当前心情：'+inner.current(store,opts.now,true),
     ...inner.relationship(store,text,opts.now),
     ...(opts.basic?[]:chatExtras(store,text,opts.now)),
@@ -264,7 +264,7 @@ function backgroundLines(store, opts) {
     lines.push('【小屋】' + describeRoom(store.workshopRoom, !roomTopic));
     const plan=require('./agency').roomNote(store,opts.now);
     if(plan) lines.push(plan);
-    if (!roomTopic) lines.push(roomScene(opts.now,store.workshopPlant));
+    if (!roomTopic && !opts.topics?.includes('花盆')) lines.push(roomScene(opts.now,store.workshopPlant));
     const visitor=require('./garden').hint(store,opts.now);
     if(visitor)lines.push(visitor);
     if (priceQuestion) {
@@ -390,11 +390,11 @@ function buildSystemPrompt(store, userText, opts = {}) {
   const last=currentTurn ? opts.previousInteraction : store.emotion.lastInteraction;
   const clock=clockLines(now,last,hasHistory);
   const text=opts.clean ?? userText;
-  const topics=topicsFor(text);
+  const topics=require('./ability-book').conversationTopics(text,history,currentTurn,now);
   const capabilities=capabilityParts(store,now,{text,topics,question:opts.question,vision:opts.vision});
   const look=avatarContext(store,now,text,opts.turnCache?.avatarNotice);
   const lead=[...clock,...identity(store.persona),...look,...capabilities.status];
-  const fixed=[...lead,...capabilities.lines,...backgroundLines(store,{...opts,userText,now})];
+  const fixed=[...lead,...capabilities.lines,...backgroundLines(store,{...opts,userText,now,topics})];
 
   // 记忆先算出来：召回的旧事要排除已入选的这些，否则同一句会在提示词里出现两遍
   // 普通和增强窗口共用本轮的记忆排序，裁剪只操作各自的副本。

@@ -10,18 +10,7 @@ const {describeRoom,roomViewFacts,furniturePrices,SLOTS} = require('./room');
 const kit=require('./house');
 const fileContext = require('./file-context');
 
-const groups = {
-  reminder: ['remind','change','cancel','todos','clarifyTime','clarifyTasks'],
-  drawing: ['draw','edit','progress'],
-  web: ['search'],
-  file: ['file'],
-  memory: ['remember'],
-  outreach: ['pause','resume','topic'],
-  promise: ['promises','promise','fulfilled'],
-  time: ['clock','elapsed'],
-  room: ['room','buy','move','walk','water','plant','activity','results','interests','album'],
-  emotion: []
-};
+const {groups,rules,allowedGroups}=require('./ability-book');
 const tones = {
   vent:'对方想倾诉。听具体发生了什么，先别开方子，不给情绪下定义。',
   company:'对方想有人陪一会儿。简单接住这句话就好，不追问，不催着振作。',
@@ -30,18 +19,6 @@ const tones = {
   upset:'对方可能不太开心，先听对方说，避免说教。',
   playful:'对方可能在开玩笑，顺着语气轻松回应。',
   happy:'对方可能在分享开心的事，可以一起高兴。'
-};
-const rules = {
-  reminder:'remind新增待办，change改时间，cancel取消，todos列出。text写事项，修改或取消用原事项名称。没说具体时间不要猜。区分提醒时间、背景时间、截止时间和后续更正。明确要提醒但日期或时段有歧义选clarifyTime，多件事无法安全拆开或指代不清选clarifyTasks。明确撤回不新增。',
-  drawing:'progress查画画进度，包括问以前的画有没有下文，text只摘原句中的主体，不带“让我画”等动词。只有明确要求现在出新图、兑现或重画才选draw，text写完整画题。edit在已有画上续画，text写修改要求。评价、转述、假设、询问能力或画法选chat。无法区分查进度和新画时选chat。',
-  web:'search明确需要查询外部资料，text提炼公开搜索词，禁含隐私、网址。',
-  file:'file阅读文件，text只取本句原样文件名；指刚才的附件则留空。',
-  memory:'remember对方希望长期记住的稳定事实，text用对方原话，排除猜测、临时状态和秘密。',
-  outreach:'pause要求暂时不打扰，resume恢复主动联系，topic下次主动聊的主题写进text。',
-  promise:'promises查未完成承诺，promise记录明确约定，by填child或user，fulfilled标记已经兑现。text写承诺内容，愿望不算。',
-  time:'clock问本地日期或时间，elapsed问距上次聊天的时间。可换算相对日期，时刻模糊则when留空。',
-  room:'activity查今天或昨天小屋活动，results查今天完成事项，interests查兴趣，album查相册概况，plant查浇水状态，water明确要求给虚拟花盆浇水。room问小屋布置，buy买家具，move搬家具，walk走过去。text填用户说的家具全名或地毯。slot填窗边、左墙、右墙、门左、门右、书角或卧室、书房、画室、阳台、小院、阁楼。',
-  emotion:'tone优先区分想倾诉vent、只要陪伴company、明确求建议advice。也可选tired、upset、happy、playful。没依据留空，不诊断。'
 };
 function normalize(raw) {
   return Object.fromEntries(Object.keys(groups).map(k=>[k,raw?.[k]===true]));
@@ -69,6 +46,7 @@ function decode(reply,keys) {
 
 // 只放行无歧义的整句。不能用“没命中关键词”排除用户委婉提出的操作。
 function simpleChat(text) {
+  if(/^(?:先)?(?:别|不要|不用)(?:给)?(?:小屋里的?|小屋的)?(?:小花盆|花盆|小花|花)?浇(?:点|一下|一次|些)?水(?:了|吧)?(?:[，, ]*我只是随口说说)?[。！!]*$/u.test(text.trim()))return true;
   if(require('./chat-tone').allowsQuiet(text) ||
     /^(?:那[，,\s]*)?(?:为什么|为啥|然后呢|后来呢|你呢|怎么说呢)[呀啊呢哦？?！!。~～\s]*$/u.test(text.trim())) return true;
   const line=text.trim().replace(/[！!。~～呀啦啊哦呢]+$/u,'');
@@ -83,9 +61,7 @@ async function assess(store,brain,text) {
   const order=orderFor(settings,'chat'), usable=id=>brain.isUsable(id);
   const providerId=(brain.health?.available(order,usable) ?? order).find(usable);
   if (!providerId) return null;
-  const keys=Object.keys(groups).filter(k=>settings.intent?.[k]===true &&
-    (k!=='web' || (settings.web?.enabled && !deniesWeb(text))) &&
-    (k!=='drawing' || settings.image?.enabled));
+  const keys=allowedGroups(settings).filter(k=>k!=='web'||!deniesWeb(text));
   if (!keys.length) return null;
   if(simpleChat(text)) return {action:'chat',local:true,keys};
   // 已经尝试统一判断的功能不再发旧版解析请求，避免超时或预算不足时再扣一次。
@@ -95,10 +71,12 @@ async function assess(store,brain,text) {
   try {
     const now=new Date();
     const input={前文:comfort.recent(store,4),最后一句:text};
+    // 普通聊天保持短等待。涉及具体操作时，给较慢的服务一次完整判断的机会，不加重试。
+    const wait=/提醒我|叫我|喊我|浇.{0,3}水|(?:花盆|那盆花).{0,14}(?:湿|干|长势|浇|搬|看看)|移盆|搬.{0,3}花盆|帮我(?:买|搬|画|查|搜|读)/u.test(text)?15000:6000;
     let truncated=false;
     const {reply}=await brain.chat([{role:'system',content:instructions(keys,now)},
       {role:'user',content:JSON.stringify(input)}],null,{
-      providerId,onlyPreferred:true,deadline:Date.now()+6000,outputLimit:220,
+      providerId,onlyPreferred:true,deadline:Date.now()+wait,outputLimit:220,
       extra:{key:'intent'},canContinue:current,reportRequest:r=>{if (r.outputLimit) truncated=true;}
     });
     if (!current()) return null;
@@ -199,6 +177,16 @@ function propose(store,p,source,route,now=new Date()) {
     }
     case 'resume': return {confirm:'解除临时暂停，仍遵守主动联系和勿扰设置'};
     case 'topic': return text ? {confirm:'添加下次可以主动聊的便签「'+text+'」'} : missing;
+    case 'site': {
+      const target=require('./ability-book').siteRequest(source);
+      if(!target || !store.settings.intent?.room || !store.settings.comfort?.enabled)return missing;
+      const plant=store.workshopPlant;
+      if(!plant)return {reply:'小花盆还没种下小苗。'};
+      const climate=require('./plant-climate'),v=climate.view(plant,now,store.story?.weather);
+      if(v.clockBack)return {reply:v.advice};
+      if(v.site===target)return {reply:'小花盆已经在'+v.place+'了。'};
+      return {confirm:'把小花盆从'+v.place+'搬到'+climate.sites[target],plant,target,day:localDateKey(now)};
+    }
     case 'water': {
       if(!/浇|给.{0,5}花.{0,5}水/.test(source) || /别|不|没|假如|如果|提醒|明天|以后|每天|自动|定时|已经|浇过|昨天|现实|我家|家里|小时后|分钟后/.test(source)) return missing;
       const plant=store.workshopPlant;
@@ -265,6 +253,13 @@ function apply(store,workshop,p,plan,now=new Date()) {
     case 'topic':
       workshop.changeTopic('add',{text,proactive:true});
       return '已'+plan.confirm+'。';
+    case 'site': {
+      if(store.locked || !store.settings.comfort?.enabled || !store.settings.intent?.room ||
+        plan.day!==localDateKey(now) || plan.plant!==workshop.state.plant)return '小花盆、设置或日期变了，这次没有移盆。';
+      const v=workshop.tendPlant('site',plan.target,now);
+      return v?.site===plan.target && workshop.state.plant?.climate?.site===plan.target
+        ? '小花盆已搬到'+v.place+'。'+v.advice : '没能确认移盆结果，请查看小花盆。';
+    }
     case 'water': {
       if(plan.day!==localDateKey(now) || plan.plant!==workshop.state.plant || plan.plant.watered===plan.day)
         return '小花盆或日期变了，这次没有浇水。';

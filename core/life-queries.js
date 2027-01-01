@@ -25,6 +25,8 @@ function matchQuery(text,name) {
   if(/^(?:你)?(?:最近|现在|这几天)?(?:在琢磨什么|有什么好奇的事|有什么想弄明白的(?:事|问题)|在好奇什么)$/.test(q)) return {kind:'question'};
   if(/^(?:你)?(?:有没有|有)?给未来的自己写(?:过|了)?信$/.test(q)) return {kind:'letter'};
   if(/^(?:你)?(?:现在|还有|的)?(?:画画进度|画图进度|画画心愿|待画清单|哪些画还没画完|还有哪些画没画完|有哪些画没画完)(?:怎么样|如何|到哪了?)?$/.test(q)) return {kind:'progress'};
+  // 明确指向模拟花盆的只读问题，网络慢时也能看到当前读数。不能吞掉同一句的操作。
+  if(/^(?:帮我|请|能不能|你|看看|看下|查一下){0,4}(?:小屋里?的?|你的|你种的|你养的)?(?:这盆花|那盆花|小花盆|花盆)(?:现在|今天|里面|里|的|盆土|土壤|土){0,5}(?:干不干|湿不湿|干了没|湿度多少|湿度是多少|缺水吗?|缺不缺水|长势如何|长得怎么样|温度多少|温度是多少|生长进度多少|进度是多少)(?:呀|呢|啊)?(?:[，,]?(?:你)?(?:能不能|可以|帮我)?(?:看看|看一下))?$/u.test(q))return {kind:'plant'};
   const inquiry=drawingInquiry(addressed);
   if(inquiry?.kind==='progress') return inquiry;
   if(/^(?:你)?(?:能不能|能|可以|帮我|给我|请|我想|带我|咱们|我们|一起){0,3}(?:打开|翻翻|翻一下|看一下|看看)(?:你的|我们的|一下)?(?:成长)?相册$/.test(q)) return {kind:'album',view:'album'};
@@ -141,9 +143,7 @@ function queryLife(store,workshop,query,text,now=new Date()) {
     }
     case 'plant': {
       const p=workshop.getPlant(now);
-      if(!p)return '小花盆还没种下小苗。';
-      return (p.wateredToday?'今天已经浇过水了。':'今天还没有浇水。')+
-        (p.faded?p.advice:p.drinkingRain?'小院正在下雨。':'盆土湿度 '+p.moisture+'%，'+p.condition+'。');
+      return require('./garden').report(p,now,store.story?.weather);
     }
     case 'album': return '「成长 → 成长相册」里可以按月份找旧画、共创和日记。点开一张画，还能接着一起画。';
     default: return '';

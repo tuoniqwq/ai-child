@@ -39,6 +39,18 @@ function canOpenNotebook(store,now) {
   return !roomSleeping(now) && canUse(store,'room');
 }
 
+// 参考技能本真实的执行结果，独处只看到已允许选项的统计，不传教过的原文。
+function practice(store,choices){
+  if(!canUse(store,'growth') || !store.skills?.enabled)return '';
+  const rows=[];
+  for(const [choice,id,label] of [['draw','art','画图'],['web','web','查资料'],['bedtime','writing','讲故事']]){
+    if(!choices.includes(choice) || !store.skills.enabled(id))continue;
+    const p=store.skills.data?.progress?.[id];
+    if(p && (p.done || p.failed))rows.push(label+'完成'+p.done+'次'+(p.retry?'，上次未完成':''));
+  }
+  return rows.length?' 技能本记录：'+rows.join('、')+'。可再试、探索别的或休息，次数不代表你的喜好。':'';
+}
+
 function questions(store,due,now) {
   const {settings}=store;
   const fields={};
@@ -53,12 +65,12 @@ function questions(store,due,now) {
     if(available.generate && canUse(store,'growth') && +now-Date.parse(store.emotion.lastInteraction)>=3*3600000)
       choices.push('sketch');
     if(choices.includes('sketch') && imageConfig(settings.image).drawMode==='pixel') choices.push('draft');
-    if(store.skills?.invitation(now)) choices.push('bedtime');
+    if(store.skills?.invitation?.(now)) choices.push('bedtime');
     fields.next='只为这一次选一项 '+choices.join('/')+'，结合你自己的念头。'+
       (choices.includes('quiet')?'quiet 表示想独处。':'')+
       (choices.includes('sketch')?'sketch 表示自由画留在本机相册，不发聊天。':'')+
       (choices.includes('draft')?'draft 表示在相同额度内留一幅未完成的像素画，隔天再决定，不会自动续画。':'')+
-      (choices.includes('bedtime')?'bedtime 表示邀请听连载。':'')+'不确定就留空。';
+      (choices.includes('bedtime')?'bedtime 表示邀请听连载。':'')+'不确定就留空。'+practice(store,choices);
   }
   if(enabled(store,'room')) {
     const owned=possessions(store.workshopRoom).map(item=>item.id);

@@ -1,7 +1,7 @@
 'use strict';
 const {randomUUID}=require('node:crypto');
 const {localDateKey,validCalendarDay}=require('./util');
-const {enabled}=require('./comfort');
+const {enabled,canUse}=require('./comfort');
 const kit=require('./house');
 const climate=require('./plant-climate');
 const {kinds,known,typeOf}=climate;
@@ -17,6 +17,9 @@ const index=i=>Number.isInteger(i)&&i>=0&&i<birds.length;
 const count=n=>Number.isSafeInteger(n)&&n>=0;
 function valid(g){
   if(g===undefined)return true;
+  if(g?.observations!==undefined && (!Array.isArray(g.observations) || g.observations.length>12 ||
+    !g.observations.every(o=>o && known(o.kind) && climate.isSite(o.site) && validCalendarDay(o.day) &&
+      count(o.progress) && o.progress<=100 && count(o.moisture) && o.moisture<=100 && count(o.generation))))return false;
   if(!g || !Array.isArray(g.flowers) || !Array.isArray(g.visits) || g.visits.length>60 ||
     typeof g.auto!=='boolean' || ![g.displays,g.names].every(o=>o && typeof o==='object' && !Array.isArray(o)))return false;
   const ids=new Set();
@@ -123,10 +126,21 @@ function scene(state,now){
   const flowers=Object.fromEntries(Object.entries(g.displays).map(([spot,id])=>[spot,kinds[g.flowers.find(f=>f.id===id).kind].color]));
   return {flowers,visitor:v?describe(g,v):null,visits:g.visits.slice(0,8).map(item=>describe(g,item))};
 }
+// 只记主动选择观察时的模拟读数，不记录模型写的描述，也不把养育者的操作当成孩子的经历。
+function experience(g,now){
+  const recent=g?.observations?.filter(o=>o.day<=localDateKey(now)).slice(-2);
+  return recent?.length?'你曾主动观察：'+recent.map(o=>o.day+' '+kinds[o.kind].title+'第'+o.generation+'代，'+
+    climate.sites[o.site]+'，进度'+o.progress+'%，湿度'+o.moisture+'%').join('；')+'。是当时的读数，不代表现在。':'';
+}
 function offer(store,now){
   const garden=store.workshopGarden,plant=store.workshopPlant,fields={};
   const visit=current(garden,now);
   if(enabled(store,'room') && now.getHours()>=7 && now.getHours()<19){
+    if(plant && !plant.faded && canUse(store,'growth') && garden?.observations?.at(-1)?.day!==localDateKey(now)){
+      const v=climate.view(plant,now,store.story?.weather);
+      if(!v.clockBack && !v.faded)fields.observePlant=report(plant,now,store.story?.weather)+experience(garden,now)+
+        '想记一次观察填 watch，也可以留空。观察不会浇水或移盆。';
+    }
     if(visit && !visit.observed){
       fields.visitor='模拟小屋窗边来了'+describe(garden,visit).title+'，第'+visit.number+'次。想观察填 watch'+
         (garden.names[visit.bird]?'':'，想取名就填 name: 后接一至六个汉字')+'，没兴趣留空。';
@@ -137,12 +151,18 @@ function offer(store,now){
         (recent.length?'你以前挑过：'+recent.join('、'):'');
     }
   }
-  return {garden,plant,fields,visit};
+  return {garden,plant,fields,visit,day:localDateKey(now)};
 }
 function decide(store,state,offered,result,now){
   if(!offered || store.locked || offered.garden!==state.garden || offered.plant!==state.plant)return;
   const fresh=offer(store,now);
   let next=state;
+  if(offered.fields.observePlant && fresh.fields.observePlant && offered.day===fresh.day && result.observePlant==='watch'){
+    const g=structuredClone(state.garden||empty()),v=climate.view(state.plant,now,state.story?.weather);
+    g.observations=[...(g.observations||[]).slice(-11),{day:fresh.day,kind:v.kind,generation:v.generation||1,
+      site:v.site,progress:v.progress,moisture:v.moisture}];
+    next={...next,garden:g};
+  }
   if(offered.fields.seed && fresh.fields.seed && known(result.seed)){
     const parent=state.garden.flowers.find(f=>!f.used && f.kind===result.seed);
     next=change(state,'sow',{kind:result.seed,from:parent?.id},now,4,true);
@@ -165,4 +185,31 @@ function hint(store,now=new Date(),inspiration=false,speaking=false){
   return '模拟小屋的窗边来客：'+v.day+' '+describe(g,v).title+'第'+v.number+'次来，'+
     (v.observed?(speaking?'我留意过':'你留意过'):'只有来访记录')+'，'+(current(g,now)===v?'还在窗边':'已飞走')+'。';
 }
-module.exports={kinds,typeOf,valid,marks,seed,settle,change,view,arrival,scene,offer,decide,hint};
+
+function report(plant,now,weather){
+  const v=climate.view(plant,now,weather);
+  if(!v)return '小花盆还没种下小苗。';
+  if(v.clockBack)return '模拟小花盆：'+v.species+'。'+v.advice;
+  const progress=v.faded?'花期已过':v.bloomed?'花期还剩约'+v.flowerDays+'天':'生长进度'+v.progress+'%';
+  return ['模拟小花盆：'+v.species+'，第'+(v.generation||1)+'代，'+v.label+'，'+progress+'。',
+    '位置：'+v.place+'，'+v.sky+'，'+v.temperature+'℃，光照'+v.light+'，盆土湿度'+v.moisture+'%，'+v.condition+'。',
+    (v.wateredToday?'今天已经浇过水。':'今天还没浇水。')+(v.clockBack || v.faded ? v.advice :
+      (v.drinkingRain?'正在淋雨，先观察水分。':v.wateredToday && v.needsWater?'今天不能重复浇水。':v.advice))].join('');
+}
+function guidance(store,now,room,chat){
+  const lines=['小屋 → 小花盆。三个独立位置：书房窗边保暖避雨、有顶阳台避雨、露天小院能淋雨。'+(chat?'本轮未操作。说清移盆目的地或要求浇水后，由程序弹窗确认。口头答应不会触发操作。':'聊天移盆、浇水未开放，可手动操作。'),
+    '适宜时约1～3周开花，光温和水分影响进度，缺水能恢复。花谢自动留种，花开后可摆花或做共读书签。',
+    '每天最多浇一次。自动浇水'+(store.autoWater && room?'已开，运行时7点至21点按干湿补水':'未生效，可在生活手记设置')+
+      '。自主换种'+(store.workshopGarden?.auto && room?'已开，空盆或花谢时独处可选，也可不种':'未开')+'，聊天不直接换种。'];
+  if(Object.hasOwn(store,'workshopPlant')){
+    const p=store.workshopPlant;
+    lines.unshift(...report(p,now,store.story?.weather).split(/(?<=。)/).filter(Boolean));
+    if(p)lines.push(kinds[typeOf(p)].tip+'。按当前状态判断，不保证具体开花日期。');
+  }
+  if(room && canUse(store,'growth')){
+    const previous=experience(store.workshopGarden,now);
+    if(previous)lines.push(previous);
+  }
+  return lines;
+}
+module.exports={kinds,typeOf,valid,marks,seed,settle,change,view,arrival,scene,offer,decide,hint,report,guidance};

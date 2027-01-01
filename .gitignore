@@ -41,6 +41,7 @@
 !/tests/chat-cost-fixture.cjs
 !/tests/desktop-review.cjs
 !/tests/desktop-volume.cjs
+!/tests/live-abilities.cjs
 /assets/*
 !/assets/pixel-room.png
 !/assets/pixel-child.png

@@ -19,7 +19,7 @@ const abilities=[
   /^(?:读|读取|看|打开)(?:本地|电脑上的|我的)?(?:文件|文档|哪些文件|什么文件|(?:pdf|word|excel|ppt)(?:文件|文档)?)$/i,
   /^(?:(?:联|上)网(?:查资料|搜索|查东西)?|搜(?:索)?资料|查资料|搜索)$/,
   /^(?:(?:设置?|添加)?提醒(?:我)?|记(?:录)?待办|记住事情|记忆|写日记|看时间|报时)$/,
-  /^(?:找我(?:聊天)?|发消息|联系我|聊天|买家具|搬家具|走动|浇水|朗读|说话)$/,
+  /^(?:移盆|移动花盆|搬花盆|种花|换种|照顾小花盆|一起看电影|写书|办画展|教技能|找我(?:聊天)?|发消息|联系我|聊天|买家具|搬家具|走动|浇水|朗读|说话)$/,
   /^(?:听(?:到|见)?电脑(?:的)?声音|看(?:到|见)?(?:我的|电脑的)?(?:屏幕|桌面))$/
 ];
 function isAbility(part) {
@@ -71,6 +71,10 @@ function capabilityParts(store,now,{question=false,text='',vision=false,proactiv
   ];
   if (question) status.push('仅询问能力，本轮没执行操作。只聊问到的事，笼统问时举两三个生活例子，不照念设置。');
   const lines=[];
+  if(topics.includes('花盆')) lines.push(...require('./garden').guidance(store,now,comfort.enabled(store,'room'),s.comfort?.enabled && s.intent?.room));
+  if(general)lines.push('创作间能合写、送礼或看确认过的单帧画面。花盆能浇水、移盆、留种。');
+  if((general || topics.includes('画作') && topics.includes('联网')) && web.enabled && image.enabled && !pixelPaused)
+    lines.push('能组合查外观、画图和提醒，先一起确认。没有搜索结果就不画，已设提醒保留。');
   if (relevant('提醒') || relevant('约定')) lines.push('可查本机时间、记忆与承诺、待办和一次性提醒。');
   if (relevant('文件')) lines.push('可读手选附件'+(named?'、按文件名查双重授权范围。':'，未配置点名读取。'));
   if (relevant('小屋')) lines.push('小屋有想做的事、小花盆、一起画、续聊便签、我们的家（六个房间、窗边来客）和生活手记。「成长」可看本地相册。');
@@ -86,6 +90,13 @@ function capabilityParts(store,now,{question=false,text='',vision=false,proactiv
   if (proactive) return {status,lines};
   if(store.skills && relevant('技能'))
     lines.push('小屋的「技能本」可教新做法、导入文字、评价和暂停。说“教你一个技能：名称，做法”只生成草稿，需本人确认启用。问“你会哪些技能”能查进度。');
+  if(topics.includes('技能') && store.skills?.rows) {
+    const rows=store.skills.rows();
+    const enabled=rows.filter(r=>r.enabled);
+    const fixed=enabled.filter(r=>r.fixed).map(r=>r.name);
+    lines.push('技能本已启用：'+(fixed.join('、')||'暂无内置做法')+'。确认启用的自学做法有'+
+      (enabled.length-fixed.length)+'项。暂停、草稿不算已掌握。');
+  }
   if (relevant('主动联系')) {
     lines.push('主动联系最短间隔'+proactiveInterval(s)+'分钟，勿扰时不发，不保证到点就发。');
   }
@@ -99,19 +110,20 @@ function capabilityParts(store,now,{question=false,text='',vision=false,proactiv
     lines.push('点开原画可选「就这张画提问」，看图可单次授权。一起画可选像素画和区域，点「轮到它」，另存修改版。');
     if (image.enabled && image.vision && !paused('vision') && !paused('pixel') && comfort.canUse(store,'canvas')) lines.push('共创看图已开，可将整张画布交给看图服务。');
   }
-  if (/浇水|花盆|种花/.test(text)) lines.push('小花盆每天最多浇一次，可手动浇。房间自主生活'+
-    (comfort.enabled(store,'room')?'已开':'已关')+'，自动浇水'+(store.autoWater?'已开':'已关')+'，两者都开启且程序运行时，7点至21点按土壤干湿补水。');
-  if (/小花盆|种花|留种|压花/.test(text)) lines.push('花开可在小花盆里留种、摆花或做共读书签。自主换种'+
-    (store.workshopGarden?.auto?'已开，独处时可选':'未开')+'，聊天不直接换种。');
   if (general || /相册|生活手记|画画进度|做了什么|心愿/.test(text)) lines.push('可问今天的小屋活动、完成事项、兴趣或某幅画的进度，也能说“打开成长相册”或“打开生活手记”。只在本机翻记录，不凭标题猜画面或日记内容。');
   if (relevant('声音')) {
     lines.push('桌面小人'+(s.pet?.enabled?'已开':'已关')+'，系统朗读'+(s.voice?.enabled?'已开':'已关')+'。不能窥屏或听麦克风。');
     lines.push((soundHint(store,now)?'现在只感知播放音量':'当前没有实时音量读数')+'。「声音」里录制8秒、试听确认后才可识别内容。');
   }
   if ((question || relevant('约定') || topics.includes('小屋') || topics.includes('主动联系')) && comfort.canUse(store,'intent')) {
-    const actions={reminder:'提醒改期或取消',memory:'记事',outreach:'暂停联系和留便签',promise:'记约定',room:'走动、浇水和买搬家具'};
-    const enabled=Object.keys(actions).filter(key=>s.intent?.[key]);
-    if (enabled.length) lines.push('聊天里可提议'+enabled.map(key=>actions[key]).join('、')+'，需等对方确认。');
+    const {labels:actions,allowedGroups}=require('./ability-book');
+    const enabled=allowedGroups(s).filter(key=>!['emotion','time'].includes(key) &&
+      (key!=='drawing'||!pixelPaused) && (general || ({
+        room:topics.includes('小屋'),reminder:topics.includes('提醒'),web:topics.includes('联网'),
+        file:topics.includes('文件'),drawing:topics.includes('画作'),promise:topics.includes('约定'),
+        memory:topics.includes('约定'),outreach:topics.includes('主动联系')
+      })[key]));
+    if (enabled.length) lines.push('聊天里可提议'+enabled.map(key=>actions[key]).join('、')+'，推测的操作需等对方确认，以实际结果为准。');
   }
   return {status,lines};
 }

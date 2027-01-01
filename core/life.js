@@ -181,7 +181,7 @@ async function reflectLife(s,brain,now=new Date(),stillIdle=()=>true) {
   const next=agency.interpret(s,options,result,changes,now,new Date());
   if(changes.mood?.feeling) Object.assign(changes.mood,inner.detail(result,evidence,now));
   if(Object.keys(changes).length) patch(s,changes,now);
-  if(garden && (result.seed || result.visitor) && canContinue()){
+  if(garden && (result.seed || result.visitor || result.observePlant) && canContinue()){
     try {s.acceptGarden(garden,result,new Date());}
     catch {require('./activity-status').record(s,'小屋','花盆或窗边记录未保存，请检查磁盘');}
   }

@@ -1194,6 +1194,15 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.equal(read('workshop.json').plant.waters,1);
     assert.equal(read('workshop.json').autoWater,false);
     assert.equal(calls.length,0);
+    dialog.showMessageBox=async(...args)=>{
+      assert.match(args.at(-1).message,/小花盆.*搬到露天小院/);
+      return {response:0};
+    };
+    assert.match(await say('帮我把小花盆搬到露天小院吧'),/已搬到露天小院/);
+    assert.equal(read('workshop.json').plant.climate.site,'yard');
+    assert.match(await say('把花盆搬到小院'),/已经在/);
+    assert.equal(read('workshop.json').plant.waters,1);
+    assert.equal(calls.length,0);
     report.offlineLife=true;
     assert.match(await say('只在本机，临时隐私样本二'),/本机处理/);
     for(const [q,choice,pattern] of [

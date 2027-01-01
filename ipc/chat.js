@@ -71,17 +71,17 @@ function createChat({
     const drawn = await makePixelDrawing(subject, vision, 2, null, reference);
     if (reminderStatus) drawn.caption+='\n'+reminderStatus;
     const fileOrigin=reference ? fileContext.origin(reference.route) : undefined;
-    return savePixelTurn({id:userItem.archiveId, userItem, subject, drawn, fileOrigin}, delivery);
+    return saveImageTurn({id:userItem.archiveId, userItem, subject, drawn, fileOrigin}, delivery);
   }
 
-  async function savePixelTurn(job, delivery) {
+  async function saveImageTurn(job, delivery) {
     const {subject, drawn} = job;
     let item;
     try {
       item = await store.addChatMessage('assistant', drawn.caption, {image:drawn.rel, drawingSubject:subject, fileOrigin:job.fileOrigin});
     } catch (err) {
       drawingRetry = job;
-      return {ok:false, retryDrawing:job.id, saveOnly:true, reason:'像素画已保存在本机，聊天记录写入失败：' + err.message};
+      return {ok:false, retryDrawing:job.id, saveOnly:true, reason:(drawn.pixel?'像素画':'画作')+'已保存在本机，聊天记录写入失败：' + err.message};
     }
     drawingRetry = null;
     recordWishDrawing(subject, drawn.rel);
@@ -200,12 +200,38 @@ function createChat({
     if (payload?.retryDrawing) {
       if (!drawingRetry || payload.retryDrawing !== drawingRetry.id) throw new Error('这次配文重试已过期，图片保存在本机');
       if (!store.history.messages.includes(drawingRetry.userItem)) throw new Error('原对话已变更，图片保存在本机');
-      if (drawingRetry.drawn?.pixel) {
-        return savePixelTurn(drawingRetry, delivery);
+      if (drawingRetry.drawn) {
+        return saveImageTurn(drawingRetry, delivery);
       }
       if (!drawingRetry.result && drawingRetry.scope !== retryScope(drawingRetry.context)) throw new Error('接收方或授权已改变，请重新选择图片');
       return finishDrawing(drawingRetry, delivery);
     }
+  }
+
+  async function researchDrawing(turn,delivery,reminderStatus) {
+    const {userItem,plan,imgCfg}=turn;
+    const status=[reminderStatus].filter(Boolean);
+    const stop=reason=>answerLocally(userItem,[...status,reason].join('\n'),'本机助手',delivery);
+    const current=()=>!store.locked && store.settings===turn.intentSettings && fileRoute()===turn.initialFileRoute &&
+      store.history.messages.includes(userItem) && store.settings.web?.enabled && imageCfg().enabled;
+    let drawn;
+    try{
+      if(!current())return stop('设置或对话已变化，没有搜索或画图。');
+      const pages=await collectWebSections(plan.web.query,new AbortController(),plan.web);
+      if(!current())return stop('设置或对话已变化，停止画图。');
+      if(!pages.length)return stop('没有取得可用的搜索资料，这次没画图。');
+      const cues=require('../core/research-drawing').cues(pages);
+      status.push(cues?'搜索资料里的外观词：'+cues+'。':'取得了资料，没提取到外观词，按原画题创作。');
+      const subject=plan.drawing+(cues?'（外观参考：'+cues+'）':'');
+      drawn=imgCfg.drawMode==='pixel' ? await makePixelDrawing(subject,null,2,null,null,current)
+        : await drawForText(subject,delivery,checkedDrawingProvider(subject),false);
+      if(!drawn?.rel)throw Error('没有可确认的画作记录');
+      if(!current())return stop('画作已保存在本机。设置或对话已变化，没有在这里发送。');
+    }catch(err){
+      return stop((status.length>Number(!!reminderStatus)?'画图':'查画')+'未完成：'+err.message);
+    }
+    drawn.caption=[drawn.caption||plan.drawing,...status].join('\n');
+    return saveImageTurn({id:userItem.archiveId,userItem,subject:plan.drawing,drawn},delivery);
   }
 
   async function turnTools(turn, subject, delivery) {
@@ -240,6 +266,7 @@ function createChat({
     // 短提醒不能等绘图结束才开始计时。只在新消息这里写一次，补发配文不会重复添加。
     const reminderContext=userItem.localOnly?{localOnly:true}:{};
     const reminderStatus=turn.timed ? saveChatReminder(turn.timed,reminderContext) : '';
+    if(turn.plan?.combined)return researchDrawing(turn,delivery,reminderStatus);
     try {
       if(turn.replay?.image) {
         return await streamTextJob({id:userItem.archiveId,userItem,local:true,replay:turn.replay,
