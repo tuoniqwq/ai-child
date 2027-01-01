@@ -5,7 +5,11 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const read=name=>fs.readFileSync(path.join(__dirname,'..',name));
 test('像素小屋入口、场景与角色都在桌面程序的运行目录',()=>{
   const html=read('renderer/index.html').toString();
-  assert.match(html,/data-room="pixel"[^>]*>像素小屋/);
+  assert.match(html,/data-room="home"[^>]*>我们的家/);
+  assert.doesNotMatch(html,/data-room="pixel"|id="pixel-scene"/);
+  assert.match(html,/id="room-home"[^]*id="room-sprite"[^]*id="pixel-actions"/);
+  assert.equal(html.match(/id="pixel-hint"/g).length,1,'绘图设置的提示不能被小屋覆盖');
+  assert.match(html,/id="home-hint"/);
   assert.doesNotMatch(html,/面对面|previews\//);
   for(const script of ['pixel-child','pixel-room']){
     assert.ok(html.includes('src="'+script+'.js"'));

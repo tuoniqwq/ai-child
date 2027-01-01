@@ -1066,7 +1066,8 @@ function registerWorkshopIPC(paintTogether) {
   handleIPC('workshop-wishes', () => workshop.getWishes());
   handleIPC('workshop-pin', (_event, id) => workshop.pin(id));
   handleIPC('workshop-unpin', (_event, id) => workshop.unpin(id));
-  handleIPC('workshop-plant', () => workshop.getPlant());
+  handleIPC('workshop-plant', (_event,details) => details===true ?
+    {plant:workshop.getPlant(),garden:require('./core/garden').view(workshop.state),enabled:comfort.enabled(store,'room')} : workshop.getPlant());
   handleIPC('workshop-living', () => keepsakes.livingView(store,workshop.state));
   handleIPC('workshop-auto-water', (_event,value) => workshop.setAutoWater(value));
   handleIPC('growth-album', () => keepsakes.readAlbum(store,workshop));
@@ -1094,7 +1095,11 @@ function registerWorkshopIPC(paintTogether) {
     result.pendingArt=workshop.state.wishes.filter(w=>w.status==='waiting' && !w.cancelledAt).length;
     result.recentArt=require('./core/house-state').latestCanvas(workshop.state);
     result.roomEnabled=comfort.enabled(store,'room');
-    result.plantStage=workshop.getPlant()?.stage;
+    const plant=workshop.getPlant();
+    result.plantStage=plant?.stage;
+    result.flowerColor=plant?.color;
+    result.watered=plant?.wateredToday;
+    result.garden=require('./core/garden').scene(workshop.state,new Date());
     result.weather=store.story?.weather || 'season';
     try { result.activity=life.roomActivity(store,result.room); } catch { /* 房间本身仍可使用。 */ }
     return require('./core/house-state').displayRoom(result);
@@ -1200,6 +1205,7 @@ app.whenReady().then(() => {
   workshop = new Workshop(store);
   store.skills = new (require('./core/skills').SkillBook)(store);
   workshop.onPlansChanged=()=>sendVisible('child-living-changed');
+  workshop.onGardenChanged=()=>sendVisible('child-workshop-changed');
   artworks = artworkIndex(store, () => workshop.state.editions);
   const backfill = setTimeout(() => artworks.backfill(),15000);
   app.once('will-quit',()=>{ clearTimeout(backfill); artworks.flush(); });
@@ -1278,7 +1284,8 @@ app.whenReady().then(() => {
       const home = room.autoBuy && room.lastVisit<localDateKey(now) ? workshop.furnishRoom('visit',undefined,now).room :
         room.house ? workshop.furnishRoom('tick',undefined,now).room : room;
       const watered=workshop.careForPlant(now);
-      if ((life.roomActivity(store,home,now,watered)!==old || room!==workshop.state.room && room.house) && windowOpen()) win.webContents.send('child-workshop-changed');
+      const arrived=workshop.visitWindow(now);
+      if ((life.roomActivity(store,home,now,watered)!==old || arrived || watered || room!==workshop.state.room && room.house) && windowOpen()) win.webContents.send('child-workshop-changed');
     } catch (err) { console.log('[小屋] 活动未更新：'+err.message); }
   }
   updateRoom();

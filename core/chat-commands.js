@@ -79,6 +79,7 @@ function createChatCommands(store, attachmentCharCap, workshop) {
       ? clean.slice(name.length).replace(/^[，,、\s]+/,'') : clean,pending);
     if (timed) return {localProvider:'本机提醒',timed};
     let room = localRoomAnswer(clean, store.workshopRoom, store.workshopPlant);
+    if(room.includes('挂钟跟着电脑时间走'))room+=require('./garden').hint(store,new Date(),false,true);
     if(store.story && (room.includes('挂钟跟着电脑时间走') || /^(?:你|你的)?(?:小屋|房间)(?:的|里)?窗外(?:是|在|什么|天气|下|有)/.test(clean))) {
       const sky=require('./room-time').roomWeather(new Date(),store.story.weather);
       room+='小屋窗外'+({snow:'飘着雪',rain:'下着雨',clear:'是晴天'}[sky])+'，是模拟的天气。';

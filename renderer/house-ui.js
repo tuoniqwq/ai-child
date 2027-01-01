@@ -1,4 +1,4 @@
-function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
+function createHouseUI({control,show,changeRoom,tell,refresh,active,water}) {
   const kit=houseKit,panel=$('house-panel'),walker=$('room-walker'),prop=$('room-prop'),scene=$('room-scene');
   const avatar=$('room-avatar'),sprite=$('room-sprite');
   let decoded=false;
@@ -6,6 +6,55 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
   let space='bedroom',tab='',filter='今日',selected='',game='',shared='',data,h,list=[],first=true;
   let timer,walk,forecast,sequence=0,guest='',animation,previewKey=0,walkPreference=null;
   const available=()=>active() && !document.hidden;
+  let preview=null,restore,paused=false;
+  const pixel=createPixelRoom({control,perform});
+  function resetPreview(){
+    clearTimeout(restore);preview=null;
+  }
+  function location(){
+    const board=scene.getBoundingClientRect(),body=walker.getBoundingClientRect();
+    return walker.hidden || !board.width?[115,125]:
+      [(body.left+body.width/2-board.left)*240/board.width,(body.bottom-board.top)*150/board.height];
+  }
+  async function perform(name,to){
+    if(!available() || !data)return;
+    if(name==='scarf'){pixelChild.toggleScarf();motion();return;}
+    if(name==='pause'){
+      paused=!paused;
+      if(paused){
+        const [x,y]=location();
+        clearTimeout(timer);clearTimeout(restore);sequence++;
+        walk?.cancel();animation?.cancel();position(walker,x,y);position(prop,x,y);
+        clearInterval(forecast);
+        $('room-home').classList.add('paused');
+        $('pixel-pause').textContent='播放';
+        $('home-hint').textContent='动画已暂停，点播放或选择动作继续。';
+        return;
+      }
+      resetPreview();motion();weather();return;
+    }
+    if(name==='water'){
+      if(data.plantStage==null)return show('plant');
+      const previous=space;
+      if(!await water() || !available() || space!==previous)return;
+      travel('balcony');
+    }
+    const from=location();
+    resetPreview();
+    if(paused){paused=false;weather();}
+    if(name==='walk')to??=[from[0]>120?55:185,120];
+    preview={pose:name,from,to:name==='water'?[112,82]:to};
+    motion();
+    restore=setTimeout(()=>{resetPreview();if(available())motion();},({book:7000,rest:7000,water:5000,walk:5200,wave:2300})[name]||4000);
+  }
+  scene.onclick=e=>{
+    const r=scene.getBoundingClientRect(),x=(e.clientX-r.left)*240/r.width,y=(e.clientY-r.top)*150/r.height;
+    const [px,py]=location();
+    if(!walker.hidden && Math.abs(x-px)<17 && y>py-49 && y<=py)perform('wave');
+    else if(y>=72)perform('walk',[x,y]);
+  };
+  $('home-plant').onclick=()=>show('plant');
+  $('home-bird').onclick=()=>{if(data)interact('bird');};
   const text=(tag,value,css='')=>{const el=document.createElement(tag);el.textContent=value;el.className=css;return el;};
   const note=value=>panel.append(text('p',value));
   const row=(...els)=>{const r=text('div','','house-row');r.append(...els);panel.append(r);return r;};
@@ -21,6 +70,7 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     tree:'看看小树',globe:'转转地球仪',fish:'看水波',train:'开小火车',beat:'打节拍',clay:'捏陶泥'};
   function choose(next,id='') {
     if(!data)return;
+    resetPreview();
     tab=next;selected=id;game='';shared='';guest='';
     panel.replaceChildren();renderPanel();motion();
   }
@@ -68,8 +118,18 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
   }
   function draw(now) {
     if(!data)return;
+    const visitor=data.garden?.visitor;
+    if(visitor && (+now-Date.parse(visitor.time)>=7200000 || +now<Date.parse(visitor.time) || now.getHours()>=19)){
+      data.garden.visitor=null;
+      hits.querySelector('[data-item=visitor]')?.remove();
+      $('home-bird').textContent='窗边来客';$('home-bird').classList.remove('arrived');
+      if(tab==='一起' && selected==='bird')renderPanel();
+    }
+    $('home-plant').textContent=data.plantStage===4?'小花盆 · 已开花':'小花盆';
+    $('pixel-water').lastChild.textContent=data.watered?'已浇':'浇花';
+    $('pixel-water').disabled=!!data.watered;
     drawRoom(here(),now,data.weather,data.art,{space,decor:h.decor,book:h.book,shelfSpace:visibleShelf(list),canvasArt:data.canvasArt,
-      uses:h.uses,plantStage:data.plantStage,bookPage:data.bookPage,blocks:h.blocks,draft:window.currentSketch?.(),pending:data.pendingArt});
+      uses:h.uses,plantStage:data.plantStage,flowerColor:data.flowerColor,garden:data.garden,bookPage:data.bookPage,blocks:h.blocks,draft:window.currentSketch?.(),pending:data.pendingArt});
     const season=['冬','春','夏','秋'][Math.floor(((now.getMonth()+1)%12)/3)];
     const skyName={clear:'晴',rain:'雨',snow:'雪'}[roomWeather(now,data.weather)];
     $('house-caption').textContent=season+' · '+scene.title+' · 模拟'+skyName+'　'+(data.newLetters?'有 '+data.newLetters+' 封信可拆':'点家具互动，拖动可搬家');
@@ -100,12 +160,14 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
       ctx.restore();tick++;
     }
     paint();
-    if(!reduce.matches && available() && (mode!=='clear'||autumn||!roomTime(now).night)) forecast=setInterval(paint,150);
+    if(!paused && !reduce.matches && available() && (mode!=='clear'||autumn||!roomTime(now).night)) forecast=setInterval(paint,150);
   }
   function stop() {
+    resetPreview();
     clearInterval(forecast);clearTimeout(timer);walk?.cancel();animation?.cancel();sequence++;
   }
   $('room-motion').addEventListener('click',()=>{
+    resetPreview();paused=false;weather();
     walkPreference=$('room-motion').getAttribute('aria-pressed')!=='true';
     motion();
   });
@@ -120,11 +182,11 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     if(!available())return;
     const items=here(),target=items.find(p=>p.id===data.activity?.id);
     const visitor=items.find(p=>p.id===guest);
-    const pose=shared?(shared.includes('晚安')?'sleep':'rest'):data.activity?.pose;
+    const pose=preview?.pose || (shared?(shared.includes('晚安')?'sleep':'rest'):data.activity?.pose);
     const resting=!!target || (pose && pose!=='walk');
-    const present=resident()===space || !!shared;
+    const present=resident()===space || !!shared || !!preview;
     $('room-motion').disabled=!present || !!shared;
-    const moving=present && !shared && (walkPreference??(!reduce.matches && !resting));
+    const moving=present && !shared && !preview && !paused && (walkPreference??(!reduce.matches && !resting));
     $('room-motion').setAttribute('aria-pressed',String(moving));
     walker.classList.toggle('is-moving',moving);
     const expression=moving?'idle':pose==='sleep'?'sleepy':pose==='bird'?'happy':'idle';
@@ -132,6 +194,8 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     const url=item?.dataUrl || avatarImgs.idle?.dataUrl || '../assets/character/'+expression+'.png';
     if(avatar.getAttribute('src')!==url)avatar.src=url;
     const custom=item?.fromUser;
+    pixel.controls(paused,custom);
+    $('room-home').classList.toggle('paused',paused);
     if(!decoded && !custom)pixelChild.load().then(()=>{
       if(decoded)return;
       decoded=true;
@@ -143,14 +207,14 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     walker.hidden=!present;prop.hidden=!present;
     $('room-board').classList.toggle('bedtime',shared.includes('晚安'));
     if(!present)return;
-    const goal=visitor||target;
-    const dest=goal?[goal.x,goal.y+12]:({bird:[89,82],water:[119,105],sleep:[128,107],book:[61,85]})[pose]||[108,116];
+    const goal=preview?null:visitor||target;
+    const dest=preview?(preview.to||preview.from):goal?[goal.x,goal.y+12]:({bird:[89,82],water:[119,105],sleep:[128,107],book:[61,85]})[pose]||[108,116];
     let pos=kit.route(items,dest,dest)[0]||[115,117];
     function at([x,y]){position(walker,x,y);position(prop,x,y);}
     at(pos);
     // 系统要求减少动画时，只有亲手点了走动才允许路径和逐帧动画。
-    const canWalk=moving || (!reduce.matches && walkPreference!==false);
-    const still=moving?'idle':({sleep:'rest',rest:'rest',water:'water',book:'book'})[pose]||'idle';
+    const canWalk=!paused && (moving || (!reduce.matches && (preview || walkPreference!==false)));
+    const still=moving?'idle':({sleep:'rest',rest:'rest',water:'water',book:'book',wave:'wave',show:'show'})[pose]||'idle';
     const hasProp=!moving && !(builtin && ['book','water'].includes(pose)) && drawRoomAction(prop,pose);
     function stance(direction=0){
       if(builtin)pixelChild.strip(sprite,direction?'walk':still,direction||1);
@@ -161,10 +225,10 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     if(!canWalk)return;
     const reading=goal?.use==='read' && data.bookPage && !shared && !['yard','balcony'].includes(space);
     const painting=goal?.use==='paint' && data.recentArt && !shared && !['yard','balcony'].includes(space);
-    const path=shared?[dest]:moving?[[48,110],[166,88],[192,122],[83,129]]:
+    const path=preview?(preview.to?[dest]:[]):shared?[dest]:moving?[[48,110],[166,88],[192,122],[83,129]]:
       reading?[dest,[93,83]]:painting?[dest,[175,80]]:goal?[dest]:[];
     if(!path.length)return;
-    pos=kit.route(items,[115,125],dest)[0]||pos;
+    pos=preview?.from||kit.route(items,[115,125],dest)[0]||pos;
     let index=0;
     function step() {
       if(!available()||turn!==sequence)return;
@@ -205,6 +269,11 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     const fixture=houseArt.fixture(space);
     hotspot({...fixture,id:'fixture'},()=>interact(fixture.use));
     hotspot({id:'window',name:'看看窗外',x:96,y:54,w:57,h:40},()=>interact('sky'));
+    if(['yard','balcony'].includes(space))hotspot({id:'garden',name:'照顾花盆',x:96,y:68,w:18,h:28},()=>show('plant'));
+    const bird=data.garden?.visitor;
+    $('home-bird').textContent=bird?'来客 · '+bird.title:'窗边来客';
+    $('home-bird').classList.toggle('arrived',!!bird);
+    if(bird)hotspot({id:'visitor',name:bird.title,x:116,y:54,w:16,h:14},()=>interact('bird'));
     hotspot({id:'wall',name:'看看画廊',x:185,y:45,w:32,h:28},()=>story('画廊'));
     for(const p of here().sort((a,b)=>a.y-b.y))hotspot(p,()=>choose('家具',p.id),true);
     const want=kit.find(data.focus);
@@ -313,11 +382,19 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     guest=p?.id||'';tab='一起';selected=kind;game='';
     shared=kind==='sit'?'一起安静地坐一会儿。':kind==='night'?'晚安，留一盏小灯。':'';
     renderPanel();motion();
+    if(kind==='bird')panel.scrollIntoView({block:'nearest'});
   }
   function together() {
     row(text('strong',labels[selected]),btn('回到互动',()=>choose('互动')));
     if(shared){note(shared);return;}
-    if(['sky','bird'].includes(selected)) {
+    if(selected==='bird'){
+      const {visitor,visits=[]}=data.garden||{};
+      note(visitor?visitor.title+'正在窗边，这是第 '+visitor.number+' 次来。':'现在没有新访客。窗台那只蓝鸟一直住在这里。');
+      note(data.roomEnabled?'白天偶尔有小鸟来。花开了、摆出喂鸟台都会增加来访机会。':'开启设置里的小屋活动后，白天可能有小鸟来。');
+      for(const v of visits)note(v.day+' · '+v.title+' · 第 '+v.number+' 次'+(v.observed?' · 它留意过':''));
+      return;
+    }
+    if(selected==='sky') {
       note($('house-caption').textContent.split('　')[0]+' · '+(roomTime(new Date()).night?'小鸟把脑袋藏进了翅膀。':'看看天边有没有小鸟飞过。'));
       row(btn('换一种模拟天气',()=>story('画廊')));return;
     }
@@ -432,5 +509,5 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active}) {
     if(reduce.matches && walkPreference===true) walkPreference=null;
     if(available()){motion();weather();}
   });
-  return {draw,render,stop,motion};
+  return {draw,render,stop,motion,collapse:pixel.collapse,leave:()=>{pixel.leave();stop();}};
 }

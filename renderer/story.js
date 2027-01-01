@@ -301,6 +301,14 @@ const storyDesk=(()=>{
     card('一起读一本书','本机保存读物、书签和笔记。确认后发送当前页，可另外勾选带上前文笔记。').append(button(b?'换一本书':'从电脑选书',()=>run('book')));
     if(!b) return;
     const c=card(b.name,(b.page+1)+' / '+b.total+' 页'+(b.truncated?' · 只读到文件前段，请将后续内容分卷导入':''));
+    if(b.flowers?.length){
+      const marks=row();
+      for(const f of b.flowers){
+        const mark=button('✿ '+f.title+' · 第 '+(f.page+1)+' 页',()=>run('page',{page:f.page}));
+        mark.style.color=f.color;mark.setAttribute('aria-pressed',String(f.page===b.page));marks.append(mark);
+      }
+      c.append(marks);
+    }
     const move=n=>button(n<0?'上一页':'下一页',()=>run('page',{page:b.page+n}));
     const prev=move(-1),next=move(1);prev.disabled=b.page===0;next.disabled=b.page+1===b.total;
     const index=input('页码');index.type='number';index.min=1;index.max=b.total;index.value=b.page+1;

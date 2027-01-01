@@ -66,7 +66,7 @@ function drawRoom(items, now = new Date(), weather='clear', art, view={}) {
     if(stage>0){
       rect('#447452',96,y-4,2,62-y);
       rect('#9ccd72',91,y,6,3);rect('#6ca267',98,y-2,5,3);
-      if(stage>=3)rect(stage===4?'#ff9c9e':'#ffca73',94,y-7,6,6);
+      if(stage>=3)rect(stage===4?view.flowerColor||'#ff9c9e':'#ffca73',94,y-7,6,6);
       if(stage===4)rect('#ffe5a6',96,y-5,2,2);
     }
   }
@@ -89,6 +89,24 @@ function drawRoom(items, now = new Date(), weather='clear', art, view={}) {
   }
   drawRoomLight(ctx,rect,light);
   if(!outside) drawRoomWindow(ctx,rect,light,weather,now.getMinutes(),houseArt.palettes.curtain[decor.curtain]);
+  const flowers=view.garden?.flowers;
+  function vase(x,y,color){
+    rect('#64495a',x-5,y,11,2);rect('#80bdbc',x-3,y-5,7,5);
+    rect('#b1e6cf',x-2,y-5,2,4);rect('#56805b',x,y-11,1,6);rect('#93be75',x-3,y-8,3,2);
+    rect(color,x-4,y-13,9,4);rect(color,x-2,y-15,5,8);rect('#efac58',x-1,y-12,3,3);
+  }
+  if(!outside && flowers?.window)vase(96,53,flowers.window);
+  const place=space==='study'?'desk':space==='bedroom'?'bed':null;
+  if(place && flowers?.[place] && !items.some(p=>p.id===place))vase(135,63,flowers[place]);
+  const bird=view.garden?.visitor;
+  if(bird){
+    rect('#422e42',111,52,2,3);rect('#422e42',117,52,2,3);
+    rect('#40334d',108,45,13,8);rect(bird.color,109,44,11,8);
+    rect(bird.color,106,41,8,8);rect('#e3a45b',103,45,4,2);
+    rect('#231d34',107,43,2,2);rect('#fff4e0',109,48,5,4);
+    rect('#5a475b',114,47,7,4);rect(bird.color,119,46,6,3);
+    rect(bird.mark,bird.bird===0?123:bird.bird===1?109:116,48,4,3);
+  }
   if(art) {
     ctx.imageSmoothingEnabled=false;
     rect('#523848',170,15,34,34);
@@ -129,6 +147,7 @@ function drawRoom(items, now = new Date(), weather='clear', art, view={}) {
     if(!p.legacy) {
       if(['nightlight','lights'].includes(id))drawLampGlow(ctx,rect,light,x,y);
       houseArt.sprite(ctx,p,now,id==='easel'?view.canvasArt:art);
+      if((id==='bed'||id==='desk') && flowers?.[id])vase(x+(flip?1:-1)*(id==='bed'?17:10),y-(id==='bed'?23:16),flowers[id]);
       continue;
     }
     const part = (color,dx,dy,w,h) => rect(color,x+(flip?-dx-w:dx),y+dy,w,h);

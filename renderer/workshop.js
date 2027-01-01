@@ -17,12 +17,10 @@
     return el;
   }
 
-  const pixelRoom=createPixelRoom({api,tell,control});
   async function show(name, original) {
-    if(activeTab==='pixel')pixelRoom.leave();
     if(activeTab==='atelier')atelier.leave();
     clearTimeout(roomTimer);
-    house.stop();
+    house.leave();
     const wasOpen = visible();
     if (!wasOpen) priorFocus = document.activeElement;
     openModal('workshop-modal');
@@ -53,7 +51,7 @@
       if (name === 'skills') await skillDesk.open(()=>currentTab(turn,name));
       if (name === 'story') await storyDesk.open(()=>currentTab(turn,name),original,rel=>show('paint',rel));
       if (name === 'plant') {
-        const plant = await api.plant();
+        const plant = await api.plant(true);
         if (turn === revision && visible()) renderPlant(plant);
       }
       if (name === 'paint') {
@@ -61,16 +59,14 @@
         if (currentTab(turn,'paint') && paintCompletion) tell(paintCompletion);
       }
       if (name === 'topics') await refreshTopics(turn);
-      if (name === 'pixel') await pixelRoom.enter();
       if (name === 'home') await changeRoom('visit', undefined, turn);
     } catch (e) { if (turn === revision && visible()) tell(friendlyError(e)); }
   }
 
   function hide() {
-    if(activeTab==='pixel')pixelRoom.leave();
     if(activeTab==='atelier')atelier.leave();
     clearTimeout(roomTimer);
-    house.stop();
+    house.leave();
     revision++;
     closeModal('workshop-modal');
     if (priorFocus && priorFocus.offsetParent) priorFocus.focus();
@@ -89,7 +85,7 @@
   for (const tab of modal.querySelectorAll('[data-room]')) tab.addEventListener('click', () => show(tab.dataset.room));
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && visible() && $('image-modal').classList.contains('hidden')) {
-      if(!pixelRoom.collapse())hide();
+      if(!house.collapse())hide();
       e.stopImmediatePropagation();
     }
   }, true);
@@ -191,7 +187,6 @@
   function refreshLife() {
     const turn=revision;
     if(currentTab(turn,'story')) storyDesk.refresh().catch(e=>{if(currentTab(turn,'story')) tell(friendlyError(e));});
-    if(currentTab(turn,'pixel'))pixelRoom.refresh();
     if(currentTab(turn,'home') && !roomTask) changeRoom('peek');
     if(currentTab(turn,'living')) journal.showLife(()=>currentTab(turn,'living')).catch(e=>{if(currentTab(turn,'living')) tell(friendlyError(e));});
   }
@@ -200,7 +195,7 @@
     refreshLife();
     if(visible() && activeTab==='plant') {
       const turn=revision;
-      api.plant().then(plant=>{if(currentTab(turn,'plant')) renderPlant(plant);}).catch(()=>{});
+      api.plant(true).then(plant=>{if(currentTab(turn,'plant')) renderPlant(plant);}).catch(()=>{});
     }
     if (visible() && activeTab === 'wishes') refreshWishes().catch(e => tell(friendlyError(e)));
     if (visible() && activeTab === 'topics') refreshTopics(revision).catch(e => tell(friendlyError(e)));
@@ -275,14 +270,37 @@
   let roomTask = null;
   let confirmedRoom = null;
   let roomTimer;
-  const house=createHouseUI({control,show,changeRoom,tell,refresh:refreshRoomScene,active:()=>visible() && activeTab==='home'});
+  const house=createHouseUI({control,show,changeRoom,tell,refresh:refreshRoomScene,active:()=>visible() && activeTab==='home',
+    async water(){
+      const turn=revision;
+      if(roomTask || tending || watering)return false;
+      watering=true;
+      try{
+        await api.tend('water');
+        if(!currentTab(turn,'home'))return false;
+        await changeRoom('peek',undefined,turn);
+        if(!currentTab(turn,'home'))return false;
+        tell('浇好水了，今天不用再浇。');return true;
+      }catch(e){if(currentTab(turn,'home'))tell(friendlyError(e));return false;}
+      finally{watering=false;}
+    }});
   // 仅重画房间背景。不能重复 visit，否则会触发领零钱、购买或重建家具控件。
   function refreshRoomScene() {
     clearTimeout(roomTimer);
     if (!confirmedRoom || !visible() || activeTab !== 'home' || document.hidden) return;
     const now = new Date();
-    house.draw(now);
     roomTimer = setTimeout(refreshRoomScene, 60000 - (now.getSeconds()*1000 + now.getMilliseconds()));
+    house.draw(now);
+    // 午夜只重读花盆，不重新进入房间，也不让异步读取打断下一次整分刷新。
+    const snapshot=confirmedRoom;
+    if(snapshot.plantStage!=null && snapshot.gardenDay!==now.toDateString()){
+      api.plant().then(plant=>{
+        if(snapshot!==confirmedRoom || !visible() || activeTab!=='home' || document.hidden)return;
+        snapshot.gardenDay=now.toDateString();
+        snapshot.plantStage=plant?.stage;snapshot.flowerColor=plant?.color;snapshot.watered=plant?.wateredToday;
+        house.draw(new Date());
+      }).catch(()=>{ /* 下一分钟重试，保留上次确认的花盆。 */ });
+    }
   }
   document.addEventListener('visibilitychange', refreshRoomScene);
   function renderFurniture({ room:home, catalog, slots }) {
@@ -343,6 +361,7 @@
     try {
       const result = await task;
       confirmedRoom = result;
+      result.gardenDay=new Date().toDateString();
       for(const key of ['frame','recentArt']) {
         if(!result[key]) continue;
         window.child.readImage(result[key],{thumb:true}).then(async pic=>{
@@ -374,7 +393,9 @@
     green:['#447568','#69a487'],
     blue:['#4b628c','#718cba']
   };
-  function renderPlant(plant, submittedName) {
+  let tending=0,watering=false,plantQueue=Promise.resolve(),activePlant;
+  function renderPlant({plant,garden,enabled}, submittedName) {
+    activePlant=plant;
     const scene = $('plant-canvas');
     const pen = scene.getContext('2d');
     const square = (color,x,y,w,h) => { pen.fillStyle = color; pen.fillRect(x,y,w,h); };
@@ -398,19 +419,32 @@
         }
       }
       if (plant.stage === 4) {
-        square('#e9989c',30,13,13,7);
-        square('#f5b0ac',33,10,7,13);
-        square('#f2cc89',35,14,3,4);
+        square(plant.color,29,13,15,7);
+        square(plant.color,33,9,7,14);
+        if(plant.kind==='sun'||plant.kind==='snow')for(const x of [30,39])for(const y of [10,18])square(plant.color,x,y,4,4);
+        square(plant.kind==='sun'?'#994f35':'#f2cc89',34,14,5,5);
       }
     } else if (plant) {
       square('#c7a073',34,45,4,3);
     }
     if (plant?.wateredToday) square('#8ac2d4',52,45,2,4);
     scene.setAttribute('aria-label',plant ? plant.name + ' · ' + plant.label : '空花盆');
-    $('plant-seed').classList.toggle('hidden',!!plant);
+    const ready=plant?.stage===4 && garden.flowers.some(f=>f.id===plant.flowerId);
+    $('seed-picker').classList.toggle('hidden',!!plant && !ready);
+    $('plant-seed').textContent=plant?'换种一盆':'种下一盆';
+    const pick=$('plant-kind');
+    if(!pick.options.length)for(const [kind,s] of Object.entries(garden.kinds))
+      pick.add(new Option(s.title+' · '+s.days+' 天，浇水最多提前 '+s.bonus+' 天',kind));
+    $('plant-collect').classList.toggle('hidden',plant?.stage!==4 || ready);
+    $('plant-auto').checked=garden.auto;
+    $('garden-help').textContent='不浇也会开，不会枯萎。开启后，空盆或开花满三天，它可以在独处时挑新种子，也可以不换。换种前会自动留种。'+
+      (enabled?'':'目前小屋自主活动已关闭。');
+    renderFlowers(garden,ready);
     $('plant-controls').classList.toggle('hidden',!plant);
     $('plant-status').textContent=plant ? `${plant.name} · 第 ${plant.days+1} 天 · ${plant.label}` : '种一盆小苗，日子到了会长出新叶。';
     if (!plant) return;
+    $('plant-status').textContent+=' · '+plant.species+' 第 '+(plant.generation||1)+' 代'+
+      (plant.plantedBy==='child'?' · 它挑的':'')+(plant.remaining?' · 约 '+plant.remaining+' 天开花':'');
     const name = $('plant-name');
     // 换盆、浇水和定时刷新不能覆盖未提交的名字。改名返回时也保留后来输入的新草稿。
     if (name.value === name.defaultValue || name.value === submittedName) name.value = plant.name;
@@ -420,17 +454,61 @@
     $('plant-water').textContent = plant.wateredToday ? (plant.wateredBy==='child'?'它今天浇过了':'今天已浇水') : '浇水';
   }
 
-  async function tend(action,value) {
-    const turn = revision;
+  function renderFlowers(garden,ready){
+    const album=$('flower-album');album.replaceChildren();
+    for(const f of garden.flowers){
+      const card=document.createElement('article'),title=document.createElement('strong'),detail=document.createElement('small');
+      const species=garden.kinds[f.kind];
+      title.style.color=species.color;
+      title.textContent='✿ '+f.name+' · '+species.title+' 第 '+f.generation+' 代'+(f.plantedBy==='child'?' · 它挑的':'');
+      const earlier=f.waters-f.byUser-f.byChild;
+      detail.textContent=f.planted+' 种下 · '+f.bloomed+' 见花 · 你浇了 '+f.byUser+' 次，孩子浇了 '+f.byChild+' 次'+
+        (earlier>0?' · 早期另有 '+earlier+' 次未区分':'');
+      const row=document.createElement('div');row.className='workshop-row';
+      const sow=control(f.used?'已播种':'种下一代',()=>replacePlant({from:f.id}));
+      sow.disabled=f.used||!ready;
+      const press=control(f.page?'压花 · 第 '+f.page+' 页':garden.bookPage?'压在第 '+garden.bookPage+' 页':'先选共读书',
+        ()=>garden.bookPage?tend('press',f.id):show('story','共读'));
+      row.append(sow,press);
+      for(const [spot,name] of Object.entries({bed:'床头',desk:'书桌',window:'窗台'})){
+        const placed=garden.displays[spot]===f.id;
+        const b=control((placed?'收回':'摆在')+name,()=>tend('display',{spot,id:f.id}));
+        b.setAttribute('aria-pressed',String(placed));row.append(b);
+      }
+      card.append(title,detail,row);album.append(card);
+    }
+  }
+  function replacePlant(choice){
+    if(activePlant?.flowerId && confirm('把现在的花留在收藏里，花盆换种新的一代？'))
+      tend('sow',{...choice,current:activePlant.flowerId});
+  }
+  function tend(action,value) {
+    // 改名落盘后界面可能还在等刷新。紧接着的换盆、浇水按点击顺序保存。
+    const turn=revision;
+    tending++;
+    $('plant-auto').disabled=true;
+    plantQueue=plantQueue.then(()=>savePlant(action,value,turn));
+    return plantQueue;
+  }
+  async function savePlant(action,value,turn) {
     try {
-      const plant = await api.tend(action,value);
+      await api.tend(action,value);
+      const plant=await api.plant(true);
       if (turn !== revision || !visible()) return;
       renderPlant(plant,action === 'rename' ? value : undefined);
-      tell({plant:'种好了。',water:'浇好水了。',pot:'换好花盆了。',rename:'名字已保存。'}[action]);
-    } catch (e) { if (turn === revision && visible()) tell(friendlyError(e)); }
+      tell({plant:'种好了。',water:'浇好水了。',pot:'换好花盆了。',rename:'名字已保存。',sow:'新种子入土了。',
+        press:'压花已夹进共读书里。',display:'花的位置已保存。',collect:'这朵花和种子都收好了。',autoGrow:'自主播种设置已保存。'}[action]);
+    } catch (e) {
+      if(currentTab(turn,'plant')){
+        tell(friendlyError(e));
+        if(action==='autoGrow')$('plant-auto').checked=!value;
+      }
+    } finally {tending--;$('plant-auto').disabled=tending>0;}
   }
 
-  $('plant-seed').addEventListener('click', () => tend('plant'));
+  $('plant-seed').onclick=()=>activePlant?replacePlant({kind:$('plant-kind').value}):tend('plant',$('plant-kind').value||'pink');
+  $('plant-auto').onchange=e=>tend('autoGrow',e.target.checked);
+  $('plant-collect').onclick=()=>tend('collect');
   $('plant-water').addEventListener('click', () => tend('water'));
   $('plant-pot').addEventListener('change', e => tend('pot',e.target.value));
   $('plant-name-form').addEventListener('submit',e=>{e.preventDefault();tend('rename',$('plant-name').value);});
@@ -438,7 +516,7 @@
     if (!visible() || activeTab !== 'plant') return;
     const turn = revision;
     try {
-      const plant = await api.plant();
+      const plant = await api.plant(true);
       if (turn === revision && visible() && document.activeElement !== $('plant-pot')) renderPlant(plant);
     } catch { /* 下次打开花盆会显示明确错误。 */ }
   },60000);

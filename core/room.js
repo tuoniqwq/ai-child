@@ -157,7 +157,7 @@ function needsRoomScene(text='') {
   if(realRoom(text)) return false;
   if(/(?:你(?:那边|那儿|那|的|自己)?|小屋|房间).{0,6}(?:窗台|窗外|天气|墙上|花盆|书架)|你(?:现在|刚才)?在(?:干嘛|做什么)/u.test(text)) return true;
   if(/(?:我家(?:里|的)?|我的|我这边|现实中).{0,10}(?:窗台|窗外|天气|墙上|花盆|书架|家具)/u.test(text)) return false;
-  if(/窗台(?:上)?的?小鸟|浇水|挂画|零钱|买了什么|在干嘛|在做什么/u.test(text)) return true;
+  if(/窗边来客|窗台(?:上)?的?小鸟|浇水|挂画|零钱|买了什么|在干嘛|在做什么/u.test(text)) return true;
   return /(?:屋里|房间|家具|墙上|花盆|窗台|窗外|布置|书架|天气).{0,20}(?:什么|怎么|在哪|多少|几|哪[些个里]|有没|吗|呢|[?？])/u.test(text);
 }
 
@@ -170,9 +170,11 @@ function plantView(plant, now) {
   if (!plant) return null;
   const today = localDateKey(now);
   const days = Math.max(0, calendarDay(today) - calendarDay(plant.planted));
-  const growth = days + Math.min(plant.waters, 4);
-  const stage = [1,3,6,10].filter(limit => growth >= limit).length;
-  return { ...plant, days, stage, label:STAGES[stage], wateredToday:plant.watered === today };
+  const garden=require('./garden'),kind=garden.typeOf(plant),species=garden.kinds[kind];
+  const growth = days + Math.min(plant.waters,species.bonus);
+  const stage = [1,3,6,species.days].filter(limit => growth >= limit).length;
+  return { ...plant,kind,days,stage,label:STAGES[stage],wateredToday:plant.watered===today,
+    color:species.color,species:species.title,remaining:Math.max(0,species.days-growth) };
 }
 
 function roomScene(now, plant, speaking=false) {
@@ -180,7 +182,8 @@ function roomScene(now, plant, speaking=false) {
   const view=plantView(plant,now);
   const pot=view ? '小花盆'+view.label+'，今天'+(view.wateredToday?'浇过水':'还没浇水')+'。'+
     (view.wateredToday && view.wateredBy==='child'?(speaking?'是我浇的。':'是你在小屋浇的。'):'') : '小花盆还没种。';
-  return '挂钟跟着电脑时间走，窗外是'+label+'，窗台的小鸟'+(night?'睡着了':'醒着')+'。'+pot;
+  return '挂钟跟着电脑时间走，窗外是'+label+'，窗台的小鸟'+(night?'睡着了':'醒着')+'。'+pot+
+    (view && plant.kind?'种的是'+view.species+'，第'+(plant.generation||1)+'代。':'');
 }
 
 function notebookLocation(room) {

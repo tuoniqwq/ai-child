@@ -383,6 +383,11 @@ server.listen(0,'127.0.0.1',async()=>{try {
     settings.onboarded=true;
     save('reminders.json',{items:[{id:'old',text:'旧待办',dueAt:new Date(now-86400000).toISOString(),done:true}]});
   }
+  if(auditMode==='house'){
+    save('workshop.json',{plant:{name:'旧花',planted:day(new Date(+now-15*86400000)),pot:'blue',watered:null,waters:2},
+      wishes:[],topics:[],editions:[],room:null,
+      story:{...mod('story').get({state:{}}),book:{name:'小册',pages:['春','夏'],notes:{},page:1,uid:'test-book'}}});
+  }
   if (auditMode==='review-110') {
     settings.onboarded=true;
     settings.proactive=false;
@@ -425,6 +430,8 @@ server.listen(0,'127.0.0.1',async()=>{try {
   if (auditMode==='review-068') {
     settings.proactive=false;
     settings.onboarded=true;
+    save('workshop.json',{plant:{name:'模拟花盆',planted:day(now),pot:'clay',watered:day(now),waters:1},
+      wishes:[],topics:[],editions:[],room:null});
     save('chat-history.json',{messages:Array.from({length:100},(_,i)=>({
       role:'assistant',archiveId:'chat-'+i,time:now.toISOString(),content:'一段很长的聊天记录 '+i
     }))});
@@ -721,27 +728,50 @@ server.listen(0,'127.0.0.1',async()=>{try {
       await wait(()=>js('!!'+target));await js(target+'.click();true');
     };
     const tool=name=>click('[data-tool='+name+']');
-    await click('#btn-workshop');await click('[data-room=pixel]');
-    await wait(()=>js("$('pixel-scene').dataset.ready==='true'"));
-    const pixelFrame=()=>js("$('pixel-scene').toDataURL()");
+    await click('#btn-workshop');await click('[data-room=home]');
+    await wait(()=>js("!$('room-sprite').hidden && $('room-sprite').dataset.pose"));
+    const pixelFrame=()=>js("$('room-sprite').toDataURL()");
     const initial=await pixelFrame();
-    assert.ok(await js("$('pixel-scene').getContext('2d').getImageData(0,0,$('pixel-scene').width,200).data.filter((n,i)=>i%4===3 && n>0).length>1500"));
+    assert.ok(await js("$('room-sprite').getContext('2d').getImageData(0,0,896,128).data.filter((n,i)=>i%4===3 && n>0).length>1500"));
     await click('#pixel-scarf');
     assert.notEqual(await pixelFrame(),initial);
     await click('#pixel-book');
-    await wait(()=>js("$('pixel-scene').dataset.pose==='book'"));
+    await wait(()=>js("$('room-sprite').dataset.pose==='book'"));
     await click('#pixel-pause');
     const paused=await pixelFrame();
+    assert.equal(await js("getComputedStyle($('room-sprite')).animationPlayState"),'paused');
     await sleep(300);
     assert.equal(await pixelFrame(),paused);
     await click('#pixel-water');
-    await wait(()=>js("$('pixel-scene').dataset.pose==='water'"));
+    await wait(()=>js("$('room-sprite').dataset.pose==='water' && $('pixel-water').disabled"));
+    assert.equal(read('workshop.json').plant.waters,3);
+    await click('#pixel-wave');
+    await wait(()=>js("$('room-sprite').dataset.pose==='wave'"));
+    await js("(()=>{const c=$('room-scene'),r=c.getBoundingClientRect();c.dispatchEvent(new MouseEvent('click',{clientX:r.left+r.width*.8,clientY:r.top+r.height*.84}));return true})()");
+    await wait(()=>js("$('room-sprite').dataset.pose==='walk' || matchMedia('(prefers-reduced-motion: reduce)').matches"));
     await click('#pixel-expand');
-    assert.ok(await js("$('room-pixel').classList.contains('expanded')"));
+    assert.ok(await js("$('room-home').classList.contains('expanded')"));
     await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));true");
-    assert.ok(await js("!$('room-pixel').classList.contains('expanded') && !$('workshop-modal').classList.contains('hidden')"));
+    assert.ok(await js("!$('room-home').classList.contains('expanded') && !$('workshop-modal').classList.contains('hidden')"));
+    await click('#home-bird');
+    await wait(()=>js("$('house-panel').textContent.includes('小鸟')"));
+    await click('#home-plant');
+    await wait(()=>js("$('plant-status').textContent.includes('旧花') && $('plant-water').disabled"));
+    await click('#plant-collect');
+    await wait(()=>js("$('flower-album').textContent.includes('旧花')"));
+    await click('#flower-album button:nth-child(2)');
+    await wait(()=>read('workshop.json').garden.flowers[0].mark?.page===1);
+    await wait(()=>js("$('flower-album').textContent.includes('压花')"));
+    await click('#flower-album button:nth-child(3)');
+    await wait(()=>!!read('workshop.json').garden.displays.bed);
+    await wait(()=>js("$('flower-album').textContent.includes('收回床头')"));
+    await click('#plant-auto');
+    await wait(()=>read('workshop.json').garden.auto===true);
+    await wait(()=>js("!$('plant-auto').disabled"));
+    await click('#plant-auto');
+    await wait(()=>read('workshop.json').garden.auto===false);
     await click('[data-room=home]');
-    assert.ok(await js("!$('room-pixel').classList.contains('expanded') && $('pixel-scene').dataset.running==='false'"));
+    assert.equal(read('workshop.json').plant.name,'旧花');
     await wait(()=>js("!!$('room-scene').title && $('room-coins').textContent.includes('35')"));
     await wait(()=>js("!$('room-sprite').hidden && $('room-sprite').dataset.pose"));
     const images=new Set();
@@ -805,6 +835,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.ok(await js("!!document.querySelector('.house-photo').title && $('room-home').scrollWidth<=$('room-home').clientWidth+1"));
     await tool('互动');await press('一起读');
     await wait(()=>js("$('room-story').textContent.includes('一起读一本书')"));
+    await wait(()=>js("$('room-story').textContent.includes('小粉花 · 第 2 页')"));
     assert.equal(calls.length,count);
     // 已拆历史不能占掉未拆礼物的入口。连续拆到最后一份，检查持久状态。
     const gifts=['pillow','lamp','nightlight','cup','stool','rocker'];
@@ -1076,9 +1107,6 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await wait(()=>read('workshop.json').autoWater===false);
     assert.equal(read('workshop.json').plant.waters,0);
     report.living=true;
-    await tab('pixel');
-    await wait(()=>js("$('pixel-scene').dataset.pose==='book'"));
-    assert.equal(read('workshop.json').room.coins,7);
     await tab('home');
     await wait(()=>js("$('room-sprite').dataset.pose==='book' && !$('room-sprite').hidden"));
     assert.ok(await js("$('room-sprite').getContext('2d').getImageData(0,0,896,128).data.some(v=>v)"));
@@ -1667,6 +1695,8 @@ server.listen(0,'127.0.0.1',async()=>{try {
       return {midnight,clockChanged,removed,count:variants.size,delay,stable:card===$('room-catalog').firstElementChild};
     })()`);
     assert.deepEqual(details,{midnight:'星夜 · 本地时间 00:00',clockChanged:true,removed:true,count:4,delay:60000,stable:true});
+    await sleep(100);
+    assert.ok(await js("!!tick && $('room-scene').title.includes('22:00')"));
     assert.deepEqual(read('workshop.json'),workshop);
     w.hide();
     await wait(()=>js("document.hidden && tick===null"));
@@ -3243,9 +3273,9 @@ server.listen(0,'127.0.0.1',async()=>{try {
   await wait(()=>js("!document.getElementById('plant-seed').classList.contains('hidden')"));
   await js("document.getElementById('plant-seed').click();true");
   await wait(()=>js("!document.getElementById('plant-controls').classList.contains('hidden')"));
-  await js("document.getElementById('plant-name').value='三花小苗';document.getElementById('plant-name-form').requestSubmit();true");
+  // 同一帧提交改名、换盆，后一项不能被前一项的保存锁吞掉。
+  await js("document.getElementById('plant-name').value='三花小苗';document.getElementById('plant-name-form').requestSubmit();const pot=document.getElementById('plant-pot');pot.value='blue';pot.dispatchEvent(new Event('change'));true");
   await wait(()=>read('workshop.json').plant.name==='三花小苗');
-  await js("const pot=document.getElementById('plant-pot');pot.value='blue';pot.dispatchEvent(new Event('change'));true");
   await wait(()=>read('workshop.json').plant.pot==='blue');
   await js("document.getElementById('plant-water').click();true");
   await wait(()=>js("document.getElementById('plant-water').disabled"));

@@ -16,6 +16,7 @@
 | 创作间、礼物、书稿、选展、看电影或小调 | [状态和创作选择](core/atelier.js) → [确认和请求](ipc/atelier.js) → [界面](renderer/atelier.js) / [媒体](renderer/atelier-media.js) | [创作间](tests/atelier.test.cjs)、桌面场景 `atelier` |
 | 房间、兴趣、技能状态异常 | [小屋](core/workshop.js) → [布置](core/room.js) / [故事](core/story.js) / [技能](core/skills.js) → [界面](renderer/workshop.js) | [小屋](tests/workshop.test.cjs)、[故事](tests/story.test.cjs)、[技能](tests/skills.test.cjs) |
 | 家具、礼物、跨房间移动、相册或小游戏 | [目录与寻路](core/house.js) → [状态与权限](core/house-state.js) → [小屋界面](renderer/house-ui.js) / [像素场景](renderer/house-art.js) / [小游戏](renderer/house-games.js) / [本机进度](core/room-games.js) | [小屋 2.0](tests/house.test.cjs)、桌面场景 `house` |
+| 花期、压花、换种、来客和小人动作 | [生长](core/room.js) → [花与来客](core/garden.js) → [独处选择](core/life.js) / [保存](core/workshop.js) → [动作控制](renderer/pixel-room.js) / [房间](renderer/house-ui.js) | [花盆和来客](tests/garden.test.cjs)、[自主选择](tests/agency.test.cjs)、桌面场景 `house` 和 `review-068` |
 | 电脑音量、音频确认异常 | [音量界面](renderer/sound.js) → [声音 IPC](ipc/sound.js) → [系统音频](core/system-sound.js) | 先查模拟桌面场景。真实设备另需授权 |
 
 ## 记忆、约定、日历和时光

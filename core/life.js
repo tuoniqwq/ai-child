@@ -80,6 +80,8 @@ async function reflectLife(s,brain,now=new Date(),stillIdle=()=>true) {
   const stillCurrent=()=>Date.now()<deadline && allowed() && revisit===s.story?.revisit && due.every(k=>enabled(s,k));
   const canContinue=()=>stillCurrent() && (!invitation || (enabled(s,'growth') && desk.state(s)===invitation.prev));
   const options=agency.questions(s,due,now);
+  const garden=options.fields.focus && s.acceptGarden && require('./garden').offer(s,now);
+  if(garden)Object.assign(options.fields,garden.fields);
   const fields={...Object.fromEntries(due.map(key=>[key,jobs[key]])),...options.fields};
   const notes=due.some(k=>k!=='dream')?growth.options(s,due,now,fields):[];
   // 独处时最多提议一件创作。一次已有的独处调用就够了，不为填空唤醒模型。
@@ -179,6 +181,10 @@ async function reflectLife(s,brain,now=new Date(),stillIdle=()=>true) {
   const next=agency.interpret(s,options,result,changes,now,new Date());
   if(changes.mood?.feeling) Object.assign(changes.mood,inner.detail(result,evidence,now));
   if(Object.keys(changes).length) patch(s,changes,now);
+  if(garden && (result.seed || result.visitor) && canContinue()){
+    try {s.acceptGarden(garden,result,new Date());}
+    catch {require('./activity-status').record(s,'小屋','花盆或窗边记录未保存，请检查磁盘');}
+  }
   if(invitation && result.creation && canContinue()) {
     try {desk.accept(s,invitation,result.creation,new Date());}
     catch {require('./activity-status').record(s,'创作间','本次创作未保存，请检查容量或磁盘');}

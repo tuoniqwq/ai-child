@@ -11,6 +11,7 @@ const { validRoom, recoverRoom, visitRoom, plantView } = require('./room');
 const agency=require('./agency');
 const {enabled}=require('./comfort');
 const plans=require('./plan-state');
+const garden=require('./garden');
 
 const WORKSHOP_FILE = 'workshop.json';
 const POTS = ['clay','green','blue'];
@@ -51,7 +52,7 @@ function recoverList(items, valid, identity) {
 function validWorkshop(value) {
   if (!value || !Array.isArray(value.wishes) || !Array.isArray(value.editions)) return false;
   const { plant, wishes, editions, topics, room } = value;
-  return require('./story').valid(value.story) && validPlant(plant) && validRoom(room) && (value.autoWater===undefined || typeof value.autoWater==='boolean') &&
+  return garden.valid(value.garden) && require('./story').valid(value.story) && validPlant(plant) && validRoom(room) && (value.autoWater===undefined || typeof value.autoWater==='boolean') &&
     recoverList(wishes, validWish, 'id').length === wishes.length &&
     recoverList(editions, validEdition, 'image').length === editions.length &&
     (topics === undefined || (Array.isArray(topics) && topics.length <= 50 &&
@@ -63,6 +64,7 @@ function loadWorkshop(store) {
   const source = { ...defaults, ...store._load(WORKSHOP_FILE, defaults) };
   if (validWorkshop(source)) return source;
   const repaired = { ...source, autoWater:source.autoWater===true,
+    garden:garden.valid(source.garden)?source.garden:undefined,
     story:require('./story').recover(source.story),
     plant: validPlant(source.plant) ? source.plant : null, room:recoverRoom(source.room),
     wishes:recoverList(source.wishes, validWish, 'id'), editions:recoverList(source.editions, validEdition, 'image'),
@@ -108,6 +110,7 @@ class Workshop {
   constructor(store) {
     this.store = store;
     this.state = loadWorkshop(store);
+    store.acceptGarden=(offer,result,now)=>this.acceptGarden(offer,result,now);
     require('./reading').restore(store.dir,this.state.story?.book);
     this.publish();
     this.dir = path.join(store.dir, IMAGE_DIR_NAME);
@@ -148,6 +151,7 @@ class Workshop {
     this.store.story=this.state.story;
     this.store.workshopRoom=this.state.room;
     this.store.workshopPlant=this.state.plant;
+    this.store.workshopGarden=this.state.garden;
     this.store.workshopWishes=this.state.wishes;
     this.store.lastSharedArt=this.state.editions?.at(-1)?.time;
     if(this.publishedEditions!==this.state.editions) {
@@ -382,6 +386,19 @@ class Workshop {
     return plantView(this.state.plant,now);
   }
 
+  acceptGarden(offer,result,now) {
+    const next=garden.decide(this.store,this.state,offer,result,now);
+    if(next){this.commit(next);this.onGardenChanged?.();}
+  }
+
+  visitWindow(now=new Date()) {
+    if(this.store.locked || !enabled(this.store,'room'))return false;
+    const next=garden.arrival(this.state,now);
+    if(!next)return false;
+    this.commit({...this.state,garden:next});
+    return true;
+  }
+
   setAutoWater(value) {
     if(typeof value!=='boolean') throw new Error('请选择是否自动浇水');
     if(this.state.autoWater!==value) this.commit({...this.state,autoWater:value});
@@ -407,15 +424,20 @@ class Workshop {
     const today = localDateKey(now);
     let plant = this.state.plant;
     if (action === 'plant') {
-      plant ||= { name:'小苗', pot:'clay', planted:today, watered:null, waters:0 };
+      plant ||= garden.seed(value??'pink',now);
+    } else if(['collect','autoGrow','sow','press','display'].includes(action)){
+      this.commit(garden.change(this.state,action,value,now,this.getPlant(now)?.stage));
+      return this.getPlant(now);
     } else {
       if (!plant) throw new Error('先种下一盆植物');
       plant = { ...plant };
       if (action === 'water') {
         if (plant.watered === today) return this.getPlant(now);
-        if (plant.watered && plant.watered > today) throw new Error('电脑时间早于上次浇水，请核对日期');
+        if (plant.planted>today || plant.watered && plant.watered > today) throw new Error('电脑时间早于种植或上次浇水，请核对日期');
         plant.watered = today;
         plant.wateredBy=automatic?'child':'user';
+        const who=automatic?'byChild':'byUser';
+        plant[who]=(plant[who]||0)+1;
         plant.waters++;
       } else if (action === 'rename') {
         const name = typeof value === 'string' && value.trim().slice(0,18);
@@ -426,7 +448,13 @@ class Workshop {
       } else throw new Error('无法执行这项花盆操作');
     }
     if (!plant.bloomed && plantView(plant,now).stage===4) plant={...plant,bloomed:today};
-    this.commit({ ...this.state, plant });
+    let next={...this.state,plant};
+    if(action==='water' && plant.flowerId && next.garden){
+      const flowers=next.garden.flowers.map(f=>f.id===plant.flowerId?
+        {...f,waters:plant.waters,byUser:plant.byUser||0,byChild:plant.byChild||0}:f);
+      next.garden={...next.garden,flowers};
+    }
+    this.commit(next);
     return this.getPlant(now);
   }
 

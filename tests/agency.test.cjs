@@ -48,6 +48,21 @@ function scenario(title,verify) {
 }
 const model=reply=>({hasUsable:()=>true,chat:async()=>({reply:JSON.stringify(reply)})});
 
+scenario('独处时能自选花种或留白，不为花盆多发请求，不把种花当成主动消息',async({s,home})=>{
+  home.tendPlant('autoGrow',true,now);
+  let calls=0;
+  const brain={hasUsable:()=>true,chat:async messages=>{
+    calls++;
+    assert.match(messages[0].content,/花盆允许自己播种/);
+    return {reply:JSON.stringify({thought:'想看蓝色的小花',seed:'blue'})};
+  }};
+  assert.equal(await reflectLife(s,brain,now),undefined);
+  assert.equal(calls,1);
+  assert.equal(home.state.plant.kind,'blue');
+  assert.equal(home.state.plant.plantedBy,'child');
+  assert.equal(s.history.messages.length,1);
+});
+
 scenario('主动消息达到输出上限时不投递，不当作成功分享',async({s,loop})=>{
   let deliveries=0;
   const brain={hasUsable:()=>true,chat:async(_m,_s,opts)=>{

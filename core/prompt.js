@@ -265,6 +265,8 @@ function backgroundLines(store, opts) {
     const plan=require('./agency').roomNote(store,opts.now);
     if(plan) lines.push(plan);
     if (!roomTopic) lines.push(roomScene(opts.now,store.workshopPlant));
+    const visitor=require('./garden').hint(store,opts.now);
+    if(visitor)lines.push(visitor);
     if (priceQuestion) {
       lines.push('家具价格（房间零钱）：' + furniturePrices());
     }
@@ -457,6 +459,7 @@ function buildDrawTopicPrompt(store, now = new Date()) {
     require('./growth').colorHint(store,now),
     '【你现在能画的东西】只能用一句话描述画面，画里不要出现文字。',
     inspiration(store,now,true),
+    require('./garden').hint(store,now,true),
     '只回 JSON：{"draw": true 或 false, "prompt": "要画什么，一句话，具体到画面与气氛", "caption": "画好之后你想对他说的一句话，不超过20字"}',
     '没有真的想画的东西就 draw=false。不要每次都画，一天最多一两次。'
   ].join('\n');
@@ -618,6 +621,7 @@ function buildProactivePrompt(store, now = new Date(), cuesIn, requestOptions) {
     '【你的状态】心情：' + inner.current(store,now,!comfort.canUse(store,'mood')),
     '【你的自我认知】' + JSON.stringify({ name: store.persona.name, traits: store.persona.traits, speechStyle: store.persona.speechStyle }),
     ...(Object.hasOwn(store, 'workshopRoom') ? ['【小屋】' + describeRoom(store.workshopRoom),roomScene(now,store.workshopPlant)] : []),
+    require('./garden').hint(store,now,true),
   ];
   const toneHint=cues.some(c=>['file','web','todo','promise','userPromise','bedtime'].includes(c.type))?'':require('./chat-tone').hint(store,now,'',true);
   const closing = [

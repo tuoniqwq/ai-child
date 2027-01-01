@@ -149,7 +149,8 @@ function propose(store,p,source,route,now=new Date()) {
   switch(action) {
     case 'clock': return {reply:'现在是本地时间 '+localDateKey(now)+' '+localClockReading(now)+'。'};
     case 'elapsed': return {reply:localClockAnswer('我们多久没聊天',now,store.emotion.lastInteraction)};
-    case 'room': return {reply:describeRoom(store.workshopRoom,false)+roomViewFacts(store.workshopRoom,now,store.workshopPlant,true).join('')+' 家具价格：'+furniturePrices()+'。'};
+    case 'room': return {reply:describeRoom(store.workshopRoom,false)+roomViewFacts(store.workshopRoom,now,store.workshopPlant,true).join('')+
+      require('./garden').hint(store,now,false,true)+' 家具价格：'+furniturePrices()+'。'};
     case 'todos': case 'promises': {
       const items=(action==='todos'?todos:promises).filter(open);
       const lines=items.slice(0,20).map(r=>(r.by==='user'?'你答应的：':r.by==='child'?'我答应的：':'')+

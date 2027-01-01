@@ -405,7 +405,8 @@ function change(home,action,v={},now=new Date()) {
 }
 function view(home,now=new Date()) {
   const s=get(home),store=home.store, day=localDateKey(now), b=s.book;
-  return {...s,...(s.journal?{journal:visibleJournal(s.journal,day)}:{}),book:b?{name:b.name,page:b.page,total:b.pages.length,text:b.pages[b.page],note:b.notes[b.page],previous:require('./reading').context(b),truncated:b.truncated}:null,
+  return {...s,...(s.journal?{journal:visibleJournal(s.journal,day)}:{}),book:b?{name:b.name,page:b.page,total:b.pages.length,text:b.pages[b.page],note:b.notes[b.page],previous:require('./reading').context(b),truncated:b.truncated,
+    flowers:require('./garden').marks(home.state.garden,b)}:null,
     letters:s.letters.map(t=>t.date<=day?t:{id:t.id,date:t.date,author:t.author}),
     plans:plans.describe(store,now),snapshots:s.snapshots.filter(t=>t.day<=day),
     today:day,goalLabel:goals.describe(s.goal),ideas:ideas(store,now),conflicts:conflicts(store,s),audit:audit(store,now),

@@ -73,7 +73,7 @@ function capabilityParts(store,now,{question=false,text='',vision=false,proactiv
   const lines=[];
   if (relevant('提醒') || relevant('约定')) lines.push('可查本机时间、记忆与承诺、待办和一次性提醒。');
   if (relevant('文件')) lines.push('可读手选附件'+(named?'、按文件名查双重授权范围。':'，未配置点名读取。'));
-  if (relevant('小屋')) lines.push('小屋有想做的事、小花盆、一起画、续聊便签、房间和生活手记。「成长」可看本地相册。');
+  if (relevant('小屋')) lines.push('小屋有想做的事、小花盆、一起画、续聊便签、我们的家（六个房间、窗边来客）和生活手记。「成长」可看本地相册。');
   if (relevant('故事页')) lines.push('小屋「故事」可分章读书、查成长里的心情与打算、纠错、设多周目标、启停画画计划、重画、挂画、收藏、设暗号、封信和导出月册。操作在故事页完成。');
   if(relevant('回顾')) lines.push('小屋 → 我们的故事里，记忆可核对出处，进度看约定，日历翻本地记录，画廊能并排看画，时光可回顾旧日。只有对方确认后才会发选定的材料，想回应再回应。');
   if(relevant('倾听')) lines.push('聊天框的「倾听」可分段写完再一起送出。在小屋的续聊便签里，可以留一条未完的话题，明天起一周内有机会主动接话一次。');
@@ -101,6 +101,8 @@ function capabilityParts(store,now,{question=false,text='',vision=false,proactiv
   }
   if (/浇水|花盆|种花/.test(text)) lines.push('小花盆每天浇一次，可手动浇。房间自主生活'+
     (comfort.enabled(store,'room')?'已开':'已关')+'，自动浇水'+(store.autoWater?'已开':'已关')+'，两者都开启且程序运行时，7点至21点可自动浇。');
+  if (/小花盆|种花|留种|压花/.test(text)) lines.push('花开可在小花盆里留种、摆花或做共读书签。自主换种'+
+    (store.workshopGarden?.auto?'已开，独处时可选':'未开')+'，聊天不直接换种。');
   if (general || /相册|生活手记|画画进度|做了什么|心愿/.test(text)) lines.push('可问今天的小屋活动、完成事项、兴趣或某幅画的进度，也能说“打开成长相册”或“打开生活手记”。只在本机翻记录，不凭标题猜画面或日记内容。');
   if (relevant('声音')) {
     lines.push('桌面小人'+(s.pet?.enabled?'已开':'已关')+'，系统朗读'+(s.voice?.enabled?'已开':'已关')+'。不能窥屏或听麦克风。');

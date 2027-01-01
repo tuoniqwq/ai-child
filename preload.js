@@ -71,7 +71,7 @@ contextBridge.exposeInMainWorld('child', {
     wishes: () => ipcRenderer.invoke('workshop-wishes'),
     pin: (id) => ipcRenderer.invoke('workshop-pin', id),
     unpin: (id) => ipcRenderer.invoke('workshop-unpin', id),
-    plant: () => ipcRenderer.invoke('workshop-plant'),
+    plant: (details=false) => ipcRenderer.invoke('workshop-plant',details),
     tend: (action, value) => ipcRenderer.invoke('workshop-tend', action, value),
     gallery: () => ipcRenderer.invoke('workshop-gallery'),
     picture: (rel) => ipcRenderer.invoke('workshop-picture', rel),
