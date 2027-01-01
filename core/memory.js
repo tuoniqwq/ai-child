@@ -1027,7 +1027,15 @@ class MemoryStore {
     return this._chatWindow(systemPrompt, now).messages;
   }
 
-  _chatWindow(systemPrompt, now = new Date(), current = this.history.messages.at(-1), limit=40, providerId) {
+  _chatWindow(systemPrompt, now = new Date(), current = this.history.messages.at(-1), limit=40, providerId, options) {
+    if(options) {
+      // 换服务商只重取截至本轮的历史，不重跑工具和检索。取名等没有提问的事件不能带入后来的消息。
+      const last=this.history.messages.at(-1);
+      options.historyFor=id=>{
+        if(id===providerId || (!current && last!==this.history.messages.at(-1))) return null;
+        return this._chatWindow(systemPrompt,now,current,limit,id).messages;
+      };
+    }
     const cfg = this.settings.prompt || {};
     const [winMin, winMax] = PROMPT_LIMITS.windowChars;
     const maxChars = clampInt(cfg.windowChars, winMin, winMax, 8000);
@@ -1047,7 +1055,7 @@ class MemoryStore {
       if (m.localOnly || (m!==current && Date.parse(m.time)>+now)) continue;
       // 安静陪伴没有助手气泡。下一句开始新一轮，不把上一句“不用回”拼成新的要求。
       if(m.role==='user' && tail.at(-1)?.role==='user' && !m.image && m.textLength==null &&
-         this.history.messages[i+1]?.role==='user' && require('./chat-tone').allowsQuiet(m.content)) continue;
+         require('./chat-tone').allowsQuiet(m.content)) continue;
       // “不去”“红色”也可能是完整的回答。删掉它会让前后两轮问题被合并。
       if (m.role === 'assistant' && !m.image && !String(m.content || '').trim()) continue;
       const content = m.role === 'assistant' && generatedImagePath(m.image)

@@ -39,7 +39,8 @@ function createChatInput({
   const pendingReminders=new Set();
   function withdrawPending(text) {
     if(!pendingReminders.size) return;
-    const line=plainEnding(text);
+    const line=plainEnding(text).replace(/^(?:麻烦你?|请你?|帮我)[，,]?/,'')
+      .replace(/^(算了[，,]?|先|暂时|还是)?(?:不需要|无需)/,'$1不用');
     // 只撤销尚未落盘的请求。指明“两件”时不能顺带撤掉第三件。
     const all=/^(?:算了[，,]?)?(这两个|这两件|这两条|这些|全部|所有)(?:提醒)?都?(?:不用|不要|不必|别)(?:再)?提醒(?:我)?(?:了|吧)*$/.exec(line);
     if(all) {

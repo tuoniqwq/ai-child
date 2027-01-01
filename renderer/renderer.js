@@ -1049,7 +1049,7 @@ $('provider-list').addEventListener('change', (e) => {
   if (e.target.name !== 'default-provider') return;
   // 先把"刚点的这家"记为默认，再刷标记。以前漏了这一句：代码按旧 activeId
   // 把所有卡片重勾一遍，用户选第二家会被立刻弹回第一家，保存时也仍是旧值。
-  const previous=activeId,requested=card.dataset.id;
+  const requested=card.dataset.id;
   activeId = requested;
   markDefaultCards();
   priorityEditor.render();
@@ -1070,7 +1070,9 @@ $('provider-list').addEventListener('change', (e) => {
       setCardStatus(card, '没切成默认：' + friendlyError(err), true);
     } finally {
       if (!saved && card.isConnected && activeId===requested) {
-        activeId=providers.some(p=>p.id===previous && !p.disabled) ? previous : settings.active;
+        // 上一次点击也可能还没写盘，回到最后确认成功的默认项。
+        activeId=providers.find(p=>p.id===settings.active && !p.disabled)?.id ||
+          providers.find(p=>!p.disabled)?.id || null;
         markDefaultCards();
         priorityEditor.render();
       }

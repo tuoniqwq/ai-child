@@ -3,7 +3,7 @@
 const { expressionBody } = require('./avatar');
 const { buildSystemPrompt } = require('./prompt');
 const { isDeepStrictEqual } = require('node:util');
-const { estimateContentTokens, estimateTokens } = require('./util');
+const { estimateContentTokens, estimateTokens, validCount } = require('./util');
 
 const comfort = require('./comfort');
 const {forRecipient} = require('./file-context');
@@ -297,7 +297,15 @@ class Brain {
           const choices = Array.isArray(j.choices) ? j.choices : [];
           if (selectedIndex===undefined && choices.length) selectedIndex=choices[0]?.index ?? 0;
           const choice = choices.find(c=>c && (c.index==null || String(c.index)===String(selectedIndex)));
-          if (j.usage) { usage=j.usage; reportUsage?.(usage); }
+          // 同一请求的用量是累计值。尾包可能只补一个分项，不能重复相加或清空其他分项。
+          if (j.usage) {
+            usage ??= {};
+            for(const key of ['prompt_tokens','completion_tokens','total_tokens']){
+              const count=j.usage[key];
+              if(validCount(count)) usage[key]=Math.max(usage[key]||0,Number(count));
+            }
+            reportUsage?.(usage);
+          }
           if (j.error || choice?.finish_reason === 'error') {
             cancel();
             throw new Error('服务商中断了回复：' + briefServiceError(String(j.error?.message || j.error?.code || '流式请求失败'), key, 180));
@@ -614,7 +622,11 @@ class Brain {
         started=Date.now();
       };
       try {
-        const reply = await this._request(id, messages, suffix, stream, stream ? push : null, {...opts,onInternalRetry});
+        const attempt={...opts,onInternalRetry};
+        // 普通窗口也按同一家重算，增强预算不足时才能正确回退。专属附件和图片保持原请求。
+        const history=!opts.onlyPreferred && opts.historyFor?.(id);
+        if(history && opts.basic) attempt.basic={...opts.basic,messages:opts.basic.options.historyFor(id)};
+        const reply = await this._request(id, history || messages, suffix, stream, stream ? push : null, attempt);
         this.health.record(row,started);
         return { reply, provider: id };
       } catch (e) {
@@ -665,7 +677,8 @@ class Brain {
   // 便捷方法：带完整系统提示词的一轮
   async talk(systemSuffix) {
     const now=new Date(), requestOptions={task:'chat'};
-    const {messages} = this.store._chatWindow(buildSystemPrompt(this.store,'',{now,requestOptions,basic:true}),now,null,40,this.firstAvailable('chat'));
+    const system=buildSystemPrompt(this.store,'',{now,requestOptions,basic:true});
+    const {messages} = this.store._chatWindow(system,now,null,40,this.firstAvailable('chat'),requestOptions);
     return this.chat(messages, systemSuffix, requestOptions);
   }
 

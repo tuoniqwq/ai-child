@@ -46,6 +46,7 @@
 | 0.22.0 | 像素小屋进入桌面程序，六个空间共用动作图集。像素小屋只读 peek，动画不记为实际操作。停用双模式独立预览。 | [动作](renderer/pixel-child.js) · [像素小屋](renderer/pixel-room.js) · 桌面场景 house |
 | 0.22.1 | 两个窗口共用 12 种像素表情。旧存档默认优先自定义图，选择像素模式后跳过个人形象目录。 | [表情规则](core/avatar.js) · [测试](tests/pixel-avatar.test.cjs) · 桌面场景 pet-note |
 | 0.22.20 | 表情补判沿用原服务商，改名单后不转发。按聊天首选与冷却状态选历史窗口，附件和看图沿用指定方。空正文且输出到顶时不重试。分段只重置空闲计时，尾包出错仍结算用量。检查设置时覆盖删除看图接收方、切换失败、过期模型列表和聊天暂停。 | [投递](tests/chat-delivery.test.cjs) · [上下文](tests/chat-cost.test.cjs) · 桌面 priority |
+| 0.22.21 | 回复复核沿用本轮授权。故障换服务商时重算普通和增强历史，保留技能并过滤附件回复。修复撤回提醒、安静请求串到下一轮、流式统计被覆盖和连续切换失败后的默认项。 | [聊天与切换](tests/chat-cost.test.cjs) · [提醒撤回](tests/decisions.test.cjs) · [投递](tests/chat-delivery.test.cjs) · 桌面 priority |
 | 0.22.19 | 组合查画会排除混入的提醒及隐私词，确认后复核接收方。花盆观察跨整点失效，坏记录单独恢复。现实植物不引导虚拟操作，连载只参考本技能练习。实测也检查否定句。 | [组合查画](core/research-drawing.js) · [花盆](core/garden.js) · [回归](tests/abilities.test.cjs) |
 | 0.22.18 | 聊天操作的分组、说明和话题判断见能力清单。新增操作时同步补判断规则、执行核验和测试。连续追问只借用分类。移盆须确认，组合查画先记提醒。独处观察花盆是可选项，记录真实模拟读数，不改性格。 | [能力清单](core/ability-book.js) · [回归](tests/abilities.test.cjs) · 桌面 review-110 · [可选实测](BUILD.md#真实对话能力测试) |
 | 0.22.17 | 花盆按小时模拟水分、光温和花期。切换位置和模拟天气前先结算过去。旧花一次性继承进度，花谢自动留种，不补写照料。自主换种等待花谢。 | [生长](core/plant-climate.js) · [恢复、花期与跨日测试](tests/plant-climate.test.cjs) · 桌面场景 house、review-068、default |

@@ -24,16 +24,18 @@ test('家庭姓名、病情与就业信息不进入自主选题和搜索，普�
   assert.deepEqual(requests,['小鸟','鸟为什么迁徙']);
 });
 test('尾句撤回整组提醒，保留正常事项',()=>{
-  for(const tail of ['先别设了','暂时不设了','先不提醒了'])
+  for(const tail of ['先别设了','暂时不设了','先不提醒了','撤销吧','撤回','作废','算啦','不需要了，谢谢'])
     assert.match(parse('明天九点提醒我浇花，'+tail)?.error||'',/没有保存/);
   assert.equal(parse('提醒我明早八点浇花').text,'浇花');
+  assert.equal(parse('明天九点提醒我撤销申请').text,'撤销申请');
 });
 test('连续时间疑似跨午夜或时段倒退时先澄清，尊重明确的日期和24小时写法',()=>{
   for(const q of ['明晚十一点提醒我关灯，十二点提醒我睡觉','明晚11点和12点分别提醒我关灯和睡觉','明天下午3点提醒我开会，4:30提醒我出门'])
     assert.match(parse(q)?.error||'',/没有保存/,q);
   assert.deepEqual(parse('提醒我明天下午3点开会，04:30出门').items.map(r=>new Date(r.dueAt).getHours()),[15,4]);
 });
-test('后续撤回仅使相关的慢提醒失效，导入前等待所有结果',async t=>{
+for(const cancel of ['算了，不用提醒我浇花了','不需要再提醒我浇花了','请不要再提醒我浇花了','麻烦你别再提醒我浇花了，谢谢'])
+test('后续撤回仅使相关的慢提醒失效，导入前等待所有结果 '+cancel,async t=>{
   const {s,home}=fixture(t),queue=require('../core/chat-queue').createChatQueue(s,()=>[]);
   const pending=[];
   const brain={hasUsable:()=>true,chat:()=>new Promise(resolve=>pending.push(text=>resolve({
@@ -48,7 +50,7 @@ test('后续撤回仅使相关的慢提醒失效，导入前等待所有结果',
   const say=q=>queue.enqueue(()=>chat.sendMessageFlow(q,{send:quiet,persisted:quiet}));
   await say('明天这个时候提醒我喝水');
   await say('明天这个时候提醒我浇花');
-  await say('算了，不用提醒我浇花了');
+  await say(cancel);
   assert.equal(pending.length,2);
   pending[1]('浇花');pending[0]('喝水');
   await queue.withImportGate(quiet);

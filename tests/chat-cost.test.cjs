@@ -8,6 +8,13 @@ const {estimateTokens}=require('../core/util');
 const {assess}=require('../core/intent');
 const {splitExpression,expressionStream}=require('../core/avatar');
 
+function chatRequest(t,deps){
+  const Module=require('node:module'),load=Module._load;
+  const shim=t.mock.method(Module,'_load',function(name,...rest){return name==='electron'?{}:load.call(this,name,...rest);});
+  try{return require('../ipc/chat-request').createChatRequest(deps);}
+  finally{shim.mock.restore();}
+}
+
 test('闲聊保留性格和称呼，按需取回日记、旧事、兴趣和之前的话题',t=>{
   const {s}=fixture(t);populate(s,clock);
   const prompt=text=>buildSystemPrompt(s,text,{now:clock,basic:true});
@@ -63,13 +70,7 @@ test('表情与正文分块到达，气泡和保存的正文始终相同，正�
 test('实际请求按话题扩大窗口，增强与普通请求保持同一范围，附件不附带表情协议',async t=>{
   const {s}=fixture(t);populate(s,clock);
   // 仅替换图像解码模块。这里走真实的聊天组装、基础窗口和增强窗口。
-  const Module=require('node:module'),load=Module._load;
-  const shim=t.mock.method(Module,'_load',function(name,...rest){
-    return name==='electron'?{}:load.call(this,name,...rest);
-  });
-  const {createChatRequest}=require('../ipc/chat-request');
-  shim.mock.restore();
-  const api=createChatRequest({store:s,recipients:{retryScope:()=>true}});
+  const api=chatRequest(t,{store:s,recipients:{retryScope:()=>true}});
   async function prepare(text,extra={}){
     const content=extra.hasAttachment?text+'\n\n附件《样例.txt》\n山顶有风。':text;
     const userItem={role:'user',content,time:clock.toISOString(),...(extra.hasAttachment?{textLength:text.length}:{})};
@@ -165,15 +166,11 @@ test('问孩子的喜好时，旧观点只是参考，关掉性格成长后不�
 
 test('历史按聊天首选和冷却状态取舍，文件仍遵守专属接收方，增强窗口一致',async t=>{
   const {s}=fixture(t);populate(s,clock);
-  const Module=require('node:module'),load=Module._load;
-  const shim=t.mock.method(Module,'_load',function(name,...rest){return name==='electron'?{}:load.call(this,name,...rest);});
-  const {createChatRequest}=require('../ipc/chat-request');
-  shim.mock.restore();
   s.settings.providers[0].contextTokens=1000;
   s.settings.providers.push({...s.settings.providers[0],id:'large',contextTokens:32000});
   s.settings.routes.chat=['large','fake'];
   const brain=new (require('../core/brain').Brain)(s);
-  const api=createChatRequest({store:s,brain,recipients:{retryScope:()=>true}});
+  const api=chatRequest(t,{store:s,brain,recipients:{retryScope:()=>true}});
   for(const item of s.history.messages)item.content='今天一起聊聊天。'.repeat(16);
   const userItem={role:'user',content:'今晚吃面。',time:clock.toISOString()};
   s.history.messages.push(userItem);
@@ -185,4 +182,88 @@ test('历史按聊天首选和冷却状态取舍，文件仍遵守专属接收�
   assert.ok((await prepare({hasAttachment:true})).messages.length<17);
   brain.health.entry('large').until=Date.now()+60000;
   assert.ok((await prepare()).messages.length<17);
+});
+
+for(const mode of ['普通','增强','增强预算耗尽'])
+test('首选请求失败后按备用模型恢复本轮历史，不混入后来消息 '+mode,async t=>{
+  const {s}=fixture(t);populate(s,clock);
+  const enhanced=mode!=='普通',withSkill=mode==='增强预算耗尽';
+  s.settings.comfort.enabled=enhanced;
+  s.settings.providers[0].contextTokens=1024;
+  s.settings.providers.push({...s.settings.providers[0],id:'large',model:'large',contextTokens:32000});
+  s.settings.routes.chat=['fake','large'];
+  const brain=new (require('../core/brain').Brain)(s);
+  const api=chatRequest(t,{store:s,brain,recipients:{retryScope:()=>true}});
+  const userItem={role:'user',content:'今晚吃面。',time:clock.toISOString()};
+  if(withSkill){
+    s.emotion.life={thought:{time:clock.toISOString(),text:'这条只随增强窗口发出的小想法。'}};
+    s.skills=new (require('../core/skills').SkillBook)(s);
+    s.skills.save({name:'晚饭',guide:'可以聊聊热汤。',keys:'今晚吃面'});
+  }
+  s.history.messages.at(-1).content='只发给原服务商的附件回复';
+  s.history.messages.at(-1).fileOrigin=require('../core/file-context').origin(JSON.stringify(['fake',s.settings.providers[0].baseUrl]));
+  s.history.messages.splice(-2,0,{role:'assistant',content:'仅本机的秘密',localOnly:true,time:clock.toISOString()});
+  s.history.messages.push(userItem);
+  const req=await api.prepareRequest({clean:userItem.content,textForHistory:userItem.content,userItem,
+    imgCfg:s.settings.image,previousInteraction:s.emotion.lastInteraction},{},[],null,true,{});
+  assert.equal(!!req.options.basic,enhanced);
+  const calls=[];
+  t.mock.method(global,'fetch',async(_,opt)=>{
+    const body=JSON.parse(opt.body);calls.push(body);
+    if(body.model!=='large'){
+      if(withSkill) s.settings.comfort.budget=1;
+      s.history.messages.push({...userItem,role:'assistant',content:'后来才到的提醒'});
+      return new Response('busy',{status:503});
+    }
+    return Response.json({choices:[{message:{content:'好呀。'}}]});
+  });
+  await brain.chatStream(req.messages,req.suffix,()=>{},req.options);
+  assert.equal(calls.length,2);
+  const records=body=>body.messages.filter(m=>m.role!=='system');
+  assert.ok(records(calls[0]).length<16);
+  assert.equal(records(calls[1]).length,withSkill?17:16);
+  assert.equal(calls[1].messages.at(-1).content,userItem.content);
+  assert.doesNotMatch(JSON.stringify(calls[1]),/后来才到的提醒|仅本机的秘密|只发给原服务商的附件回复/);
+  assert.match(calls[1].messages[0].content,/小榛.*好奇.*有主见/);
+  if(withSkill){
+    assert.ok(req.options.extra.minimum>1);
+    assert.doesNotMatch(JSON.stringify(calls[1]),/只随增强窗口发出的小想法/);
+    assert.match(calls[1].messages.at(-2).content,/可以聊聊热汤/);
+    assert.equal(req.skillsUsed,true);
+    assert.equal(req.stats.enhanced,false);
+  }
+});
+
+for(const change of ['原址','换址','暂停'])
+test('聊天返回时按原授权决定能否复核 '+change,async t=>{
+  const {s:store,home}=fixture(t),quiet=()=>{};
+  store.story={semantic:true};
+  store.settings.routes.chat=['fake'];
+  const brain=new (require('../core/brain').Brain)(store);
+  const recipients=require('../core/recipients').createRecipients(store);
+  const cfg=require('../core/settings').createSettings(store,recipients,()=>({x:1,y:1}));
+  const queue=require('../core/chat-queue').createChatQueue(store,()=>[]);
+  const deps={store,brain,workshop:home,queue,recipients,web:{cancelAutonomous:quiet},
+    fileReadSettings:()=>({enabled:false}),attachmentCharCap:()=>1000,remindersChanged:quiet,
+    sendVisible:quiet,notifyNote:quiet,drawing:{},collectWebSections:async()=>[],broadcastExpression:quiet,maybeReflect:quiet};
+  const input=require('../ipc/chat-input').createChatInput(deps);
+  const chat=require('../ipc/chat').createChat({...deps,input,requests:chatRequest(t,deps)});
+  const calls=[];
+  t.mock.method(global,'fetch',async(url,{body})=>{
+    calls.push(new URL(url).host);
+    if(JSON.parse(body).stream){
+      if(change!=='原址'){
+        const inc=cfg.publicSettings();
+        if(change==='换址')inc.providers[0].baseUrl='http://127.0.0.1:2/v1';
+        else inc.routes.chat=[];
+        cfg.commitSettings(inc);
+      }
+      return Response.json({choices:[{message:{content:'我刚才在窗前。'}}]});
+    }
+    return Response.json({choices:[{message:{content:'OK'}}]});
+  });
+  const result=await queue.enqueue(()=>chat.sendMessageFlow('刚才为什么没看见风车？',{send:quiet,persisted:quiet}));
+  await new Promise(r=>setImmediate(r));
+  assert.ok(result.ok);
+  assert.deepEqual(calls,Array(change==='原址'?2:1).fill('127.0.0.1:1'));
 });

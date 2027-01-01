@@ -31,6 +31,15 @@ test('安静邀请后即使简短回应，也不会把上一句要求拼到下�
   assert.equal(s.history.messages.length,3);
 });
 
+test('跳过只留本机或时间在未来的气泡后，上一轮安静请求不混入新问题',t=>{
+  const {s}=fixture(t);
+  for(const skipped of [{localOnly:true},{time:iso(1)}]){
+    s.history.messages=[row('user','不用回我啦'),{...row('assistant','嗯'),...skipped},row('user','今天聊什么？')];
+    assert.deepEqual(s._chatWindow('',clock).messages.slice(1),[{role:'user',content:'今天聊什么？'}]);
+    assert.equal(s.history.messages.length,3);
+  }
+});
+
 test('准备对话期间送达的提醒不挤掉本轮提问，也不改变原记录顺序',t=>{
   const {s}=fixture(t);
   const input=row('user','云为什么会散开'),notice=row('assistant','该去喝水啦');
@@ -195,6 +204,23 @@ test('损坏的尾包不丢已知用量，未回报时只记一次未知',async 
   assert.deepEqual(usage.map(u=>[u.prompt,u.completion,u.unknown]),[[20,30,false],[0,0,true]]);
   const [health]=brain.health.snapshot();
   assert.deepEqual([health.count,health.tokens,health.unknown],[2,50,1]);
+});
+
+test('流式用量按分项保留，空包、重复、部分回报或损坏尾包不抹掉已知数字',async t=>{
+  const {s}=fixture(t),brain=new Brain(s),usage=[];
+  brain.onUsage=u=>usage.push(u);
+  const chunk=u=>'data: '+JSON.stringify({choices:[],usage:u})+'\n\n';
+  let tail;
+  t.mock.method(global,'fetch',async()=>new Response(event({delta:{content:'好'}})+
+    chunk({prompt_tokens:20,completion_tokens:30,total_tokens:50})+tail));
+  for(const end of [{},{completion_tokens:30},{total_tokens:50},{prompt_tokens:-2,completion_tokens:null},{prompt_tokens:0,completion_tokens:0}]){
+    tail=chunk(end)+'data: [DONE]\n\n';
+    await brain.chatStream([row('user','你好')],null,()=>{},{task:'chat'});
+  }
+  tail=chunk({})+'data: {bad}\n\n';
+  await assert.rejects(brain.chatStream([row('user','你好')],null,()=>{},{task:'chat'}));
+  assert.equal(usage.length,6);
+  for(const u of usage) assert.deepEqual([u.prompt,u.completion,u.unclassified,u.unknown],[20,30,0,false]);
 });
 
 test('有结束原因但没有 DONE 的长连接仍交付正文，并接收尾部用量',async t=>{

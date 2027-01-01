@@ -222,8 +222,15 @@ class SkillBook {
       '先判断谁在做什么。对方想分享、回顾或只问能力时，听对方说或直接回答，可以不用这些做法。\n'+JSON.stringify(notes);
     // 小上下文或空回复重试会删掉前面的消息。实际发出过这段提示才算练习。
     request.options.onFitted=rows=>{request.skillsUsed=rows.at(-2)?.content===content;};
+    const insert=rows=>[...rows.slice(0,-1),{role:'user',content},rows.at(-1)];
     for(const window of [request,request.options.basic]) {
-      if(window) window.messages=[...window.messages.slice(0,-1),{role:'user',content},window.messages.at(-1)];
+      if(!window) continue;
+      window.messages=insert(window.messages);
+      const historyFor=window.options?.historyFor;
+      if(historyFor) window.options.historyFor=id=>{
+        const rows=historyFor(id);
+        return rows && insert(rows);
+      };
     }
   }
   current(selected) {

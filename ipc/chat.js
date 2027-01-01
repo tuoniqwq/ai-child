@@ -181,7 +181,8 @@ function createChat({
     if(request.stats) request.stats.skillsUsed=!!request.skillsUsed;
     if(job.partial && request.skillsUsed && !request.stats?.outputLimit && !request.stats?.unmarkedEnd)
       store.skills?.finish(request.skills,reply);
-    if(!saveOnly && job.partial) void require('../core/reply-review').check(store,brain,job.userItem,job.partial,job.context,provider).catch(()=>{});
+    if(!saveOnly && job.partial) void require('../core/reply-review').check(store,brain,job.userItem,job.partial,
+      job.context,provider,request.options.canContinue).catch(()=>{});
     broadcastExpression(reply, {...job.context,expression:job.expression,providerId:provider,canContinue:request.options.canContinue});
     maybeReflect();
     return { ok:true, provider, stats:request.stats };

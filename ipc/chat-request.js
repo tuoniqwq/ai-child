@@ -76,7 +76,7 @@ function createChatRequest({ store, brain, recipients, notifyNote, getWin }) {
     turn.historyLimit=hasAttachment || withImage || turn.artwork || drawn || turn.listening || turn.discussion ||
       turn.plan || webSections.length || needsHistory(clean) ? 40 : 16;
     turn.historyProvider=target?.providerId || (hasAttachment ? store.settings.active : brain?.firstAvailable('chat'));
-    let {messages} = store._chatWindow(system,now,turn.userItem,turn.historyLimit,turn.historyProvider);
+    let {messages} = store._chatWindow(system,now,turn.userItem,turn.historyLimit,turn.historyProvider,options);
     if (hasAttachment) {
       const offset = messages.at(-1).content.length - textForHistory.length;
       Object.assign(options,{providerId:store.settings.active,onlyPreferred:true,
@@ -126,7 +126,7 @@ function createChatRequest({ store, brain, recipients, notifyNote, getWin }) {
         now, basic:true, requestOptions:enhanced, turnCache:turn.promptCache, previousInteraction:turn.previousInteraction,
         web:webSections, life:notes, question:turn.capabilityQuestion, clean:turn.clean
       });
-      return view._chatWindow(system,now,turn.userItem,turn.historyLimit,turn.historyProvider);
+      return view._chatWindow(system,now,turn.userItem,turn.historyLimit,turn.historyProvider,enhanced);
     };
     let window = build();
     if(recall && !turn.decision?.local && turn.clean.length>1) {
@@ -137,7 +137,8 @@ function createChatRequest({ store, brain, recipients, notifyNote, getWin }) {
       }
     }
     if (store.locked || store.settings!==original || !comfort.canUse(store,key)) return;
-    request.options.basic={messages:request.messages,options:{refreshClock:request.options.refreshClock,promptStats:request.options.promptStats}};
+    const {refreshClock,promptStats,historyFor}=request.options;
+    request.options.basic={messages:request.messages,options:{refreshClock,promptStats,historyFor}};
     Object.assign(request.options,enhanced);
     // 旧对话被裁掉时，两个窗口可能等长，仍须为实际加入的生活资料留出预算。
     request.options.extra={key,measureWindow:true,minimum:estimateTokens(notes.join('\n')),usedKeys:[...usedKeys]};

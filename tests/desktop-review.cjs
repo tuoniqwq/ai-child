@@ -1098,6 +1098,15 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await wait(()=>js("$('provider-list').lastElementChild.querySelector('.p-status').textContent.includes('没切成默认')"));
     assert.equal(await js("activeId"),'test');
     await js("$('provider-list').lastElementChild.querySelector('.p-del').click();true");
+    // 同一事件中连续点两家尚未保存的服务商，两次写入都会失败。
+    await js(`for(let i=0;i<2;i++){
+      $('btn-add-provider').click();
+      $('provider-list').lastElementChild.querySelector('.radio input').click();
+    }true`);
+    await wait(()=>js("[...$('provider-list').children].slice(-2).every(c=>c.querySelector('.p-status').textContent.includes('没切成默认'))"));
+    assert.equal(await js("activeId"),read('settings.json').active);
+    assert.equal(await js("document.querySelector('.provider-card .radio input:checked').closest('.provider-card').dataset.id"),'test');
+    await js("for(let i=0;i<2;i++) $('provider-list').lastElementChild.querySelector('.p-del').click();true");
     // 同一轮事件中修改接口，旧列表返回后不得回填。
     const stale=await js(`(async()=>{
       const card=document.querySelector('.provider-card[data-id=test]'),url=card.querySelector('.p-url'),model=card.querySelector('.p-model');
