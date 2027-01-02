@@ -2121,6 +2121,10 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.equal(reminders().length,13);
     await ask('明早八点和九点分别提醒我接孩子和送快递');
     assert.deepEqual(reminders().slice(13).map(i=>i.text),['接孩子','送快递']);
+    await ask('明早八点和九点分别提醒我出门和开会，谢谢！');
+    assert.deepEqual(reminders().slice(15).map(i=>i.text),['出门','开会']);
+    assert.match((await ask('明早八点提醒我浇花，等我确认再设')).content,/没有保存/);
+    assert.equal(reminders().length,17);
     report.independentReminders=true;
     server.close();return finish();
   }
@@ -3294,6 +3298,10 @@ server.listen(0,'127.0.0.1',async()=>{try {
   await begin('打开样例.txt');await idle();
   assert.equal(calls.length,beforeApproximate);
   assert.ok(await js("document.getElementById('messages').textContent.includes('近似文件有')"));
+  await begin('请打开样例说明.txt，撤回吧，谢谢');await idle();
+  assert.equal(calls.length,beforeApproximate);
+  assert.match(read('chat-history.json').messages.at(-1).content,/没有读取文件/);
+  assert.doesNotMatch(read('chat-history.json').messages.at(-2).content,/附件正文/);
   await begin('请打开样例说明.txt');await idle();
   assert.match(lastUserText,/附件正文/);
   report.safeNamedAttachments=true;

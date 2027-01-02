@@ -666,9 +666,15 @@ class Brain {
         throw new Error(`HTTP ${resp.status} ${briefServiceError(text, key, 200)}`);
       }
       const data = JSON.parse(await readResponseText(resp,MAX_RESPONSE_BYTES,false,ctrl.signal));
-      const items = Array.isArray(data.data) ? data.data : (Array.isArray(data.models) ? data.models : []);
-      const ids = items.map(m => (m && (m.id || m.name)) || '').filter(Boolean);
-      return [...new Set(ids)].sort();
+      const items = [data?.data,data?.models,data].find(Array.isArray) || [];
+      const ids = new Set();
+      for (const item of items) {
+        const value = typeof item==='string' ? item : item?.id || item?.name;
+        const id = typeof value==='string' && value.trim();
+        // 保存时模型名最多 100 字符，不能把截断后的名字当成另一个模型调用。
+        if (id && id.length<=100 && !/[\r\n\0]/.test(id)) ids.add(id);
+      }
+      return [...ids].sort();
     } finally {
       clearTimeout(timer);
     }

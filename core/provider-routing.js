@@ -41,16 +41,20 @@ function problem(error) {
 }
 class Health {
   constructor(store) {this.store=store;this.rows=new Map();}
-  entry(id) {
+  entry(id,now=Date.now()) {
     const provider=this.store.settings?.providers?.find(p=>p.id===id);
     const old=this.rows.get(id);
-    if(old && old.url===provider?.baseUrl && old.model===provider?.model) return old;
+    if(old && old.url===provider?.baseUrl && old.model===provider?.model) {
+      // 系统时间调早时最多再等原来的一轮冷却，保留实际失败时间供设置页查看。
+      if(old.until && old.failedAt>now) old.until=Math.min(old.until,now+old.cooldown);
+      return old;
+    }
     const row={url:provider?.baseUrl,model:provider?.model,count:0,success:0,ms:0,tokens:0,unknown:0,streak:0,until:0,reason:''};
     this.rows.set(id,row);
     return row;
   }
   available(order,usable,now=Date.now()) {
-    const ready=order.filter(id=>this.entry(id).until<=now);
+    const ready=order.filter(id=>this.entry(id,now).until<=now);
     // 默认路径按实际尝试逐家解密钥匙，不提前读取所有备用服务商。
     if(ready.length===order.length || ready.some(usable)) return ready;
     // 所有候选都在冷却时允许最早恢复的一家重试，单一服务商也不会被锁死。
@@ -69,7 +73,8 @@ class Health {
     row.reason=reason;
     row.failedAt=Date.now();
     row.streak=delay?row.streak+1:0;
-    row.until=row.streak>=2?Date.now()+delay:0;
+    row.cooldown=row.streak>=2?delay:0;
+    row.until=row.cooldown?row.failedAt+row.cooldown:0;
   }
   snapshot() {
     return (this.store.settings.providers||[]).map(p=>{

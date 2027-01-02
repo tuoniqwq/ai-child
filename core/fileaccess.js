@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { isDocument, extractDocument } = require('./documents');
+const {withoutThanks,withdrawnAtEnd}=require('./dialogue');
 const PICKED_MAX_KB = 16 * 1024;
 const LEGACY_EXT = '.txt .md .markdown .json .csv .log .ini .cfg .yml .yaml .xml .html .htm .css .js .ts .py .bat .cmd .ps1 .java .c .h .cpp .go .rs .lua .toml .sql .conf .properties'.split(' ');
 const binaryExt = /\.(?:exe|dll|msi|com|sys|lnk|pif|bin|iso|7z|rar|gz|zip|mp[34]|mkv|wav|avi|mov|flac|woff2?|ttf|jpe?g|png|gif|webp|bmp|tiff?|ico|heic|sqlite3?|db|class|pyc)$/i;
@@ -220,13 +221,22 @@ function requestedFileNames(text) {
   return { names:[...names], requested:[...requested] };
 }
 
+// 点名、手选和模型建议共用撤回规则。只认独立分句，保留“取消订阅”等正文。
+function declinesReading(text) {
+  const line=withoutThanks(text);
+  if(withdrawnAtEnd(line)) return true;
+  const last=line.replace(/[吧呀啦哦啊～~。！!\s]+$/u,'').split(/[，,。；;！!\n]/u).at(-1).replace(/\s+/gu,'');
+  if(/^(?:先)?等我(?:说可以|确认|允许|同意|点头)(?:后|了)?(?:再(?:打开|读取|读|看|分析|发送|发|上传))?$/u.test(last)) return true;
+  if(/^(?:(?:取消|撤回|撤销)(?:这次|本次)?(?:打开|读取|阅读|查看|分析)?|不需要了|不用了|我?(?:还没|没|没有)同意(?:发|发送|上传|读取))$/u.test(last)) return true;
+  if(/^(?:暂时|先)?(?:别|不要|不用|不必)(?:再)?(?:读|读取|打开|看|发|发送)(?:这[份个张]?|该)?(?:文件|附件|图片|照片)了?$/u.test(last)) return true;
+  return /(?:^|[，,。；;！!\s》」』”"'\]])(?:我)?(?:那就|还是|又)?(?:先|暂时)?(?:算了|取消(?:了|吧|读取|阅读|打开|查看)?|(?:算了)?(?:还是|先|暂时)?(?:别|不必|不用|不要|不需要|不想|不)(?:再)?(?:打开|读取|阅读|读|看|查看)(?:它|这(?:个|份)文件|这份|这个)?了?)[吧哈呀啦哦啊～~]*(?=[，,。；;！!\s]|谢谢|$)/u.test(line);
+}
+
 async function readMentionedAttachment(text, cfg, limit) {
   const { names, requested } = requestedFileNames(text);
   if (!names.length && !requested.length) return null;
   if (localOnlyRequest(text)) return {reason:LOCAL_ONLY_NOTICE};
-  // “算了不读了”常常连写。先认完整撤回分句，再查目录，避免触碰正文。
-  const withdrawn=/(?:^|[，,。；;！!\s》」』”"'\]])(?:我)?(?:那就|还是|又)?(?:先|暂时)?(?:算了|取消(?:了|吧|读取|阅读|打开|查看)?|(?:算了)?(?:还是|先|暂时)?(?:别|不必|不用|不要|不需要|不想|不)(?:再)?(?:打开|读取|阅读|读|看|查看)(?:它|这(?:个|份)文件|这份|这个)?了?)[吧哈呀啦哦啊～~]*(?=[，,。；;！!\s]|谢谢|$)/u;
-  if (withdrawn.test(text)) return {reason:'已撤回，这次没有读取文件。'};
+  if (declinesReading(text)) return {reason:'已撤回，这次没有读取文件。'};
   if (requested.some(name => /[\\/:]/.test(name))) return {reason:'点名读取只按文件全名查找。指定路径时，请点「文件」手动选择，避免读错同名文件。'};
   if (!names.length) return null;
   if (requested.length > 1) return {reason:'检测到多份文件，这次没有读取。请一次点名一份，或点「文件」单独选择。'};
@@ -359,4 +369,4 @@ async function nextFileCue(cfg, seen = []) {
   return null;
 }
 
-module.exports = { localOnlyRequest, LOCAL_ONLY_NOTICE, resetFileWalk, nextFileCue, DEFAULT_FILE_CFG, normalizeDirs, normalizeFileCfg, isInside, checkPath, inspectFile, readAttachment, setProtectedDir, readMentionedAttachment };
+module.exports = { localOnlyRequest, declinesReading, LOCAL_ONLY_NOTICE, resetFileWalk, nextFileCue, DEFAULT_FILE_CFG, normalizeDirs, normalizeFileCfg, isInside, checkPath, inspectFile, readAttachment, setProtectedDir, readMentionedAttachment };

@@ -29,6 +29,33 @@ test('常见的数字钟点后带分字，不把分记进事项',()=>{
     assert.equal(r.dueAt,new Date(2026,11,31,8,30).toISOString());
   }
 });
+test('分别提醒时，独立的客套尾句不是第二件事，单独补时间也能带谢谢',()=>{
+  for(const ending of ['，谢谢','，多谢！','，麻烦了']){
+    const result=chatReminder('明早八点和九点分别提醒我喝水和吃饭'+ending,null,clock);
+    assert.deepEqual(result.items?.map(item=>item.text),['喝水','吃饭']);
+    assert.equal(chatReminder('明早八点'+ending,{id:'a',untimed:true,text:'喝水',dueAt:''},clock)?.updateId,'a');
+  }
+  assert.equal(chatReminder('明早八点提醒我说谢谢',null,clock).text,'说谢谢');
+});
+
+test('分钟单位后面是散步、工作或手术时不能把分字算进事项',()=>{
+  for(const time of ['八点三十分','8:30分'])for(const task of ['散步','工作','手术复查']){
+    assert.equal(chatReminder('提醒我明天'+time+task,null,clock)?.text,task);
+  }
+  for(const task of ['分散注意力','分工','分手','分发材料'])
+    assert.equal(chatReminder('提醒我明天八点三十'+task,null,clock)?.text,task);
+});
+
+test('明确要求等确认后再设提醒，本地和模型建议都不能提前写入',t=>{
+  const {s}=fixture(t);
+  for(const end of ['先等我确认','等我同意再设','等我确认后再设置，谢谢']){
+    const q='明天九点提醒我喝水，'+end;
+    assert.ok(!chatReminder(q,null,clock)?.dueAt);
+    assert.ok(!require('../core/intent').propose(s,{action:'remind',text:'喝水',when:'5分钟后'},q).timed);
+  }
+  assert.equal(chatReminder('明天九点提醒我确认行程',null,clock).text,'确认行程');
+});
+
 test('旧提醒解析器拒绝举例、非文字事项、未给钟点及已经过去的时间',async()=>{
   const ask=reply=>parseReminder(fake(reply),'请提醒我喝水',clock);
   const valid={isReminder:true,text:'喝水',dueAt:iso(1)};

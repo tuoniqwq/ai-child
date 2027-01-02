@@ -2,7 +2,7 @@
 const comfort = require('./comfort');
 const {activityChanges}=require('./keepsakes');
 const {localDateKey,localMinute,localClockReading,localClockAnswer,parseDueDate} = require('./util');
-const {localOnlyRequest} = require('./fileaccess');
+const {localOnlyRequest,declinesReading} = require('./fileaccess');
 const {deniesWeb} = require('./web');
 const {declinesNewReminder}=require('./reminder-time');
 const {orderFor}=require('./provider-routing');
@@ -160,6 +160,7 @@ function propose(store,p,source,route,now=new Date()) {
     case 'search': return text && text.length<=40 && !deniesWeb(source) && !/https?:|[\\/@]/i.test(text)
       ? {confirm:'把「'+text+'」发给搜索服务',web:{mode:'search',query:text}} : missing;
     case 'file': {
+      if(declinesReading(source)) return {reply:'这次没有读取或发送文件。'};
       const provider=store.getProvider(store.settings.active);
       const target=provider.name || provider.id;
       if (text) {

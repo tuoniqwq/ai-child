@@ -100,7 +100,8 @@ test('只贴链接先确认，拒绝和取消不读取，中文后文不进入�
   await run(url);
   assert.equal(asked.length,1);assert.equal(read.length,0);
   consent=true;
-  for(const ending of ['撤销吧','不需要了','算了吧，谢谢','取消吧','先别读了，谢谢']){
+  for(const ending of ['撤销吧','不需要了','算了吧，谢谢','取消吧','先别读了，谢谢',
+      '不读了，谢谢','算了不读了，谢谢','取消访问吧，谢谢','取消这次读取','不打开了，多谢']){
     await run('请读一下 '+url+'，'+ending);
     assert.equal(read.length,0,ending);
     assert.equal(asked.length,1,ending);

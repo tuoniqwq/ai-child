@@ -118,6 +118,65 @@ test('对已经发出但未返回的提醒说“这两个都不用提醒了”�
   replies[0]('喝水');replies[1]('浇花');
   assert.deepEqual(await saved(),['另一个已保存的待办']);
 });
+test('手选附件后明确撤回，不写入正文，也不把本轮发给模型',async t=>{
+  const {say}=slowReminders(t),file={name:'报告.txt',content:'只用于本机测试的正文'};
+  for(const text of ['总结这份文件，撤销吧，谢谢','等我确认再读','先别打开这份文件了','先等我确认','等我确认再发送','暂时别读附件']){
+    const turn=await say({text,file});
+    assert.ok(turn.userItem.localOnly,text);
+    assert.ok(!turn.hasAttachment && !turn.userItem.content.includes(file.content));
+    assert.match(turn.localReply,/没有发送/);
+  }
+  const normal=await say({text:'帮我总结取消订阅的方法',file});
+  assert.equal(normal.hasAttachment,true);
+  assert.equal((await say({text:'帮我总结文件里的确认流程',file})).hasAttachment,true);
+});
+
+test('点名撤销尚在解析的提醒，迟到的结果不再落盘，也不多解析一句撤销',async t=>{
+  const {say,saved,replies}=slowReminders(t);
+  await say('明天这个时候提醒我喝水');
+  await say('明天这个时候提醒我浇花');
+  await say('请撤回喝水的提醒，谢谢');
+  assert.equal(replies.length,2);
+  replies[0]('喝水');replies[1]('浇花');
+  assert.deepEqual(await saved(),['浇花']);
+});
+
+test('只有一件待解析任务时可以撤销刚才的提醒，不动已保存的记录',async t=>{
+  const {s,say,saved,replies}=slowReminders(t);
+  s.addReminder({text:'已保存的事',dueAt:iso(2)});
+  await say('明天这个时候提醒我喝水吧');
+  await say('取消刚才的提醒');
+  replies[0]('喝水');
+  assert.deepEqual(await saved(),['已保存的事']);
+});
+
+test('撤回刚才的提醒只定位上一条请求，后面已有新提醒时不能取消更早的解析',async t=>{
+  const {say,saved,replies}=slowReminders(t);
+  await say('明天这个时候提醒我喝水');
+  await say('明天早上九点提醒我开会');
+  await say('撤销刚才的提醒');
+  replies[0]('喝水');
+  assert.deepEqual(await saved(),['喝水']);
+});
+
+test('点名撤销不能仅凭相同末尾误伤另一件事',async t=>{
+  const {say,saved,replies}=slowReminders(t);
+  await say('明天这个时候提醒我给小狗喝水');
+  await say('撤销喝水的提醒');
+  await say('别提醒我喝水了');
+  replies[0]('给小狗喝水');
+  assert.deepEqual(await saved(),['给小狗喝水']);
+});
+
+test('两项仍在解析，撤销刚才那条只撤掉最后一条',async t=>{
+  const {say,saved,replies}=slowReminders(t);
+  await say('明天这个时候提醒我喝水');
+  await say('明天这个时候提醒我浇花');
+  await say('撤销刚才的提醒');
+  replies[1]('浇花');replies[0]('喝水');
+  assert.deepEqual(await saved(),['喝水']);
+});
+
 test('慢提醒的解析结果不能写入另一份存档',async t=>{
   const {s,say,saved,replies}=slowReminders(t);
   await say('明天这个时候提醒我浇花');

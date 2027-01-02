@@ -44,6 +44,26 @@ test('点名含路径不偷换成别处的同名文件，撤回和只在本机�
   assert.match((await read('读一下报告.txt，只在本机处理'))?.reason,/没有把附件/);
 });
 
+test('点名后撤回或要等确认，连目录都不查，明确提出的新请求仍可读',async t=>{
+  const {put,read}=library(t);
+  put('报告.txt','测试正文');
+  const scan=t.mock.method(fs.promises,'opendir');
+  for(const suffix of ['撤回','撤销吧，谢谢','不需要了，谢谢你','不用了','取消这次读取','等我确认后再读','先别读了，谢谢',
+      '等我确认','先等我确认后再读','等我同意再发','暂时别读附件','我还没同意发']){
+    const r=await read('帮我打开《报告.txt》，'+suffix);
+    assert.equal(r?.content,undefined,suffix);
+    assert.match(r.reason,/没有读取/);
+  }
+  assert.equal(scan.mock.callCount(),0);
+  assert.equal((await read('打开《报告.txt》，总结一下取消订阅的步骤')).content,'测试正文');
+});
+
+test('智能判断不能把已经撤回的读文件请求重新变成确认操作',t=>{
+  const {s}=fixture(t);
+  const plan=require('../core/intent').propose(s,{action:'file',text:'报告.txt'},'能帮我分析报告.txt，撤回吧');
+  assert.ok(!plan.confirm && !plan.filename);
+});
+
 test('点名查找先核对两个目录授权，禁止目录的文件名不参与相似提示、重名和计数',async t=>{
   const {put,read,cfg,dir}=library(t);
   const hidden=path.join(dir,'private'),shared=path.join(dir,'shared');

@@ -2,7 +2,7 @@
 const path = require('path');
 const fs = require('fs');
 const { stopDrawingWish } = require('../core/proactive');
-const { localOnlyRequest, LOCAL_ONLY_NOTICE, readMentionedAttachment } = require('../core/fileaccess');
+const { localOnlyRequest, declinesReading, LOCAL_ONLY_NOTICE, readMentionedAttachment } = require('../core/fileaccess');
 const { imageAbs, storedImagePath } = require('../core/imagefs');
 const { imageDimensions, checkPixels } = require('../core/image-size');
 const { archivedArtworks } = require('../core/historyview');
@@ -47,14 +47,28 @@ function createChatInput({
       if(!all[1].startsWith('这两') || pendingReminders.size===2) pendingReminders.clear();
       return;
     }
-    const m=/^(?:算了[，,]?|先|暂时|还是)?(?:取消|不用|不要|不必|别|不)(?:再)?(?:提醒(?:我)?|设(?:置)?(?:提醒)?)(.*?)$/.exec(line);
+    const named=/^(?:取消|撤回|撤销)(.+?)的提醒(?:了|吧)*$/.exec(line);
+    if(named && /^(?:刚才|刚刚|上一条|上一个)$/.test(named[1])) {
+      // “刚才”只指紧邻的用户请求，不能因为旧任务返回得慢就撤掉它。
+      const last=store.history.messages.findLast(m=>m.role==='user');
+      for(const job of pendingReminders) if(job.userItem===last) pendingReminders.delete(job);
+      return;
+    }
+    const m=named || /^(?:算了[，,]?|先|暂时|还是)?(?:取消|撤回|撤销|不用|不要|不必|别|不)(?:再)?(?:提醒(?:我)?|设(?:置)?(?:提醒)?)(.*?)$/.exec(line);
     if(!m) return;
     // 优先保留“书吧”这样的完整词，找不到时才尝试忽略礼貌语气词。
     const topic=m[1].replace(/[了啦]+$/,'');
     const base=topic.replace(/[了吧啦]+$/,'');
     const jobs=[...pendingReminders];
     for(const suffix of base ? new Set([topic,base,base+'吧']) : ['']) {
-      const matches=jobs.filter(job=>job.source.endsWith(suffix));
+      const matches=jobs.filter(job=>{
+        if(!suffix || job.source===suffix) return true;
+        if(!job.source.endsWith(suffix)) return false;
+        // “喝水”不能匹配“给小狗喝水”。事项前应当是提醒动词或时间。
+        const before=job.source.slice(0,-suffix.length);
+        return /(?:提醒(?:一下)?我|叫我|喊我|记得|别忘了?)(?:一下)?[，,：:]?$/.test(before) ||
+          /(?:这个时候|这个时间|明天|后天|早上|中午|晚上|下午|一会儿?|分钟后|小时后|[点时]半?)[，,：:]?$/.test(before);
+      });
       if(matches.length===1) pendingReminders.delete(matches[0]);
       if(matches.length) return;
     }
@@ -62,7 +76,7 @@ function createChatInput({
 
   // 仅在统一意图判断未接管提醒时使用旧解析流程。
   // 先并行解析，等聊天回复保存成功再提交。失败或重试不会挤掉旧待办。
-  function maybeParseReminder(clean) {
+  function maybeParseReminder(clean,userItem) {
     if (!looksLikeReminder(clean) || declinesNewReminder(clean)) return null;
     const target=store.reminders;
     const parsed = parseReminder(brain,clean).catch(err => {
@@ -73,7 +87,7 @@ function createChatInput({
     return () => {
       if (committed) return;
       committed = true;
-      const job={source:plainEnding(clean)};
+      const job={source:plainEnding(clean),userItem};
       pendingReminders.add(job);
       const task = parsed.then(r => {
         if (!pendingReminders.delete(job) || store.locked || store.reminders!==target) return;
@@ -205,6 +219,8 @@ function createChatInput({
   async function prepareMedia(payload, { original, clean, withImage, code }) {
     const imgCfg = imageCfg();
     if(code) return {localOnly:true,fileReply:code.reply,imgCfg};
+    if((payload?.file || withImage || payload?.artworkRef) && declinesReading(original))
+      return {localOnly:true,privateAttachment:true,fileReply:'这次没有发送附件，也没有把附件内容写入聊天。',imgCfg};
     const localOnly = localOnlyRequest(original) || (!withImage && !payload?.file && !payload?.artworkRef &&
       !!require('../core/activity-status').lookup(original));
     if(!withImage && !payload?.file && !payload?.artworkRef) {
@@ -359,7 +375,7 @@ function createChatInput({
     const { clean, withImage } = input;
     const drawRequested = directDraw || !!plan?.drawing;
     const reminder = media.localOnly || fields.discussion || fields.capabilityQuestion || timed || localReply || artwork || plan || decision?.keys?.includes('reminder') ||
-      (imgCfg.drawMode === 'pixel' && drawRequested) ? null : maybeParseReminder(clean);
+      (imgCfg.drawMode === 'pixel' && drawRequested) ? null : maybeParseReminder(clean,saved.userItem);
     return { ...saved, ...fields, clean:drawText || clean, withImage, decoded:media.visionOn ? media.decoded : null,
       imgCfg, plan, decision, reminder, artwork, localReply, timed, drawRequested, initialVision, initialFileRoute };
   }

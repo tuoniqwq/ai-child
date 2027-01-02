@@ -32,6 +32,27 @@ test('旧设置仍首选原默认服务商，独立顺序排除停用、重复�
   assert.equal(createRecipients(store).pixelProvider({target:{providerId:'b'}}).id,'b');
   assert.equal(createRecipients(store).visionTarget({visionProviderId:'c'}),null);
 });
+test('模型列表兼容字符串和对象，去重并过滤不能保存的模型名',async t=>{
+  const {brain}=setup();
+  let response;
+  t.mock.method(global,'fetch',async()=>Response.json(response));
+  const list=()=>brain.listModels('http://localhost/v1','');
+  for(response of [{models:['a',' b ','a']},{data:[{id:' b '},{name:'a'},{id:{}},{id:' '},null,{id:'c'.repeat(101)}]},['a','b']])
+    assert.deepEqual(await list(),['a','b']);
+});
+
+test('调早系统时间后，限流冷却不被多延长一个小时，原优先级仍会恢复',t=>{
+  const {brain}=setup();
+  let now=8000000;
+  t.mock.method(Date,'now',()=>now);
+  for(let i=0;i<2;i++)brain.health.record(brain.health.entry('c'),now,Error('HTTP 429'));
+  now-=3600000;
+  assert.equal(brain.firstAvailable('chat'),'b');
+  assert.ok(brain.health.snapshot().find(row=>row.id==='c').until<=now+120000);
+  now+=120000;
+  assert.equal(brain.firstAvailable('chat'),'c');
+});
+
 test('失败两次进入冷却，正常请求到期回试；统计不保留错误正文或服务地址',async t=>{
   const {brain}=setup();
   let now=1000000;

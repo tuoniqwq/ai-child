@@ -1,6 +1,6 @@
 // 明确的一次性提醒和待办由本机处理，复杂句仍走模型解析。
 const { localDateKey } = require('./util');
-const {withdrawnAtEnd}=require('./dialogue');
+const {withdrawnAtEnd,withoutThanks}=require('./dialogue');
 
 function number(value) {
   if (/^\d+$/.test(value)) return Number(value);
@@ -17,7 +17,7 @@ const classifier=/^(?:个|人|辆|张|只|件|份|次|趟|家|位|杯|瓶|本|�
 const absolute = /^(今天|明天|后天|今晚|明晚|明早|今早)?(凌晨|早上|上午|中午|下午|傍晚|晚上)?([\d零一二两三四五六七八九十]{1,3})(?:[:：](\d{2})|[点时](?:钟|(半|[一三]刻|[\d零一二两三四五六七八九十]{1,3}分?))?)/;
 // 先读完整数字，再看量词。避免正则回退，把“三十个人”只吃掉一个“三”。
 // “8:30分开会”里的分是单位，“8:30分享照片”里的分属于事项。
-const startsWithFen=/^分(?:享|析|类|配|手|割|发|组|辨|装|拣|批|摊|散|解|别|工|段|期|开(?!会|车|始|门|窗|灯|机|庭|工|店|饭|学))/;
+const startsWithFen=/^分(?:享|析|类|配|手(?!术)|割|发|组|辨|装|拣|批|摊|散(?!步)|解|别|工(?!作)|段|期|开(?!会|车|始|门|窗|灯|机|庭|工|店|饭|学))/;
 function readClock(q) {
   const m=absolute.exec(q);
   if(m?.[4]) {
@@ -54,7 +54,7 @@ const order = /^(?:请|麻烦你)?(?:帮我)?(?:记得|到时候)?(?:提醒一�
 // 拒绝新增不影响取消旧提醒。保留“别忘了提醒我”和“提醒我取消订阅”。
 function declinesNewReminder(text) {
   const line=String(text).replace(/\s+/g,'').replace(/(?:别|不要)忘(?:了|记)?/g,'记得');
-  const refusal=/(?:取消|不必|不要|不用|无需|不需要|不想|不许|不允许|禁止|请勿|(?<![分特])别)[^，,。；;！？]{0,24}(?:提醒|叫我|喊我)/;
+  const refusal=/(?:取消|撤销|撤回|不必|不要|不用|无需|不需要|不想|不许|不允许|禁止|请勿|(?<![分特])别)[^，,。；;！？]{0,24}(?:提醒|叫我|喊我)/;
   const withdrawal=/(?:提醒|待办)(?:我)?(?:就|也|先|都|请|帮我|可以)*(?:取消掉?了?|不用了|不要了)[吧啦。！!]*$/;
   return refusal.test(line) || withdrawal.test(line) || changedMind(line);
 }
@@ -73,6 +73,7 @@ function changedMind(q) {
   const line=plainEnding(q.replace(/\s+(?=(?:那就|还是)?(?:先|暂时|现在)?(?:别|不))/gu,'，'));
   // 只匹配独立的撤回尾句，保留“提醒我撤销申请”等正常事项。
   if(withdrawnAtEnd(q) || withdrawnAtEnd(line)) return true;
+  if(/[，,。；;！!](?:先)?等我(?:确认|同意|允许|点头)(?:后|了)?(?:再设(?:置)?(?:提醒)?)?[吧哈呀啦哦啊]*$/u.test(withoutThanks(q).replace(/\s+/gu,''))) return true;
   if(/[，,。；;！!](?:那就|还是)?(?:先|暂时|现在)?(?:别|不|不用|不要)(?:再)?(?:设(?:置)?|提醒|加待办)(?:我)?(?:了|吧|啦)*$/u.test(line)) return true;
   const edit=/[，,。；;！!](?:(?:哦|噢|啊|哎)?不(?:是|对)?(?=[，,。；;！!]|$)|算了|不对|说错了|改(?:成|为|到)|换(?:成|到)|还是改|不用了|取消吧|别(?:再)?(?:设|提醒)|不(?:用|要)(?:再)?(?:设|提醒))|算了(?:别设了|不设了)?$|(?:改成|改到|改为)(?=(?:明天|后天|早上|晚上|上午|下午)?[\d零一二两三四五六七八九十]+[点时:：])/u.exec(line);
   if(!edit) return false;
@@ -81,7 +82,7 @@ function changedMind(q) {
 }
 
 function parseTimedRequest(text,now,pending) {
-  let q=String(text).trim().replace(/[。！!，,]+$/,'');
+  let q=withoutThanks(text).replace(/[。！!，,]+$/,'');
   if(changedMind(q)) return {error:'这句里有改口或撤回，提醒没有保存。需要的话，请把最终时间和事项再说一遍。'};
   if (declinesNewReminder(q)) return null;
   if (!q || q.length>160 || /[?？]|不要|不用|取消|(?<!分)别提醒|每天|每周|每隔|能不能|如果|还是|或者/.test(q)) return null;
@@ -282,7 +283,7 @@ function timeOnly(q,what,now,targetDate) {
 }
 
 function chatReminder(text,pending,now=new Date()) {
-  const q=String(text).trim().replace(/[。！!，,]+$/,'').trim();
+  const q=withoutThanks(text).replace(/[。！!，,]+$/,'').trim();
   const waiting=pending?.untimed && !pending.cancelledAt && !pending.done && !pending.dueAt;
   const timed=parseTimedRequest(q,now,waiting ? pending : null);
   if (timed) return timed;
