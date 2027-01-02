@@ -109,10 +109,12 @@ function normalizeUrl(raw) {
 }
 
 // 在创建连接的 lookup 回调中验证解析结果，直接把已验证的地址交给该连接。
-function publicLookup(host, options, callback) {
+function publicLookup(host, options, callback, bingSearch = false) {
   dns.lookup(host, { all: true, family: options.family || 0 }, (err, addresses) => {
     if (err) return callback(err);
-    if (!addresses.length || addresses.some(item => isPrivateHost(item.address))) {
+    // 部分代理用 198.18.0.0/15 代替公网 IP。仅固定 HTTPS 搜索入口可用，仍验证 TLS 证书。
+    const blocked = ({address}) => isPrivateHost(address) && !(bingSearch && /^198\.(18|19)\./.test(address));
+    if (!addresses.length || addresses.some(blocked)) {
       return callback(new Error('没有可用的公网地址'));
     }
     if (options.all) callback(null, addresses);
@@ -126,11 +128,11 @@ async function ensurePublicHost(host) {
   await new Promise((resolve, reject) => publicLookup(name, { all: true }, err => err ? reject(err) : resolve()));
 }
 
-function requestPage(url, { method, headers, body, signal }, local) {
+function requestPage(url, { method, headers, body, signal }, lookup) {
   const transport = url.startsWith('https:') ? https : http;
   return new Promise((resolve, reject) => {
     const req = transport.request(url, {
-      method, headers, signal, agent: false, lookup: local ? undefined : publicLookup
+      method, headers, signal, agent: false, lookup
     }, incoming => {
       const status = incoming.statusCode;
       const info = new Headers();
@@ -224,7 +226,23 @@ function pageTitle(html) {
 
 // ===== 搜索：Bing 结果页（免钥匙） =====
 
-// 一页 Bing 结果的结构：<li class="b_algo"> … <h2><a href="真实外链">标题</a></h2> … <p>摘要</p>
+const BING_SEARCH = 'https://www.bing.com/search?';
+const isBingSearch = url => url.startsWith(BING_SEARCH) || url.startsWith('https://cn.bing.com/search?');
+function bingLookup(host, options, callback) {
+  publicLookup(host, options, callback, true);
+}
+
+// 部分结果用 /ck/a 的 u=a1... 携带目标地址。只解码，不访问中转站。
+function bingDestination(href) {
+  const link = normalizeUrl(href);
+  if (!link.ok || !/^(?:www\.|cn\.)?bing\.com$/.test(link.host)) return link;
+  const url = new URL(link.url);
+  if (url.pathname !== '/ck/a') return link;
+  const encoded = url.searchParams.get('u') || '';
+  if (!/^a1[\w-]+={0,2}$/.test(encoded)) return {ok:false};
+  return normalizeUrl(Buffer.from(encoded.slice(2), 'base64url').toString('utf8'));
+}
+
 function parseBingResults(html, limit = 3) {
   const blocks = String(html || '').split(/<li class="b_algo"/i).slice(1);
   const out = [];
@@ -233,7 +251,7 @@ function parseBingResults(html, limit = 3) {
     const link = block.match(/<h2[^>]*>\s*<a[^>]*href="([^"]+)"/i);
     if (!link) continue;
     const href = decodeEntities(link[1]);
-    const n = normalizeUrl(href);
+    const n = bingDestination(href);
     if (!n.ok) continue;
     if (seen.has(n.url)) continue;
     const titleM = block.match(/<h2[^>]*>\s*<a[^>]*href="[^"]+"[^>]*>([\s\S]*?)<\/a>/i);
@@ -306,7 +324,9 @@ async function fetchLimited(url, opts = {}) {
     const signal = opts.signal ? AbortSignal.any([ctrl.signal, opts.signal]) : ctrl.signal;
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
-      const res = await requestPage(n.url, { method, headers, body, signal }, useLax);
+      const bing = opts.bingSearch && isBingSearch(n.url);
+      const lookup = useLax ? undefined : bing ? bingLookup : publicLookup;
+      const res = await requestPage(n.url, { method, headers, body, signal }, lookup);
       if (res.status >= 300 && res.status < 400) {
         const loc = res.headers.get('location');
         // 重定向的响应体不要了，取消掉，否则每个 302 都留一个没读的连接
@@ -357,8 +377,11 @@ async function fetchLimited(url, opts = {}) {
 // ===== 对外：搜索 =====
 
 async function searchBing(query, cfg) {
-  const url = 'https://cn.bing.com/search?q=' + encodeURIComponent(String(query).slice(0, 200)) + '&count=10&setlang=zh-CN';
-  const { buf } = await fetchLimited(url, { maxBytes: cfg.maxBytes, timeoutMs: cfg.searchTimeoutMs, signal: cfg.signal });
+  const url = BING_SEARCH + 'q=' + encodeURIComponent(String(query).slice(0, 200).toWellFormed()) + '&setlang=zh-CN&cc=cn';
+  const { buf } = await fetchLimited(url, {
+    maxBytes: cfg.maxBytes, timeoutMs: cfg.searchTimeoutMs, signal: cfg.signal,
+    bingSearch: true, allowRedirectHost: (_host, next) => isBingSearch(next)
+  });
   const items = parseBingResults(buf.toString('utf8'), cfg.maxResults);
   if (!items.length) throw new Error('结果页里没有解析出结果（可能被限流或改版了）');
   return items;
