@@ -3,9 +3,70 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const {fixture}=require('./scenario.cjs');
 const {Brain}=require('../core/brain');
-const {hearClip}=require('../core/system-sound');
+const {hearClip,describeLevels,waveform}=require('../core/system-sound');
 const samples=new Int16Array(128000).fill(100);
 const model='backbone-bf16.gguf';
+
+function sound(seconds,...ranges){
+  const pcm=new Int16Array(Math.round(16000*seconds));
+  for(const [start,end,volume] of ranges){
+    for(let i=Math.round(start*16000);i<Math.round(end*16000);i++)pcm[i]=i%2?volume:-volume;
+  }
+  return pcm;
+}
+
+test('短响声和间隔按原始采样测量，不推断有几只动物或叫了几声',()=>{
+  const one=sound(5,[2.25,2.45,9000]);
+  const original=one.slice();
+  assert.match(describeLevels(one),/5 秒.*2\.25 秒.*0\.2 秒.*前后/);
+  assert.deepEqual(one,original);
+  const two=describeLevels(sound(3,[0.1,0.6,3000],[1.6,2.1,6000]));
+  assert.match(two,/2 段.*间隔约 1 秒/);
+  assert.doesNotMatch(two,/只|叫声|两次/);
+  assert.doesNotMatch(describeLevels(sound(2,[0,0.95,1000],[1,2,1000])),/2 段/);
+});
+
+test('辨别平稳、变响、减弱和中间突出，极短及安静片段不猜节奏',()=>{
+  assert.match(describeLevels(sound(5,[0,5,8000])),/5 秒.*平稳/);
+  assert.match(describeLevels(sound(3,[0,1,1000],[1,2,3000],[2,3,7000])),/后段.*响/);
+  assert.match(describeLevels(sound(3,[0,1,7000],[1,2,3000],[2,3,1000])),/后段.*轻/);
+  assert.match(describeLevels(sound(4,[0,1.5,1600],[1.5,2.5,10000],[2.5,4,1200])),/中间.*响/);
+  assert.match(describeLevels(sound(2)),/很轻|安静/);
+  assert.match(describeLevels(sound(0.03,[0,0.03,10000])),/太短/);
+});
+
+test('背景有声时也能测到重复的强音，不把不规则间隔当作稳定节拍',()=>{
+  const pattern=starts=>describeLevels(sound(5,[0,5,1000],...starts.map(t=>[t,t+0.15,10000])));
+  assert.match(pattern([0.5,1.5,2.5,3.5,4.5]),/5 段.*每 1 秒.*均匀/);
+  assert.doesNotMatch(pattern([0.5,1.5,2.5]),/均匀/);
+  assert.doesNotMatch(pattern([0.5,1.5,3.2,4.5]),/均匀/);
+});
+
+test('短片只给本机模型补零，测量保留真实时长，所有来源都不能超过八秒',async t=>{
+  const {s,brain}=setup(t);
+  const pcm=sound(5,[2.25,2.45,8000]);
+  const uploads=[];
+  t.mock.method(brain,'hearLocal',async(port,model,content)=>{
+    uploads.push(Buffer.from(content[1].input_audio.data,'base64'));
+    return {reply:'狗叫声'};
+  });
+  for(const web of [true,false]){
+    const result=await hearClip(s,brain,pcm,()=>true,()=>true,web,!web);
+    assert.equal(result.reply,'狗叫声');
+    assert.match(result.levels,/5 秒.*2\.25 秒/);
+  }
+  assert.equal(uploads.length,2);
+  for(const wav of uploads) {
+    assert.equal(wav.length,256044);
+    assert.equal(wav.readUInt32LE(40),256000);
+    assert.deepEqual(wav.subarray(44,160044),Buffer.from(pcm.buffer));
+    assert.ok(wav.subarray(160044).every(v=>v===0));
+  }
+  assert.equal(waveform(pcm,{allowShort:true}).length,160044);
+  assert.throws(()=>waveform(pcm),/8 秒/);
+  for(const input of [new Int16Array(0),new Int16Array(128001),new Uint16Array(100)])assert.throws(()=>waveform(input,{allowShort:true,pad:true}),/8 秒/);
+});
+
 test('听音邀请由孩子选择，安静时和无关话题不额外提示',t=>{
   const {s}=fixture(t);
   const {soundHint}=require('../core/system-sound');

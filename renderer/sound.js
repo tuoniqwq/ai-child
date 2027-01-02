@@ -192,7 +192,12 @@
       node.buffer=decoded;node.connect(audio.destination);node.start();
       const buffer=await audio.startRendering();
       if(id!==generation)return;
-      clip=Int16Array.from(buffer.getChannelData(0),n=>Math.round(Math.max(-1,Math.min(1,n))*32767));
+      // 离线渲染固定为 8 秒，短文件末尾补的零不能算进试听和音量分析。
+      const pcm=buffer.getChannelData(0).subarray(0,decoded.length);
+      if(!pcm.some(n=>Math.abs(n)>15/32768)){
+        discard();status.textContent='开头没有检测到明显声音，片段已丢弃。';return;
+      }
+      clip=Int16Array.from(pcm,n=>Math.round(Math.max(-1,Math.min(1,n))*32767));
       status.textContent=result.origin+' · 已取开头 '+Math.min(8,decoded.duration).toFixed(1)+' 秒，仅在本机。请先试听。';
       status.scrollIntoView({block:'nearest'});
     } catch(err) {
@@ -231,7 +236,7 @@
         }
         discard();
         chatRequest=null;
-        description=result.reply;
+        description='【模型辨认】'+result.reply+'\n【本机测量】'+result.levels;
         status.textContent=(result.local?'本机听音结果':'它听到的内容')+'（尚未加入聊天）\n'+description;
       }
     } catch(err) {

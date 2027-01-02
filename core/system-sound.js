@@ -10,9 +10,11 @@ function soundHint(store, now) {
     (sample.level==='明显'||sample.level==='较响'?'真好奇时可问能否听一小段，也可以不问。对方拒绝就不追问。':'');
 }
 
-function waveform(samples) {
-  if (!(samples instanceof Int16Array) || samples.length !== RATE*8) throw Error('需要一段 8 秒的电脑声音');
-  const size = samples.byteLength;
+function waveform(samples,{allowShort=false,pad=false}={}) {
+  if (!(samples instanceof Int16Array) || !samples.length || samples.length>RATE*8 || (!allowShort && samples.length!==RATE*8))
+    throw Error(allowShort?'需要一段不超过 8 秒的音频':'需要一段 8 秒的电脑声音');
+  // 保持 MiDashengLM 原有的 8 秒输入，补零只在模型的 WAV 中进行。
+  const size = pad ? RATE*8*2 : samples.byteLength;
   const wav = Buffer.alloc(44+size);
   wav.write('RIFF'); wav.writeUInt32LE(36+size,4);
   wav.write('WAVEfmt ',8); wav.writeUInt32LE(16,16);
@@ -22,6 +24,75 @@ function waveform(samples) {
   wav.write('data',36); wav.writeUInt32LE(size,40);
   for (let i=0;i<samples.length;i++) wav.writeInt16LE(samples[i],44+2*i);
   return wav;
+}
+
+function louderSpans(levels,threshold) {
+  const spans=[];
+  for(let i=0;i<levels.length;i++){
+    if(levels[i]<threshold)continue;
+    const last=spans.at(-1);
+    // 短于 0.2 秒的波动合并，避免把一次响声拆成很多段。
+    if(!last || i-last.end>=4)spans.push({start:i,end:i+1});
+    else last.end=i+1;
+  }
+  return spans;
+}
+
+// 以 50 毫秒为一格，只测音量。较响的段落不等于某个声源发声的次数。
+function describeLevels(samples) {
+  const step=RATE/20, duration=samples.length/RATE;
+  if(duration<0.1)return '片段太短，无法判断音量变化。';
+  const levels=[];
+  for(let start=0;start<samples.length;start+=step){
+    const end=Math.min(start+step,samples.length);
+    let sum=0,squares=0;
+    for(let i=start;i<end;i++){
+      const v=samples[i];
+      sum+=v;squares+=v*v;
+    }
+    const count=end-start;
+    const power=squares/count-(sum/count)**2; // 忽略直流偏移
+    levels.push(10*Math.log10(Math.max(1,power)/32768**2));
+  }
+  const seconds=n=>Number(n.toFixed(2))+' 秒';
+  const intro='片段长 '+seconds(duration)+'。';
+  const peak=Math.max(...levels);
+  if(peak < -60)return intro+'整体很安静，声音太轻，识别结果可能不准。';
+  // 背景一直有声时也可能听到规则的响声。至少四段、每个间距都接近才描述节奏。
+  const pulses=louderSpans(levels,Math.max(-60,peak-9));
+  if(pulses.length>=4){
+    const period=(pulses.at(-1).start-pulses[0].start)/(pulses.length-1);
+    if(pulses.every((p,i)=>!i || Math.abs(p.start-pulses[i-1].start-period)<=period*0.15))
+      return intro+'有 '+pulses.length+' 段突出的响声，大约每 '+seconds(period/20)+'一段，节奏比较均匀。';
+  }
+  const spans=louderSpans(levels,Math.max(-60,peak-24));
+  if(spans.length>1){
+    const gaps=spans.slice(1).map((span,i)=>span.start-spans[i].end);
+    const gap=gaps.length===1?'间隔约 ':'最长的间隔约 ';
+    return intro+'有 '+spans.length+' 段比较明显的声音，'+gap+seconds(Math.max(...gaps)/20)+'。';
+  }
+  const {start,end}=spans[0];
+  const from=start/20, to=Math.min(end/20,duration);
+  const before=from>=0.25, after=duration-to>=0.25;
+  const length=to-from<0.05?'不足 0.05 秒':'约 '+seconds(to-from);
+  const detail=before || after?
+    (before?'约在第 '+seconds(from)+'响起':'从开头就能听到')+'，持续'+length+'，'+
+      (before && after?'前后都比较安静':before?'开头比较安静':'余下的时间比较安静')+'。':'';
+  if(end-start<12)return intro+(detail || '声音很短，难以判断变化趋势。');
+  // 比较半秒左右的平均音量，避免用单个尖峰判断整段的变化。
+  const bins=[],count=Math.max(3,Math.round((end-start)/10));
+  for(let i=0;i<count;i++){
+    const lo=start+Math.round(i*(end-start)/count), hi=start+Math.round((i+1)*(end-start)/count);
+    let power=0;
+    for(let j=lo;j<hi;j++)power+=10**(levels[j]/10);
+    bins.push(10*Math.log10(power/(hi-lo)));
+  }
+  const loud=Math.max(...bins), quiet=Math.min(...bins);
+  const first=bins[0],last=bins.at(-1);
+  const trend=loud-quiet<5?'音量比较平稳。':
+    loud-Math.max(first,last)>=6?'中间明显更响，随后又轻了下来。':
+    last-first>=6?'后段比开头明显更响。':first-last>=6?'后段比开头明显更轻。':'音量有些起伏。';
+  return intro+(detail?detail+'这段声音的':'声音基本连续，')+trend;
 }
 
 function audioConfig(raw) {
@@ -47,7 +118,7 @@ async function hearClip(store,brain,samples,confirm,current=()=>true,website=fal
     return store.settings.active===id && brain.isUsable(id) &&
       store.getProvider(id)?.baseUrl===baseUrl && store.getProvider(id)?.model===target.model;
   };
-  const wav=waveform(samples);
+  const wav=waveform(samples,{allowShort:website || fromFile,pad:local});
   if (!await confirm(target)) return {canceled:true};
   if (!valid()) throw Error('接收方已变更，请重新确认。');
   const content=[
@@ -76,7 +147,7 @@ async function hearClip(store,brain,samples,confirm,current=()=>true,website=fal
   if(/^['"*\x60\s]*NO_AUDIO['"*\x60。.!！\s]*$/i.test(reply) ||
       /<\s*\/?\s*(?:[|｜]DSML[|｜]|tool_calls?\b|function_call\b|invoke\b)/i.test(reply))
     throw Error(local?'本机模型没有返回可用的听音结果。':'当前模型没有返回可用的听音结果。请确认对话服务支持 WAV 音频输入。未执行任何工具，也未转发给其他服务商。');
-  return local?{reply,local:true}:{reply};
+  return {reply,levels:describeLevels(samples),...(local?{local:true}:{})};
 }
 
-module.exports={LEVELS,soundHint,hearClip,waveform,audioConfig};
+module.exports={LEVELS,soundHint,hearClip,waveform,audioConfig,describeLevels};
