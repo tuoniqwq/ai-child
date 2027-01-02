@@ -343,6 +343,7 @@ window.child.onImage((p) => {
     el.appendChild(cap);
   }
   setMeta(el, fmtTime(new Date().toISOString()) + (p.kind==='replay'?' · 原画重发':' · 它画的'));
+  if(liveBubble)liveBubble.turnImage=el;
   messagesEl.appendChild(el);
   if (!p.dataUrl) loadThumbInto(holder, p.rel);
   trimBubbles();
@@ -719,6 +720,7 @@ function showDrawingOptions() {
   const pixel = $('set-draw-mode').value !== 'image';
   for (const id of ['set-image-provider','set-image-model','set-image-size']) $(id).closest('.field-row').classList.toggle('hidden', pixel);
   $('pixel-hint').classList.toggle('hidden', !pixel);
+  $('set-pixel-provider').closest('.field-row').classList.toggle('hidden', !pixel);
 }
 $('set-draw-mode').addEventListener('change', showDrawingOptions);
 function fillImageForm(s) {
@@ -1368,6 +1370,7 @@ async function send(textOverride, previousTurn, draw = false, listening = false)
     draft: fromInput ? inputEl.value : null
   };
   const { text, image: imageToSend } = turn;
+  if(fromInput && !draw && !turn.file && !imageToSend && !turn.artworkRef && window.offerWebSound?.(text))return;
   if (!text && !imageToSend && !turn.file) return;
   if (text.length > 9000) {
     addBubble('note','消息超过 9000 个字符，请分段发送。文字和附件已留在输入区。');
@@ -1380,7 +1383,7 @@ async function send(textOverride, previousTurn, draw = false, listening = false)
   if(listening) { $('listen-text').value=''; setListening(false); }
   if (!previousTurn) {
     const shown = turn.file ? (text ? text + '\n\n' : '') + '附件《' + turn.file.name + '》' : text;
-    const userBubble = addBubble('user', shown, fmtTime(new Date().toISOString()));
+    const userBubble = turn.userBubble = addBubble('user', shown, fmtTime(new Date().toISOString()));
     if (turn.file) clearPendingFile();
     if (imageToSend) {
       const holder = document.createElement('div');
@@ -1404,6 +1407,9 @@ async function send(textOverride, previousTurn, draw = false, listening = false)
   const startedAt = Date.now();
   try {
     const r = await window.child.sendMessage(messagePayload(turn));
+    if(r?.turnId)for(const node of [turn.userBubble,liveBubble,liveBubble.turnImage]) {
+      if(node)node.dataset.turnId=r.turnId;
+    }
     handleRetryResult(turn, r);
     if (r?.ok && r.view && !document.querySelector('.modal:not(.hidden)')) {
       if(r.view==='album') {
@@ -1436,7 +1442,7 @@ async function send(textOverride, previousTurn, draw = false, listening = false)
     }
     if(r?.ok && r.silent) {
       liveBubble.remove();
-      addBubble('note','它选择安静陪你一会儿。');
+      addBubble('note','它选择安静陪你一会儿。').dataset.turnId=r.turnId;
       setStatus('idle');
       $('retry-bar').classList.add('hidden');
       return;
@@ -1474,8 +1480,34 @@ async function send(textOverride, previousTurn, draw = false, listening = false)
   }
 }
 
-// 注意这里必须包一层：直接挂 send 会把 click 事件当"要发的内容"传进去，
-// 结果 String(PointerEvent) = "[object PointerEvent]" 被真的发出去（发生过）
+$('btn-undo-chat').onclick=async()=>{
+  const btn=$('btn-undo-chat');
+  if(!historyReady || sendBtn.disabled || readingImage || readingAttachment)return;
+  if(inputEl.value || pendingFile || pendingImage || pendingArtworkRef || lastFailedTurn) {
+    addBubble('note','请先处理输入框中的草稿、附件或失败的消息，再撤销上一轮。');
+    return;
+  }
+  btn.disabled=sendBtn.disabled=inputEl.readOnly=true;
+  try {
+    const result=await window.child.undoChat();
+    if(!result)return;
+    for(const el of Array.from(messagesEl.children)) {
+      if(result.ids.includes(el.dataset.messageId) || result.ids.includes(el.dataset.turnId)) {
+        stopWatchingThumbs(el);
+        el.remove();
+      }
+    }
+    inputEl.value=result.text;
+    inputEl.dispatchEvent(new Event('input'));
+    $('turn-detail').replaceChildren();
+    $('prompt-size').textContent='本轮说明';
+    $('prompt-size').title='最近一轮已撤销';
+    delete $('prompt-size').dataset.compact;
+    addBubble('note','已撤销最近一轮聊天。');
+  } catch(err) {addBubble('note',err.message.split('Error: ').at(-1));}
+  finally {btn.disabled=sendBtn.disabled=inputEl.readOnly=false;inputEl.focus();}
+};
+// 直接挂 send 会把 click 事件当成要发的内容。
 $('btn-draw').addEventListener('click', () => {
   if (sendBtn.disabled) return;
   if (!settings?.image?.enabled) { addBubble('note', '请在设置 → 图片中打开画图。'); return; }

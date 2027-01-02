@@ -90,7 +90,7 @@ function createChatInput({
       const job={source:plainEnding(clean),userItem};
       pendingReminders.add(job);
       const task = parsed.then(r => {
-        if (!pendingReminders.delete(job) || store.locked || store.reminders!==target) return;
+        if (!pendingReminders.delete(job) || store.locked || store.reminders!==target || !store.history.messages.includes(userItem)) return;
         if (!r) {
           if ((/提醒我/.test(clean) || (/叫我|喊我/.test(clean) && /分钟|[点时秒]|明天|一会儿/.test(clean))) &&
               !/取消|不用|不要|别再|功能|坏了/.test(clean)) {
@@ -347,6 +347,7 @@ function createChatInput({
     const previousInteraction = before.lastInteraction;
     web.cancelAutonomous();
     const meta = inputImage ? {image:inputImage} : {};
+    if(!original)meta.noInputText=true;
     if(localOnly) meta.localOnly=true;
     if (textForHistory.includes('附件《')) meta.textLength = attachmentText
       ? textForHistory.length - attachmentText.length - 2 : textForHistory.length;

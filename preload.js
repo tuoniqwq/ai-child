@@ -14,6 +14,7 @@ ipcRenderer.on('check-artwork', (event, dataUrl) => {
 contextBridge.exposeInMainWorld('child', {
   getState: (consumePending) => ipcRenderer.invoke('get-state', consumePending),
   historyMonths: () => ipcRenderer.invoke('history-months'),
+  undoChat: () => ipcRenderer.invoke('undo-chat'),
   historyPage: (month, cursor) => ipcRenderer.invoke('history-page', month, cursor),
   sendMessage: async text => {
     const result=await ipcRenderer.invoke('send-message',text);
@@ -24,7 +25,9 @@ contextBridge.exposeInMainWorld('child', {
     return status;
   },
   soundLevel: level => ipcRenderer.invoke('sound-level',level),
-  soundClip: samples => ipcRenderer.invoke('sound-clip',samples),
+  soundClip: (samples,id) => ipcRenderer.invoke('sound-clip',samples,id),
+  webSound: url => ipcRenderer.invoke('web-sound',url),
+  cancelWebSound: () => ipcRenderer.invoke('web-sound-cancel'),
   setName: (name) => ipcRenderer.invoke('set-name', name),
   saveSettings: (settings) => ipcRenderer.invoke('save-settings', settings),
   setActiveProvider: (id) => ipcRenderer.invoke('set-active-provider', id), // 点"默认"立刻生效

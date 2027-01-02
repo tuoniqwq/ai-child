@@ -2,7 +2,7 @@
 
 const {enabled,canUse}=require('./comfort');
 const {SLOTS}=require('./room');
-const {catalog:FURNITURE,owned:possessions}=require('./house');
+const {catalog:FURNITURE,owned:possessions,labels}=require('./house');
 const {localDateKey}=require('./util');
 const notebook=require('./first-notebook');
 const {roomSleeping}=require('./room-time');
@@ -81,7 +81,7 @@ function questions(store,due,now) {
   if(enabled(store,'room')) {
     const owned=possessions(store.workshopRoom).map(item=>item.id);
     const furniture=FURNITURE.map(f=>f.id+' '+f.name+(owned.includes(f.id)?
-      (store.workshopRoom.house?.places[f.id]?.space==='store'?'已收起':'已有'):f.price)).join('/');
+      (store.workshopRoom.house?.places[f.id]?.space==='store'?'已收起':'已有·'+labels[f.use]):f.price)).join('/');
     fields.focus='从近况选在小屋想做的事，填一个英文键。'+
       (store.workshopRoom?'零钱 '+store.workshopRoom.coins+'。':'')+'家具与价格 '+furniture+'。'+
       (roomNote(store,now)||'')+

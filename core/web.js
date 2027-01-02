@@ -301,7 +301,7 @@ async function fetchLimited(url, opts = {}) {
       && (!opts.allowPrivateHost || String(opts.allowPrivateHost).toLowerCase() === currentHost);
     const n = useLax ? laxUrl(current) : normalizeUrl(current);
     if (!n.ok) throw new Error('地址被拦：' + n.reason);
-    if (hop && opts.allowRedirectHost && !await opts.allowRedirectHost(n.host)) throw new Error('未获准读取跳转的网站');
+    if (hop && opts.allowRedirectHost && !await opts.allowRedirectHost(n.host,n.url)) throw new Error('未获准读取跳转的网站');
     const ctrl = new AbortController();
     const signal = opts.signal ? AbortSignal.any([ctrl.signal, opts.signal]) : ctrl.signal;
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);

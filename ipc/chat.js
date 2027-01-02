@@ -29,7 +29,7 @@ function createChat({
     let partial = '';
     try {
       if (!job.item) {
-        job.item = await store.addChatMessage('assistant', job.caption, { image: job.rel, drawingSubject: job.subject, fileOrigin:job.context.fileOrigin });
+        job.item = await store.addChatMessage('assistant', job.caption, { replyTo:job.id, image: job.rel, drawingSubject: job.subject, fileOrigin:job.context.fileOrigin });
         recordWishDrawing(job.subject, job.rel);
       }
       if (store.locked || !store.history.messages.includes(job.item)) throw new Error('这张图已经离开当前聊天记录');
@@ -78,7 +78,7 @@ function createChat({
     const {subject, drawn} = job;
     let item;
     try {
-      item = await store.addChatMessage('assistant', drawn.caption, {image:drawn.rel, drawingSubject:subject, fileOrigin:job.fileOrigin});
+      item = await store.addChatMessage('assistant', drawn.caption, {replyTo:job.id,image:drawn.rel, drawingSubject:subject, fileOrigin:job.fileOrigin});
     } catch (err) {
       drawingRetry = job;
       return {ok:false, retryDrawing:job.id, saveOnly:true, reason:(drawn.pixel?'像素画':'画作')+'已保存在本机，聊天记录写入失败：' + err.message};
@@ -149,7 +149,7 @@ function createChat({
       if (!acc.trim() && !job.partial) throw err;
       if (!job.partial) {
         try {
-          job.partial = await store.addChatMessage('assistant', acc.trim(), job.context);
+          job.partial = await store.addChatMessage('assistant', acc.trim(), {...job.context,replyTo:job.id});
           delivery.persisted(job.partial);
         } catch (saveError) { console.log('[聊天] 部分回复暂未保存：' + saveError.message); }
       }
@@ -163,7 +163,7 @@ function createChat({
         if (job.partial) {
           replaceReply(job.partial, reply);
         } else {
-          job.partial = await store.addChatMessage('assistant', reply, job.context);
+          job.partial = await store.addChatMessage('assistant', reply, {...job.context,replyTo:job.id});
         }
       } catch (err) {
         textRetry = job;

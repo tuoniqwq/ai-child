@@ -110,6 +110,9 @@ const houseKit=(()=>{
     const n=Math.floor(Date.UTC(date.getFullYear(),date.getMonth(),date.getDate())/86400000);
     return groups.map((_,i)=>{const a=catalog.filter(f=>f.group===i);return a[Math.abs(n+i)%a.length];});
   }
-  return {rooms,spots,themes,groups,catalog,find,owned,space,inBedroom,available,layout,fits,nearest,route,location,daily};
+  const labels={sit:'坐一会儿',night:'晚安灯',plant:'照顾花盆',read:'一起读',paint:'一起画',sky:'看天空',bird:'看小鸟',
+    blocks:'搭积木',puzzle:'拼图',chess:'五子棋',art:'挑一幅画',album:'翻相册',mail:'拆信',gift:'送礼物',store:'打开收纳箱',
+    tree:'看看小树',globe:'转转地球仪',fish:'看水波',train:'开小火车',beat:'打节拍',clay:'捏陶泥'};
+  return {rooms,spots,themes,groups,catalog,labels,find,owned,space,inBedroom,available,layout,fits,nearest,route,location,daily};
 })();
 if(typeof module!=='undefined') module.exports=houseKit;

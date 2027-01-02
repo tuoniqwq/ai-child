@@ -390,7 +390,24 @@ function createWeb({ store, brain, askBox, notifyNote }) {
     }
   }
 
-  return { registerWebIPC, collectWebSections, tryAutonomousWeb, settingsChanged, cancelAutonomous,
+  async function readAudio(url,request,visible) {
+    const cfg=webRuntimeCfg();
+    if(!cfg.enabled)throw Error('请先在设置里打开「允许它上网」。');
+    return withManualWebRequest(cfg,async(options,current)=>{
+      const ask=async origin=>{
+        if(!current() || !visible())return false;
+        const answer=await askBox({type:'question',title:'读取网站音频',message:'这次允许访问 '+origin+' 吗？',
+          detail:'仅访问公开页面或录音，不带登录信息。每个资源最多读取开头 1 MB，不会自动发送给模型。请只使用有权分享的内容。',
+          buttons:['仅读取这一次','取消'],defaultId:1,cancelId:1});
+        return answer.response===0 && current() && visible();
+      };
+      const result=await require('../core/web-audio').readAudio(url,ask,options.signal);
+      if(!current() || !visible())throw Error('读取已取消。');
+      return {...result,revision:webPermissionRevision};
+    },request);
+  }
+
+  return { registerWebIPC, collectWebSections, tryAutonomousWeb, settingsChanged, cancelAutonomous,readAudio,
     webStillAllowed: cue => cue.revision === webPermissionRevision };
 }
 

@@ -762,7 +762,28 @@ function registerChatIPC(sendMessageFlow, publicSettings) {
 
   handleIPC('send-message', (event, payload) => {
     const sender = event.sender;
-    return chatQueue.enqueue(() => sendMessageFlow(payload, chatDelivery(sender)));
+    return chatQueue.enqueue(async () => {
+      const result=await sendMessageFlow(payload,chatDelivery(sender));
+      const turnId=store.history.messages.findLast(m=>m.role==='user')?.archiveId;
+      return {...result,turnId};
+    });
+  });
+  handleIPC('undo-chat',async event=>{
+    const {lastTurn,undoTurn}=require('./core/undo-turn');
+    if(chatQueue.busy || chatQueue.importing || store.locked)throw Error('聊天或导入还没结束，请稍后再试。');
+    const turn=lastTurn(store);
+    if(!turn)throw Error('没有可安全撤销的近期对话。');
+    const answer=await askBox({type:'question',title:'撤销最近一轮聊天',message:'从本机聊天记录中撤销这一轮？',
+      detail:'你：'+(turn.text.slice(0,90)||'（附件）')+(turn.preview?(turn.user.chatTurn?'\n回复：':'\n旧记录中紧接的一条，请核对：')+turn.preview.slice(0,90):'')+
+        '\n\n文字放回输入框，附件不自动恢复。已发出的请求、已保存的提醒、画作和长期记忆会保留。',
+      buttons:['撤销这一轮','取消'],defaultId:1,cancelId:1});
+    if(answer.response!==0 || event.sender!==win?.webContents || event.sender.isDestroyed())return null;
+    return chatQueue.enqueue(async()=>{
+      if(store.chatWrites)await store.chatWrites;
+      const result=undoTurn(store,turn);
+      pendingProactive=pendingProactive.filter(m=>!result.ids.includes(m?.archiveId));
+      return result;
+    });
   });
   handleIPC('reminder-rendered', (_e, id, dueAt) => {
     if (windowOpen() && !win.isMinimized()) store.markReminderDelivered(String(id || ''),new Date(),dueAt);
@@ -1243,7 +1264,7 @@ app.whenReady().then(() => {
     console.log('[备份] 保留份数从旧默认 7 抬到 14 天');
   }
   const { web, drawing, fileRoute } = setupIPC();
-  require('./ipc/sound').registerSound({session:require('electron').session.defaultSession,handleIPC,getWin:()=>win,store,brain,dialog});
+  require('./ipc/sound').registerSound({session:require('electron').session.defaultSession,handleIPC,getWin:()=>win,store,brain,dialog,web});
   createWindow();
   if (store.settings.resident) createTray();
   fillArchivedDiaryGaps(store).catch(e => console.log('[日记] 暂未补空缺：' + e.message));

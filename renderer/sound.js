@@ -5,21 +5,29 @@
   const RATE=16000, labels=['安静','轻微','明显','较响'];
   let context, stream, source, meter, timer, recorder, watchdog, player, clip;
   let starting=false, sending=false, generation=0, last=-1, reported=0;
-  window.soundActive=()=>!!(starting || stream || sending);
+  const webUrl=$('web-sound-url'),read=$('web-sound-read');
+  let loading=false,webId,preview,chatRequest;
+  window.soundActive=()=>!!(starting || stream || sending || loading);
   function render() {
     const on=!!stream;
-    toggle.disabled=starting || sending;
+    toggle.disabled=starting || sending || (!on && (loading || !!clip));
     toggle.textContent=starting?'正在开启…':on?'关闭音量感知':'开启音量感知';
     $('btn-sound').setAttribute('aria-pressed',String(on));
     $('btn-sound').querySelector('span').textContent=on?'声音·开':'声音';
-    $('btn-sound').title=on?'正在感知电脑音量，点击管理':'电脑声音 · 已关闭';
-    record.disabled=!on || !!recorder || sending || !!player;
+    $('btn-sound').title=on?'正在感知电脑音量，点击管理':'电脑声音 / 听网站音频';
+    read.disabled=webUrl.disabled=!!(starting || loading || sending || recorder || clip);
+    record.disabled=!on || !!recorder || sending || !!player || loading || !!clip;
     play.disabled=share.disabled=!clip || sending || !!player;
     clear.disabled=(!clip && !recorder) || sending;
     $('sound-close').disabled=sending;
   }
   function discard() {
     generation++;
+    if(loading || webId)window.child.cancelWebSound().catch(()=>{});
+    loading=false;
+    webId=null;
+    preview?.close().catch(()=>{});
+    preview=null;
     clearTimeout(watchdog);
     if (recorder) {
       source.disconnect(recorder);
@@ -120,13 +128,51 @@
     status.textContent='开始录制…';
     render();
   };
+  // 聊天只把地址填进面板，用户仍需点击读取、核对站点和接收方。
+  window.offerWebSound=text=>{
+    const urls=text.match(/https?:\/\/[^\s，。；！？、<>“”]+/gi);
+    if(urls?.length!==1)return false;
+    const instruction=text.replace(urls[0],'').trim();
+    if(!/(?:听听|听一下|听一听|听下|听这个|听这段|听网页|听网站|听音频|听录音|听播客|(?:请|帮我|你来|你能不能|你能|可以|去|^)听[：:\s]*$)/.test(instruction) ||
+       /不要听|不用听|别听|先不听|取消|别联网|不要联网|算了|不要发|别发/.test(instruction))return false;
+    chatRequest=text;
+    if(!webUrl.disabled)webUrl.value=urls[0].replace(/[.,;!?]+$/,'');
+    $('btn-sound').click();
+    webUrl.focus();
+    return true;
+  };
+  read.onclick=async()=>{
+    if(!webUrl.value.trim()){webUrl.focus();status.textContent='请先粘贴网页或录音地址。';return;}
+    const id=++generation;
+    loading=true;render();
+    status.textContent='正在确认网站并读取片段…';
+    try {
+      const result=await window.child.webSound(webUrl.value.trim());
+      if(id!==generation)return;
+      webId=result.id;
+      const audio=new OfflineAudioContext(1,RATE*8,RATE);
+      const decoded=await audio.decodeAudioData(result.bytes.slice().buffer);
+      if(id!==generation)return;
+      const node=audio.createBufferSource();
+      node.buffer=decoded;node.connect(audio.destination);node.start();
+      const buffer=await audio.startRendering();
+      if(id!==generation)return;
+      clip=Int16Array.from(buffer.getChannelData(0),n=>Math.round(Math.max(-1,Math.min(1,n))*32767));
+      status.textContent=result.origin+' · 已取开头 '+Math.min(8,decoded.duration).toFixed(1)+' 秒，仅在本机。请先试听。';
+    } catch(err) {
+      if(id!==generation)return;
+      discard();
+      status.textContent=err.name==='EncodingError'?'没能解码，请换一条 MP3 或 WAV 录音直链。':err.message.split('Error: ').at(-1);
+    } finally {if(id===generation){loading=false;render();}}
+  };
   play.onclick=()=>{
-    const buffer=context.createBuffer(1,clip.length,RATE);
+    const ctx=context || (preview??=new AudioContext({sampleRate:RATE}));
+    const buffer=ctx.createBuffer(1,clip.length,RATE);
     const data=buffer.getChannelData(0);
     for(let i=0;i<data.length;i++) data[i]=clip[i]/32768;
-    player=context.createBufferSource();
+    player=ctx.createBufferSource();
     player.buffer=buffer;
-    player.connect(context.destination);
+    player.connect(ctx.destination);
     player.onended=()=>{player=null;render();};
     player.start();
     render();
@@ -138,19 +184,26 @@
     status.textContent='等待确认和识别…';
     render();
     try {
-      const result=await window.child.soundClip(clip);
+      const result=await window.child.soundClip(clip,webId);
       if(id!==generation) return;
       if(result.canceled) status.textContent='已取消，片段没有发送。';
-      else { discard();status.textContent='它听到的内容（只显示在这里）\n'+result.reply; }
+      else {
+        if(webId && chatRequest && inputEl.value.trim()===chatRequest) {
+          inputEl.value='';
+          inputEl.dispatchEvent(new Event('input'));
+        }
+        discard();
+        status.textContent='它听到的内容（只显示在这里）\n'+result.reply;
+      }
     } catch(err) {
       if (id===generation) status.textContent=String(err.message).split('Error: ').at(-1);
     } finally { sending=false;render(); }
   };
   clear.onclick=discard;
   $('btn-sound').onclick=()=>{openModal('sound-modal');render();};
-  $('sound-close').onclick=()=>{discard();closeModal('sound-modal');};
+  $('sound-close').onclick=()=>{discard();chatRequest=null;webUrl.value='';closeModal('sound-modal');};
   document.addEventListener('keydown',e=>{
     if(e.key==='Escape' && !$('sound-modal').classList.contains('hidden')) $('sound-close').click();
   });
-  window.addEventListener('pagehide',()=>{if(stream || starting) shutdown();});
+  window.addEventListener('pagehide',()=>shutdown());
 })();

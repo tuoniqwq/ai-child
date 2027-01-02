@@ -65,9 +65,7 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active,water}) {
   const resident=()=>list.find(p=>p.id===data.activity?.id && p.space!=='store')?.space||'bedroom';
   const visibleShelf=items=>items.find(p=>p.id==='shelf' && p.space!=='store')?.space||'bedroom';
   const pending=id=>h.gifts.some(g=>g.id===id && g.state==='pending');
-  const labels={sit:'坐一会儿',night:'晚安灯',plant:'照顾花盆',read:'一起读',paint:'一起画',sky:'看天空',bird:'看小鸟',
-    blocks:'搭积木',puzzle:'拼图',chess:'五子棋',art:'挑一幅画',album:'翻相册',mail:'拆信',gift:'送礼物',store:'打开收纳箱',
-    tree:'看看小树',globe:'转转地球仪',fish:'看水波',train:'开小火车',beat:'打节拍',clay:'捏陶泥'};
+  const labels=kit.labels;
   function choose(next,id='') {
     if(!data)return;
     resetPreview();

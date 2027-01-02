@@ -182,6 +182,26 @@ function notebookLocation(room) {
   return '绿皮笔记本《'+notebook.title+'》在'+place+'上。';
 }
 
+const nicknames={sofa:'沙发',stool:'凳子',desk:'书桌',bed:'床',scope:'天文镜',tank:'鱼缸',chess:'棋桌',feeder:'鸟食台',train:'小火车',bear:'小熊'};
+function furnitureHint(room,text='') {
+  if(realRoom(text) || /我家|我这边|现实中|我的(?:房间|家具)/.test(text))return '';
+  const general=/家具/.test(text) || (isRoomTopic(text) && /摆|布置|能玩|能用|互动|都有|有什么|有哪些|收纳/.test(text));
+  if(!general && !/你|怎么用|什么用|能做什么|放在哪|有吗|小屋/.test(text))return '';
+  const named=kit.catalog.filter(f=>text.includes(f.name) || (nicknames[f.id] && text.includes(nicknames[f.id]) &&
+    (f.id!=='bed' || /(?:你的|买|单人|这张|那张|有)床|床(?:在哪|放在|有什么用)/.test(text))));
+  if(!general && !named.length)return '';
+  const owned=new Map(kit.layout(room).map(p=>[p.id,p]));
+  const list=named.length?named:[...owned.values()];
+  if(!list.length)return '小屋暂时没有已购家具。';
+  return '小屋家具（点开后的互动，收起的要先摆出，不能当成已经做过）：'+list.map(f=>{
+    const p=owned.get(f.id);
+    const where=p?(room.house?.places[f.id]?kit.location(p):'卧室·'+SLOTS[p.slot]):'未拥有，需'+f.price+'零钱';
+    const pending=room?.house?.gifts?.some(g=>g.id===f.id && g.state==='pending');
+    const used=room?.house?.uses?.[f.id];
+    return f.name+'（'+where+(pending?'，礼物还没拆':used?'，互动过'+used+'次':'')+'）→'+kit.labels[f.use];
+  }).join('、')+'。';
+}
+
 function roomViewFacts(room, now=new Date(), plant, speaking=false) {
   return [
     roomLayout(room),
@@ -223,4 +243,4 @@ function furniturePrices() {
   return kit.catalog.map(item => item.name + ' ' + item.price).join('、');
 }
 
-module.exports = { validRoom, recoverRoom, visitRoom, describeRoom, furniturePrices, asksFurniturePrice, isRoomTopic, needsRoomScene, roomViewFacts, localRoomAnswer, plantView, roomScene, FURNITURE, SLOTS };
+module.exports = { validRoom, recoverRoom, visitRoom, describeRoom, furniturePrices, furnitureHint, asksFurniturePrice, isRoomTopic, needsRoomScene, roomViewFacts, localRoomAnswer, plantView, roomScene, FURNITURE, SLOTS };

@@ -1037,6 +1037,10 @@ server.listen(0,'127.0.0.1',async()=>{try {
     };
     await js("$('btn-settings').click();$('priority-list').children[1].querySelector('button').click();true");
     assert.deepEqual(await rows(),['other','test','third']);
+    await js("$('set-pixel-provider').value='test';$('set-pixel-provider').dispatchEvent(new Event('change'));true");
+    await task('pixel');
+    assert.deepEqual(await rows(),['test','other','third']);
+    assert.deepEqual(await js("priorityEditor.value().pixel"),['test']);
     await task('chat');
     await js("(()=>{const a=$('priority-list').children,d=new DataTransfer();a[2].dispatchEvent(new DragEvent('dragstart',{dataTransfer:d}));a[1].dispatchEvent(new DragEvent('drop',{dataTransfer:d}));})()");
     assert.deepEqual(await rows(),['other','third','test']);
@@ -1050,6 +1054,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await saveOrder();
     const saved=read('settings.json');
     assert.equal(saved.active,'other');assert.deepEqual(saved.routes.chat,['other','third','test']);
+    assert.deepEqual(saved.routes.pixel,['test']);
     assert.deepEqual(saved.routes.diary,['test','third']);assert.equal(saved.image.visionProviderId,'third');
     assert.equal(saved.image.visionModel,'');
     for(let i=0;i<3;i++) {
@@ -1145,6 +1150,48 @@ server.listen(0,'127.0.0.1',async()=>{try {
     })()`);
     assert.match(asked,/看图服务.*other/);
     assert.equal(read('settings.json').image.visionProviderId,'test');
+    await js("$('btn-close-settings').click();$('input').value='现在几点了？';send()");
+    const rowsBefore=read('chat-history.json').messages;
+    assert.equal(rowsBefore.at(-2).content,'现在几点了？');
+    assert.equal(rowsBefore.at(-1).replyTo,rowsBefore.at(-2).archiveId);
+    dialog.showMessageBox=async()=>({response:1});
+    await js("$('btn-undo-chat').onclick()");
+    assert.equal(read('chat-history.json').messages.length,rowsBefore.length);
+    dialog.showMessageBox=async()=>({response:0});
+    await js("$('btn-undo-chat').onclick()");
+    assert.equal(await js("$('input').value"),'现在几点了？');
+    assert.equal(await js("messagesEl.innerText.includes('现在几点了？')"),false);
+    assert.equal(read('chat-history.json').messages.length,rowsBefore.length-2);
+    await js("$('btn-settings').click();(()=>{const inc=collectSettings();inc.web.enabled=true;return window.child.saveSettings(inc)})()");
+    await js("$('btn-close-settings').click();true");
+    let reads=0;
+    const fetch=mod('web').fetchLimited;
+    mod('web').fetchLimited=async url=>{
+      if(!url.startsWith('https://example.org/'))throw Error('未预期的地址');
+      reads++;
+      const buf=mod('system-sound').waveform(new Int16Array(128000).fill(42));
+      return {finalUrl:url,buf,res:{headers:new Headers({'content-type':'audio/wav'})}};
+    };
+    try {
+      await js("$('input').value='听听这个 https://example.org/test.wav';send()");
+      assert.equal(await js("$('web-sound-url').value"),'https://example.org/test.wav');
+      assert.equal(reads,0);
+      await js("$('web-sound-read').onclick()");
+      assert.equal(reads,1);
+      assert.match(await js("$('sound-status').textContent"),/已取开头/);
+      assert.equal(await js("$('sound-record').disabled"),true);
+      dialog.showMessageBox=async()=>({response:1});
+      await js("$('sound-share').onclick()");
+      assert.match(await js("$('sound-status').textContent"),/已取消/);
+      const count=calls.length;
+      dialog.showMessageBox=async()=>({response:0});
+      await js("$('sound-share').onclick()");
+      assert.match(await js("$('sound-status').textContent"),/它听到的内容/);
+      assert.equal(calls.length,count+1);
+      assert.equal(lastRequest.messages.length,1);
+      assert.equal(lastRequest.messages[0].content[1].type,'input_audio');
+      assert.doesNotMatch(JSON.stringify(lastRequest),/example\.org|纸船/);
+    } finally {mod('web').fetchLimited=fetch;}
     report.priority=true;server.close();return finish();
   }
   if (auditMode==='review-110') {
@@ -1467,7 +1514,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     w.showInactive();
     await js("showChildName('小满');$('input').value='今天的风很舒服';$('btn-send').click();true");
     await wait(()=>js("!sendBtn.disabled && !!$('prompt-size').dataset.compact"));
-    const labels=['改名','小屋','记录','待办','成长','设置','画图','图片','文件','声音','倾听','记忆','送出'];
+    const labels=['改名','小屋','记录','撤销','待办','成长','设置','画图','图片','文件','声音','倾听','记忆','送出'];
     assert.deepEqual(await js("Array.from(document.querySelectorAll('header nav button,footer button'),b=>b.textContent.trim())"),labels);
     assert.equal(await js("$('prompt-size').getAttribute('aria-label')"),'查看本轮说明');
     for (const width of [348,425,426,464,476,490,526,710,760]) {

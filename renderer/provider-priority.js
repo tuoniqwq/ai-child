@@ -3,6 +3,7 @@ function createPriorityEditor({providers,active,choose,sync,canUse,updateVision}
   const el=id=>document.getElementById(id);
   const list=el('priority-list'),task=el('priority-task'),reset=el('priority-reset');
   const vision=el('set-image-vision-provider');
+  const pixel=el('set-pixel-provider');
   const visionModel=el('set-image-vision-model');
   let routes={},dragged='',health=[],refreshId=0,priorVision;
   const node=(tag,text,css)=>{
@@ -21,6 +22,20 @@ function createPriorityEditor({providers,active,choose,sync,canUse,updateVision}
     return !p.disabled && (key==='global' || !routes[key] || routes[key].includes(p.id));
   }
   function updateTarget() {
+    const ids=routes.pixel;
+    pixel.replaceChildren(new Option('跟随全局优先级',''));
+    if(ids && ids.length!==1) {
+      const opt=new Option(ids.length?'自定义顺序 · '+ids.length+' 家':'已暂停');
+      opt.disabled=opt.selected=true;
+      pixel.add(opt);
+    }
+    for(const p of ordered('pixel')) {
+      const opt=new Option((p.name||p.id)+(p.disabled?'（停用）':!canUse(p)?'（待配置）':''),p.id);
+      opt.disabled=!!p.disabled;
+      pixel.add(opt);
+    }
+    if(ids?.length===1)pixel.value=ids[0];
+    else pixel.selectedIndex=ids?1:0;
     vision.disabled=!!routes.vision;
     if(routes.vision) {
       priorVision??={id:vision.value,model:visionModel.value};
@@ -141,6 +156,12 @@ function createPriorityEditor({providers,active,choose,sync,canUse,updateVision}
       health=data.health||[];showHealth();
     } catch {if(id===refreshId) el('health-rows').textContent='暂时读不到统计';}
   }
+  pixel.onchange=()=>{
+    sync();
+    if(!pixel.value)delete routes.pixel;
+    else if(providers().some(p=>p.id===pixel.value && !p.disabled))routes.pixel=[pixel.value];
+    render();
+  };
   task.onchange=()=>{sync();render();};
   reset.onclick=()=>{delete routes[task.value];render();};
   el('provider-health').ontoggle=()=>{if(el('provider-health').open) refresh();};

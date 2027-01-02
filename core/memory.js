@@ -781,6 +781,11 @@ class MemoryStore {
   async _commitChatMessage(role, content, meta) {
     const before = this._chatInteraction();
     const item = this._appendMessage(role, content, meta, before);
+    if(role==='user') {
+      item.chatTurn=true;
+      if(meta?.noInputText)item.noInputText=true;
+    }
+    else if(meta?.replyTo) item.replyTo=meta.replyTo;
     try {
       await this._saveChatHistory();
     } catch (err) {

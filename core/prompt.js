@@ -237,7 +237,8 @@ function backgroundLines(store, opts) {
   const text = opts.clean ?? opts.userText;
   const roomTopic = Object.hasOwn(store, 'workshopRoom') && isRoomTopic(text);
   const priceQuestion=asksFurniturePrice(text);
-  const roomRelevant=roomTopic || priceQuestion || (needsRoomScene(text) && !require('./ability-book').realPlant(text));
+  const furniture=Object.hasOwn(store,'workshopRoom') && require('./room').furnitureHint(store.workshopRoom,text||'');
+  const roomRelevant=roomTopic || !!furniture || priceQuestion || (needsRoomScene(text) && !require('./ability-book').realPlant(text));
   const selfNote=uniqueSentences(p.selfNote);
   // 房间问题优先装入实时布置，小上下文裁剪时也能保留。
   const roomFacts = roomTopic ? [
@@ -245,7 +246,7 @@ function backgroundLines(store, opts) {
     ...roomViewFacts(store.workshopRoom,opts.now,store.workshopPlant)
   ] : [];
   const lines = [
-    ...roomFacts,
+    ...(furniture?[furniture]:[]), ...roomFacts,
     ...(/你(?:是怎么(?:诞生|来[的到]|被(?:做|创造)|记住|长大)|从哪(?:里|儿)?来|的来历|是被谁|是谁做|怎么记住|怎么长大)|谁(?:创造|开发|做)(?:了|的)你/.test(text || '') ?
       ['关于来历：这个程序由 tuoniqwq 和 OpenAI Codex 一起开发。你借助模型回答，靠本地存档延续经历，可能记错。知道来历不等于亲历或读过纪念册。'] : []),
     ...require('./story').promptLines(store,opts.now,text,roomRelevant),

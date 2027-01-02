@@ -87,8 +87,8 @@ button.prompt-size:hover, button.prompt-size:focus-visible { color: #f2c98a; tex
   .prompt-size { display: none; }
   header { padding: 7px 9px 7px 12px; gap: 6px; }
 }
-@media (max-width: 425px) {
-  .chat-nav .tool { flex-direction: column; gap: 3px; padding: 4px 0; width: 11.5vw; }
+@media (max-width: 510px) {
+  .chat-nav .tool { flex-direction: column; gap: 3px; padding: 4px 0; width: 9.8vw; }
   .chat-nav { gap: 0; }
 }
 
@@ -273,6 +273,8 @@ footer {
 #btn-sound[aria-pressed="true"] { color: #ffda9c; background: #3a3029; }
 .sound-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:12px 0; }
 #sound-meter { flex:1; min-width:60px; }
+#web-sound-url { flex:1; min-width:100px; padding:8px; border-radius:8px; background:#23252f; color:#d5d8e4; border:1px solid #525875; }
+#set-pixel-provider { max-width:65%; }
 #sound-status { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.6; }
 #sound-modal button:disabled { opacity:.5; cursor:default; }
 @media (max-width: 400px) {
