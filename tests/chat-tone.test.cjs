@@ -77,6 +77,16 @@ test('自然邀请、不同意见、犹豫、口头禅无需二次生成，客�
   assert.equal(calls,0);
 });
 
+test('润色不能抹掉或虚构孩子选了什么，也允许它改主意',async t=>{
+  const s=setup(t);
+  for(const choice of ['我就选蓝色。','我改选红色。','我这次想画小鸟。','那我就决定选绿色。']){
+    const original={reply:'欢迎随时来玩，'+choice};
+    assert.equal(await comfort.rewrite(s,{chat:async()=>({reply:'随你呀。'})},original,()=>true),original);
+    const text={reply:'欢迎随时来玩，窗边有空位。'};
+    assert.equal(await comfort.rewrite(s,{chat:async()=>({reply:choice})},text,()=>true),text);
+  }
+});
+
 test('润色不能替它表态、加问题、发沉默标记或删去熟悉的称呼',async t=>{
   const s=setup(t);
   let calls=0;

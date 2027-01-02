@@ -135,6 +135,26 @@ test('换种前先留母株，手动抢先种下、过早的选择或未授权�
   assert.equal(home.state.garden.flowers[0].kind,'blue');
   assert.ok(validWorkshop(home.state));
 });
+test('花谢当天调早时钟，手动与自主播种都要等到记录时刻，空选择保留原花',()=>{
+  const {home,store}=fixture();
+  const plant=garden.seed('blue',day(1));
+  plant.climate.growth=1;
+  plant.bloomed='2026-05-01';
+  home.commit(garden.settle({...home.state,plant},day(20,15)));
+  home.tendPlant('autoGrow',true,day(20,15));
+  const choice=garden.offer(store,day(20,15));
+  assert.ok(choice.fields.seed);
+  const before=day(20,12);
+  assert.ok(home.getPlant(before).clockBack);
+  assert.throws(()=>home.tendPlant('sow',{kind:'sun'},before),/时间/);
+  assert.equal(garden.offer(store,before).fields.seed,undefined);
+  home.acceptGarden(choice,{seed:'sun'},before);
+  home.acceptGarden(choice,{},day(20,15));
+  assert.equal(home.state.plant.kind,'blue');
+  home.acceptGarden(choice,{seed:'sun'},day(20,15));
+  assert.equal(home.state.plant.kind,'sun');
+});
+
 test('异常存档中的伪造来访、未知种子和失效的摆花引用均被拦下',()=>{
   const {home}=fixture();
   home.tendPlant('autoGrow',true,day(1));

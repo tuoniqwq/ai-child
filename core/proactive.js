@@ -1,6 +1,7 @@
 // proactive.js - 主动冒泡：定时让孩子自己判断要不要找养育者说话（无上限，用户已确认）
 
 const {backgroundRows} = require('./file-context');
+const {withoutThanks}=require('./dialogue');
 const {reminisce}=require('./life-links');
 const {canUse}=require('./comfort');
 const agency=require('./agency');
@@ -96,9 +97,9 @@ function acceptedDrawing(text) {
 }
 // 闲聊中的私人画和草稿不作为待分享的心愿，也不能被一句“画吧”改成公开作画。
 function privateDrawing(text) {
-  return /留给(?:我)?自己|(?:只|就)(?:想)?(?:给|画给)(?:我)?自己看|(?<!你)自己留着/u.test(text) ||
-    /(?:先|只)(?:当|做|留作|存为)(?:个|一张)?草稿/u.test(text) ||
-    /不(?:想|打算|准备|要|愿意)?(?:公开|分享|给你看|发(?:出来|出去|给你|到聊天|[了啦吧。！？！，,；;]|$))/u.test(text);
+  return /留给(?:我)?自己|(?:只|就)(?:想)?(?:给|画给|让)?(?:我)?自己(?:看|欣赏)|(?<!你)自己留着/u.test(text) ||
+    /(?:先|只)(?:当|做|留作|存为|存成)(?:个|一张)?草稿/u.test(text) ||
+    /(?:别|不(?:想|打算|准备|要|愿意)?)(?:公开|分享|给(?:你|别人|其他人)看|发(?:出来|出去|给你|到聊天|[了啦吧。！？！，,；;]|$))/u.test(text);
 }
 function drawingDeferred(tail) {
   if(privateDrawing(tail)) return true;
@@ -249,6 +250,7 @@ function proactiveChoices(store, hooks, now) {
 
 // 只停止这次指令以前的画题，之后新提的同名愿望仍可执行。
 function stopDrawingWish(store, text, pinned, now = new Date(), workshop) {
+  text=withoutThanks(text);
   // 只取指令开头的动词，保留“漫画”“油画”等题目本身的“画”字。
   const command = String(text).match(/(生成|绘制|绘图|画图|画|绘)\s*(.*)$/u);
   const prefix = command ? text.slice(0,command.index) : text;
@@ -258,18 +260,22 @@ function stopDrawingWish(store, text, pinned, now = new Date(), workshop) {
     .replace(/[了啦吧啊。！!\s]+$/u,'')
     .replace(/(?:的)?(?:绘制任务|任务|计划|愿望)$/u,'');
   const specific = !!command && !/^(?:[这那](?:一)?[个张幅](?:图|画)?|它|一张图|图|画|一幅画|一下)?$/.test(named);
-  const waiting = store.emotion.undeliveredDrawing;
+  const before=now.getTime();
+  const existed=time=>time==null || Date.parse(time)<=before;
+  const waiting=existed(store.emotion.undeliveredDrawing?.started) ? store.emotion.undeliveredDrawing : null;
+  const openPlan=p=>require('./plan-state').open(p) && existed(p.time);
   const subject = specific ? named : waiting?.subject || pendingDrawing(store, now, true)?.subject ||
-    pinned?.subject || store.story?.plans.find(require('./plan-state').open)?.subject || [...(store.promises?.items || [])].reverse()
-      .map(p => !p.done && !p.expiredAt && !p.cancelledAt && p.by !== 'user' && drawingSubject(p.text, true)).find(Boolean);
+    pinned?.subject || store.story?.plans.find(openPlan)?.subject || [...(store.promises?.items || [])].reverse()
+      .map(p => !p.done && !p.expiredAt && !p.cancelledAt && p.by !== 'user' && existed(p.saidAt) && drawingSubject(p.text, true)).find(Boolean);
   if (!subject) return false;
-  const key = subjectKey(subject), before = now.getTime();
+  const key = subjectKey(subject);
   if (!key) return false;
   const matches = value => !!value && subjectKey(value) === key;
+  const matchesQueue=item=>matches(item?.subject) && existed(item.started);
   let found = matches(waiting?.subject) || matches(pinned?.subject) ||
-    !!store.story?.plans.some(p=>require('./plan-state').open(p) && matches(p.subject)) ||
-    (Array.isArray(store.emotion.pausedDrawings) && store.emotion.pausedDrawings.some(item=>matches(item?.subject))) ||
-    !!workshop?.state?.wishes?.some(w=>!w.cancelledAt && w.status !== 'finished' && matches(w.subject)) ||
+    !!store.story?.plans.some(p=>openPlan(p) && matches(p.subject)) ||
+    (Array.isArray(store.emotion.pausedDrawings) && store.emotion.pausedDrawings.some(matchesQueue)) ||
+    !!workshop?.state?.wishes?.some(w=>!w.cancelledAt && w.status !== 'finished' && existed(w.time) && matches(w.subject)) ||
     !!pendingDrawing(store,now,true,key);
   const stamp = now.toISOString(), until = before + 4 * 3600000;
   store._withRollback(['emotion','promises','history'], () => {
@@ -280,7 +286,7 @@ function stopDrawingWish(store, text, pinned, now = new Date(), workshop) {
     store.emotion.drawingStops = stops.slice(-160);
     if (!pause && waiting && subjectKey(waiting.subject) === key) delete store.emotion.undeliveredDrawing;
     if (!pause && Array.isArray(store.emotion.pausedDrawings)) {
-      store.emotion.pausedDrawings=store.emotion.pausedDrawings.filter(item=>item && subjectKey(item.subject)!==key);
+      store.emotion.pausedDrawings=store.emotion.pausedDrawings.filter(item=>item && !matchesQueue(item));
     }
     let changed = false;
     store.promises.items = store.promises.items.map(p => {

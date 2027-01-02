@@ -210,12 +210,14 @@ class Workshop {
   deliveryRows() {
     const now=Date.now();
     this.recheckDeliveryAt=Infinity;
-    return backgroundRows(this.store.history?.messages || []).filter(m=>{
+    const rows=backgroundRows(this.store.history?.messages || []).filter(m=>{
       if(m.role!=='assistant' || !m.image) return false;
       const time=Date.parse(m.time);
       if(time>now) this.recheckDeliveryAt=Math.min(this.recheckDeliveryAt,time);
       return time<=now;
     });
+    // 调钟或恢复存档后，追加顺序可能和交付时间不同。仅排序临时的图片列表。
+    return rows.sort((a,b)=>Date.parse(a.time)-Date.parse(b.time));
   }
 
   reconcileWishes() {

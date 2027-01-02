@@ -6,7 +6,8 @@ const {chatReminder}=require('../core/reminder-time');
 
 test('给自己留的画不进入主动分享和小屋候选，单说画吧也不会覆盖孩子的选择',t=>{
   const {s,home}=fixture(t);
-  for(const end of ['只留给自己。','我想把这张留给自己。','但我不想发出来。','这张先不分享。','只给自己看。','这次不发给你。','先当草稿吧。']){
+  for(const end of ['只留给自己。','我想把这张留给自己。','但我不想发出来。','这张先不分享。','只给自己看。','这次不发给你。','先当草稿吧。',
+    '只想自己看看。','我只想自己欣赏。','先存成草稿。','暂时不想给别人看。','这次只让自己看。','别发到聊天里。']){
     const line='我想画一只小鸟，'+end;
     s.addMessage('assistant',line);
     assert.equal(drawingSubject(line),'',line);
@@ -18,6 +19,7 @@ test('给自己留的画不进入主动分享和小屋候选，单说画吧也�
   assert.equal(drawingSubject('我想画一只小鸟，不画背景。'),'小鸟');
   assert.equal(drawingSubject('我想画一只小鸟，你自己留着吧。'),'小鸟');
   assert.equal(drawingSubject('我想画一只小鸟，分享给你。'),'小鸟');
+  assert.equal(drawingSubject('我想画一只小鸟，画完想给你看看。'),'小鸟');
 });
 
 test('主动选题和回复尊重带引号的沉默标记，不吞掉讨论单词的正常消息',async t=>{

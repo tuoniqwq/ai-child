@@ -105,14 +105,17 @@ function unique(items,text) {
   if(exact.length===1) return exact[0];
   return matches.length===1 ? matches[0] : null;
 }
-function lastAttachment(store,route) {
+function lastAttachment(store,route,now) {
   const rows=store.history.messages.slice(-20);
   for(let i=rows.length-1;i>=0;i--) {
     const r=rows[i];
     if (r.role!=='user' || !Number.isSafeInteger(r.textLength)) continue;
     const match=/^\n\n附件《([^\n]+)》(?:（节选）)?\n([\s\S]+)$/.exec(r.content.slice(r.textLength));
     if (!match) continue;
-    if (rows[i+1]?.role!=='assistant' || rows[i+1].fileOrigin!==fileContext.origin(route)) return null;
+    const answer=rows[i+1];
+    // 旧记录可能没有时间，仍须匹配原接收方。有时间时不复用未来或损坏的记录。
+    if (answer?.role!=='assistant' || answer.fileOrigin!==fileContext.origin(route) ||
+        [r,answer].some(m=>m.localOnly || (m.time!=null && !(Date.parse(m.time)<=+now)))) return null;
     return {name:match[1],content:match[2],truncated:true};
   }
 }
@@ -150,7 +153,9 @@ function propose(store,p,source,route,now=new Date()) {
       const label=action==='fulfilled'?'标为已兑现':action==='cancel'?'取消待办':'调整提醒时间';
       return {confirm:label+'「'+record.text+'」'+(action==='change'?' → '+stamp(due):''),record,originalDue:record.dueAt,due:action==='change'?due:null};
     }
-    case 'draw': return text ? {confirm:'调用已配置的画图服务，画题为「'+text+'」',drawing:text} : missing;
+    case 'draw':
+      if(require('./image').cancelsDrawing(source)) return {reply:'这次没有画新图。'};
+      return text ? {confirm:'调用已配置的画图服务，画题为「'+text+'」',drawing:text} : missing;
     case 'edit': return {confirm:'打开一起画，选择原画和修改区域'+(text?'，想法为「'+text+'」':'')};
     case 'search': return text && text.length<=40 && !deniesWeb(source) && !/https?:|[\\/@]/i.test(text)
       ? {confirm:'把「'+text+'」发给搜索服务',web:{mode:'search',query:text}} : missing;
@@ -161,7 +166,7 @@ function propose(store,p,source,route,now=new Date()) {
         if (!source.includes(text) || !/^[^\\/:*?"<>|，,、]{1,80}\.[a-z\d]{1,8}$/i.test(text)) return missing;
         return {confirm:'在获准目录查找「'+text+'」，把正文发给 '+target,filename:text};
       }
-      const attachment=lastAttachment(store,route);
+      const attachment=lastAttachment(store,route,now);
       return attachment ? {confirm:'把聊天中保存的「'+attachment.name+'」节选再次发给 '+target,attachment}
         : {reply:'没有找到可安全重用的近期附件，请点「文件」重新选择。'};
     }

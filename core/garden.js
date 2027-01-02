@@ -160,7 +160,7 @@ function offer(store,now){
       fields.visitor='模拟小屋窗边来了'+describe(garden,visit).title+'，第'+visit.number+'次。想观察填 watch'+
         (garden.names[visit.bird]?'':'，想取名就填 name: 后接一至六个汉字')+'，没兴趣留空。';
     }
-    if(garden?.auto && (!plant || (plant.faded && plant.faded<=localDateKey(now)))){
+    if(garden?.auto && (!plant || (plant.faded && plant.faded<=day && !climate.view(plant,now,store.story?.weather).clockBack))){
       const recent=[plant,...garden.flowers.filter(f=>f.id!==plant?.flowerId)].filter(f=>f?.plantedBy==='child').slice(0,4).map(f=>kinds[typeOf(f)].title);
       fields.seed='花盆允许自己播种，想种就填 pink 小粉花 / sun 向日葵 / blue 矢车菊 / snow 白雏菊 的英文键，想保留原样就留空。'+
         (recent.length?'你以前挑过：'+recent.join('、'):'');

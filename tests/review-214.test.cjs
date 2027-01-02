@@ -11,7 +11,7 @@ const {MemoryStore}=require('../core/memory');
 function slowReminders(t) {
   const {s,home}=fixture(t),queue=createChatQueue(s,()=>[]);
   const replies=[],notes=[];
-  const brain={hasUsable:()=>true,chat:()=>new Promise(resolve=>replies.push(text=>
+  const brain={hasUsable:()=>true,isUsable:()=>true,chat:()=>new Promise(resolve=>replies.push(text=>
     resolve({reply:JSON.stringify({isReminder:true,text,dueAt:iso(1)})})))};
   const input=createChatInput({store:s,brain,workshop:home,queue,
     recipients:require('../core/recipients').createRecipients(s),web:{cancelAutonomous:quiet},
@@ -28,6 +28,76 @@ function slowReminders(t) {
   }
   return {s,say,saved,replies,notes};
 }
+
+test('明确禁止 AI 看附件时，正文不入聊天、不交给模型，正常授权仍可用',async t=>{
+  const {say}=slowReminders(t);
+  const file={name:'摘录.txt',content:'附件中的虚构私密文字'};
+  for(const text of ['别让AI看到这份文件','请不要让人工智能读取附件','不允许给 AI 看','不要拿这份文件给大模型看','不给AI看','不让人工智能看']){
+    const turn=await say({text,file});
+    assert.ok(turn.userItem.localOnly,text);
+    assert.equal(turn.hasAttachment,false);
+    assert.ok(!turn.userItem.content.includes(file.content));
+  }
+  const {localOnlyRequest}=require('../core/fileaccess');
+  for(const text of ['想让 AI 看一下这份文件','这篇文章讲的是人工智能','请分别给 AI 看'])
+    assert.equal(localOnlyRequest(text),false,text);
+});
+
+test('再次阅读只匹配当前可见的附件和回复，调早时间不能回退到另一份旧文件',t=>{
+  const {s}=fixture(t);
+  const route=require('../core/recipients').createRecipients(s).fileRoute();
+  const fileOrigin=require('../core/file-context').origin(route);
+  const pair=(name,h)=>[{role:'user',time:iso(h),textLength:1,content:'读\n\n附件《'+name+'》\n模拟正文'},
+    {role:'assistant',time:iso(h+1),fileOrigin,content:'收到'}];
+  const recent=pair('乙.txt',1);
+  s.history.messages=[...pair('甲.txt',-3),...recent];
+  const reuse=()=>require('../core/intent').propose(s,{action:'file'},'上一份再看看',route,new Date()).attachment;
+  assert.equal(reuse(),undefined);
+  t.mock.timers.tick(3600000);assert.equal(reuse(),undefined);
+  t.mock.timers.tick(3600000);assert.equal(reuse().name,'乙.txt');
+  for(const row of recent){
+    row.localOnly=true;assert.equal(reuse(),undefined);delete row.localOnly;
+    const time=row.time;
+    row.time='无效时间';assert.equal(reuse(),undefined);row.time=time;
+  }
+});
+
+test('请翻译或复述带操作的例句时，不启动提醒解析、画图和联网',async t=>{
+  const {say,replies}=slowReminders(t);
+  for(const text of ['请你翻译一下：十分钟后提醒我喝水','请把这句话翻译成英文：画一只小鸟','请用英文复述：帮我搜索海鸥']){
+    const turn=await say(text);
+    assert.ok(turn.discussion,text);
+    assert.ok(!turn.timed && !turn.drawRequested && !turn.reminder);
+  }
+  assert.equal(replies.length,0);
+  assert.equal((await say('明天九点提醒我翻译这句话')).timed.text,'翻译这句话');
+});
+
+test('画图当句撤回无需发起新画，也不取消以前的心愿',async t=>{
+  const {s,say}=slowReminders(t);
+  s.addMessage('assistant','我想画月亮。');
+  for(const tail of ['撤销吧','算了','不需要了，谢谢','先别生成了','还是取消吧']){
+    const text='画一只小鸟，'+tail;
+    const turn=await say(text);
+    assert.ok(!turn.drawRequested,text);
+    assert.ok(!require('../core/intent').propose(s,{action:'draw',text:'小鸟'},text).drawing);
+  }
+  assert.equal(require('../core/proactive').looseWish(s,clock).subject,'月亮');
+  assert.equal((await say('画一只小鸟，背景是蓝天')).drawRequested,true);
+});
+
+test('礼貌撤画和暂时停笔都只针对指定画题',async t=>{
+  const {s,say}=slowReminders(t);
+  s.addMessage('assistant','我想画月亮。');
+  s.addMessage('assistant','我想画小鸟。');
+  await say('麻烦你先别画小鸟了，谢谢！');
+  const pending=()=>require('../core/proactive').looseWish(s,new Date())?.subject;
+  assert.equal(pending(),'月亮');
+  t.mock.timers.tick(5*3600000);
+  assert.equal(pending(),'小鸟');
+  await say('别画小鸟了，谢谢');
+  assert.equal(pending(),'月亮');
+});
 
 test('慢提醒里有语气词和感谢，撤回时只撤回指定的那件事',async t=>{
   const {say,saved,replies}=slowReminders(t);

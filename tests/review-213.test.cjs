@@ -117,6 +117,29 @@ test('还没到记录时间的画题不进入建议或自动排期，时间追�
   assert.equal(home.getWishes().suggestions[0].subject,'小鸟');
   assert.equal(mayScheduleDrawing(s,'小鸟',idea.time,new Date()),true);
 });
+test('历史顺序和实际时间不同，不能让同题旧画盖住真正交付的画',t=>{
+  const {s,home}=fixture(t);
+  const idea={role:'assistant',time:iso(-3),content:'我想画一只小鸟。',archiveId:'bird'};
+  s.history.messages=[idea];
+  home.pin('bird');
+  const pic={role:'assistant',drawingSubject:'小鸟',time:iso(-1),image:'图片/画-本次.png'};
+  s.history.messages.push(pic,{...pic,time:iso(-4),image:'图片/画-过去.png'});
+  home.reconcileWishes();
+  assert.equal(home.state.wishes[0].image,pic.image);
+  assert.equal(s.history.messages.at(-1).image,'图片/画-过去.png');
+});
+
+test('调早时间撤画只处理当时已有的队列，不移除后来同题的画',t=>{
+  const {s,home}=fixture(t);
+  const {stopDrawingWish}=require('../core/proactive');
+  const future={subject:'小鸟',started:iso(1),rel:'图片/画-明天.png'};
+  s.emotion.undeliveredDrawing=future;
+  s.emotion.pausedDrawings=[{...future,started:iso(-2),rel:'图片/画-昨天.png'},{...future,rel:'图片/画-后来.png'}];
+  assert.equal(stopDrawingWish(s,'别画小鸟了',null,clock,home),true);
+  assert.deepEqual(s.emotion.undeliveredDrawing,future);
+  assert.deepEqual(s.emotion.pausedDrawings.map(x=>x.rel),['图片/画-后来.png']);
+});
+
 test('同题的未来图片不能提前把心愿勾成完成，也不影响后来的实际交付',t=>{
   const {s,home}=fixture(t);
   const idea={role:'assistant',time:iso(-3),content:'我想画一只小鸟。',archiveId:'bird'};

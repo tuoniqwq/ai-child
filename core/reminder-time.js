@@ -1,5 +1,6 @@
 // 明确的一次性提醒和待办由本机处理，复杂句仍走模型解析。
 const { localDateKey } = require('./util');
+const {withdrawnAtEnd}=require('./dialogue');
 
 function number(value) {
   if (/^\d+$/.test(value)) return Number(value);
@@ -71,7 +72,7 @@ function changedMind(q) {
   if(!/(?:提醒(?:一下)?我|叫我|喊我)/.test(q)) return false;
   const line=plainEnding(q.replace(/\s+(?=(?:那就|还是)?(?:先|暂时|现在)?(?:别|不))/gu,'，'));
   // 只匹配独立的撤回尾句，保留“提醒我撤销申请”等正常事项。
-  if(/[，,。；;！!](?:那就|还是)?(?:先|暂时|现在)?(?:撤销|撤回|作废|不需要|算)(?:了|吧|啦)*$/u.test(line)) return true;
+  if(withdrawnAtEnd(q) || withdrawnAtEnd(line)) return true;
   if(/[，,。；;！!](?:那就|还是)?(?:先|暂时|现在)?(?:别|不|不用|不要)(?:再)?(?:设(?:置)?|提醒|加待办)(?:我)?(?:了|吧|啦)*$/u.test(line)) return true;
   const edit=/[，,。；;！!](?:(?:哦|噢|啊|哎)?不(?:是|对)?(?=[，,。；;！!]|$)|算了|不对|说错了|改(?:成|为|到)|换(?:成|到)|还是改|不用了|取消吧|别(?:再)?(?:设|提醒)|不(?:用|要)(?:再)?(?:设|提醒))|算了(?:别设了|不设了)?$|(?:改成|改到|改为)(?=(?:明天|后天|早上|晚上|上午|下午)?[\d零一二两三四五六七八九十]+[点时:：])/u.exec(line);
   if(!edit) return false;

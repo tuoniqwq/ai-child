@@ -36,7 +36,7 @@ function familiar(store,text,now) {
 
 // 对原话及润色结果使用同一条边界，不能让润色模型代为选择或增加追问。
 function personal(store,text) {
-  if(/我(?:更|还是|自己|也)?(?:选|宁可|偏向|偏要|乐意|情愿)/u.test(text)) return true;
+  if(/我(?:这次|就|更|还是|自己|也|倒|只|先){0,3}(?:改?选|想|愿意|决定|宁可|偏向|偏要|乐意|情愿)/u.test(text)) return true;
   return silentReply(text) || /我(?:更|最|自己|倒|还是|有点|只|也)?(?:想|要|愿意|宁愿|希望|选择|决定|觉得|认为|猜|打算|倾向|同意|反对|在意|怕)|拿不准|说不准|说不清|大概|似乎|未必|算了|再想想|改主意|留给你|如果你愿意|妈妈|爸爸|奶奶|爷爷|哥哥|姐姐|[?？]|[吗呢][。！!…]*$/u.test(text) ||
     familiar(store,text,new Date());
 }

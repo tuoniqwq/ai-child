@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { localDateKey } = require('./util');
 const {fromFile}=require('./file-context');
+const {withoutThanks,withdrawnAtEnd}=require('./dialogue');
 
 // 128 用于继续编辑旧画，新画默认 256。
 const EDITABLE_PIXEL_SIZES = Object.freeze([128, 256, 512]);
@@ -71,7 +72,9 @@ function artworkQuestion(text) {
 const generatedImagePath = value => typeof value === 'string' && /^(?:图片[\\/])?(?:像素画|画)-[^\\/:]+\.(?:png|jpe?g|webp|gif)$/i.test(value);
 const stopDrawing = /(?:不要|不用|不需要|不必|不许|不准|别(?!忘)|停止|取消|暂停|不想(?:让你|要你)?|没(?:让|叫)你)\s*(?:再|继续|现在|给我|为我|帮我|替我|去|开始|让你|你|重复|自动|主动|自己|这次|马上|着急|急着|尝试|重新|任何|进行){0,8}\s*(?:画|绘|生成(?:一[张幅个])?[^，,。！？!?\n]{0,30}?(?:图片|图像|插画))/;
 function cancelsDrawing(text) {
-  return stopDrawing.test(String(text || '')) || /(?:先|暂时)?不画了|(?:画图|绘图)(?:任务)?(?:先)?(?:取消|暂停|停止)/.test(String(text || ''));
+  const s=String(text || '');
+  return stopDrawing.test(s) || /(?:先|暂时)?不画了|(?:画图|绘图)(?:任务)?(?:先)?(?:取消|暂停|停止)/.test(s) ||
+    withdrawnAtEnd(s) || /[，,。；;！!]\s*(?:先|暂时)?(?:别|不要|不用)(?:再)?生成[了吧啦。！!]*$/u.test(withoutThanks(s));
 }
 function subjectKey(text) {
   return String(text || '').trim().toLowerCase().replace(/\s+/gu, '').replace(/^(?:[这那]一?|一)[只张幅朵个条棵](?=.)/u, '').replace(/[。！!\s]+$/u, '');
@@ -130,7 +133,7 @@ function mayScheduleDrawing(store,subject,time,now) {
 }
 
 function simpleDrawCancellation(text) {
-  const s = String(text || '').trim().replace(/[。！!]+$/, '');
+  const s = withoutThanks(text).replace(/^麻烦你?[，,]?\s*/u,'').replace(/[。！!]+$/, '');
   return s.length <= 50 && !/[，,；;？?\n]|但|不过|而是|告诉|解释|回答|聊聊|讲个/.test(s) && /^(?:我(?:说了|说过)?|请你?|这次|现在|以后|今后|先|暂时|你){0,6}\s*(?:不要|不用|不需要|不必|不许|不准|别|停止|取消|暂停|不画了)/.test(s) && cancelsDrawing(s);
 }
 
@@ -367,7 +370,7 @@ function attachImage(messages, dataUrl) {
 
 module.exports = {
   DEFAULT_IMAGE_CFG, EDITABLE_PIXEL_SIZES, DRAW_SIZES, IMAGE_MAX_BYTES, cfgOf,
-  subjectKey, drawingStopped, isPrivateSketch, queuedDrawingReady, mayScheduleDrawing, formatRetry, drawingInquiry, looksLikeDrawAsk, simpleDrawCancellation, drawSubject, recentArtwork, originalArtwork, artworkMemoryReply, generatedImagePath, artworkQuestion, buildGenBody, extractImage,
+  subjectKey, drawingStopped, isPrivateSketch, queuedDrawingReady, mayScheduleDrawing, formatRetry, drawingInquiry, looksLikeDrawAsk, cancelsDrawing, simpleDrawCancellation, drawSubject, recentArtwork, originalArtwork, artworkMemoryReply, generatedImagePath, artworkQuestion, buildGenBody, extractImage,
   decodeDataUrl, extForMime, toDataUrl, saveImage, isInsideDir, attachImage,
   IMAGE_DIR_NAME, relFor, storedImageRoot
 };

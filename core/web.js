@@ -8,6 +8,7 @@
 //   5) 域名解析出来的地址也要过私网检查（防 127.0.0.1.nip.io 这种"看着是域名、其实指向本机"）
 
 const dns = require('dns');
+const {withdrawnAtEnd}=require('./dialogue');
 const http = require('http');
 const https = require('https');
 const net = require('net');
@@ -531,6 +532,7 @@ const WEB_WORDS = /查一下|查查|查下|查一查|搜一下|搜搜|搜下|搜
 
 function deniesWeb(text) {
   const line = String(text || '').replace(/能不能/g,'能否').replace(/\s+/g,' ');
+  if(withdrawnAtEnd(text)) return true;
   if ((WEB_WORDS.test(line) || /网页|链接/.test(line)) &&
       /[，,。；;！! ] ?(?:算了[，, ]*)?(?:还是)?先?(?:算了|不用了|取消(?:访问|搜索|读取|查询)|不用?(?:搜|查|读|看|打开|访问)了?)[吧啦。！! ]*$/.test(line)) return true;
   if (/(?:https?:\/\/|网址|链接|网页)/i.test(line) &&
