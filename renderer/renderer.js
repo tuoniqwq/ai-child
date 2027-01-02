@@ -573,10 +573,20 @@ function fillSettingsForm(s) {
   fillPetForm(s);
   fillQuietForm(s);
   fillImageForm(s);
+  $('set-audio-mode').value=s.audio?.mode || 'chat';
+  $('set-audio-port').value=s.audio?.port ?? 8080;
+  updateAudioForm();
   fillComfortForm(s);
   priorityEditor.load(s);
   fillBackupInfo(s);
 }
+
+function updateAudioForm(){
+  const input=$('set-audio-port');
+  input.disabled=$('set-audio-mode').value!=='midasheng';
+  input.closest('.field-row').classList.toggle('hidden',input.disabled);
+}
+$('set-audio-mode').onchange=updateAudioForm;
 
 function fillProviderForm(s) {
   providers = s.providers.map(p => Object.assign({}, p));
@@ -1821,6 +1831,7 @@ function collectSettings() {
   return {
     active: activeId,
     routes: priorityEditor.value(),
+    audio: {mode:$('set-audio-mode').value,port:Number($('set-audio-port').value)},
     comfort: comfortSettings(),
     intent: Object.fromEntries(intentBoxes.map(el=>[el.dataset.intent,el.checked])),
     resident: $('set-resident').checked,
@@ -1890,6 +1901,12 @@ function collectSettings() {
 $('btn-save-settings').addEventListener('click', async () => {
   syncProvidersFromDOM();
   const s = collectSettings();
+  const port=$('set-audio-port');
+  if(!port.checkValidity()){
+    port.closest('details').open=true;
+    port.reportValidity();
+    return;
+  }
   if(s.comfort.limited && !$('comfort-budget').reportValidity()) return;
   if(s.comfort.limited && !s.comfort.budget) {
     $('comfort-group').open=true;

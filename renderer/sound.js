@@ -193,14 +193,20 @@
           inputEl.dispatchEvent(new Event('input'));
         }
         discard();
-        status.textContent='它听到的内容（只显示在这里）\n'+result.reply;
+        status.textContent=(result.local?'本机听音结果':'它听到的内容')+'（只显示在这里）\n'+result.reply;
       }
     } catch(err) {
       if (id===generation) status.textContent=String(err.message).split('Error: ').at(-1);
     } finally { sending=false;render(); }
   };
   clear.onclick=discard;
-  $('btn-sound').onclick=()=>{openModal('sound-modal');render();};
+  $('btn-sound').onclick=()=>{
+    const audio=settings?.audio;
+    $('sound-target').textContent=audio?.mode==='midasheng'
+      ? '确认后只交给本机 MiDashengLM（127.0.0.1:'+audio.port+'），不转给聊天模型。'
+      : '确认后交给当前对话模型，需要支持 WAV 音频输入。可在「设置 → 听音」切换。';
+    openModal('sound-modal');render();
+  };
   $('sound-close').onclick=()=>{discard();chatRequest=null;webUrl.value='';closeModal('sound-modal');};
   document.addEventListener('keydown',e=>{
     if(e.key==='Escape' && !$('sound-modal').classList.contains('hidden')) $('sound-close').click();

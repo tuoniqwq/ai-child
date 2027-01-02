@@ -59,10 +59,11 @@ function registerSound({session,handleIPC,getWin,store,brain,dialog,web}) {
     win.once('hide',cancel);
     win.once('minimize',cancel);
     try {
-      return await hearClip(store,brain,samples,async ({name,host,model})=>{
+      return await hearClip(store,brain,samples,async ({name,host,model,local})=>{
         const answer=await dialog.showMessageBox(win,{
           type:'question',title:site?'发送这段网站音频？':'发送这 8 秒电脑声音？',message:'只把这一次录音发给 '+name+'（'+host+'）？',
-          detail:'模型 '+model+'。'+(site?'来源 '+site.origin+'，最多前 8 秒。':'可能包含通话、视频等私人内容。')+'只发这段音频和识别要求，不附聊天记录，可能消耗 API 额度。',
+          detail:'模型 '+model+'。'+(site?'来源 '+site.origin+'，最多前 8 秒。':'可能包含通话、视频等私人内容。')+
+            (local?'只把片段和识别要求交给本机服务，不附聊天记录和网址，不转给聊天模型。':'只发这段音频和识别要求，不附聊天记录，可能消耗 API 额度。'),
           buttons:['发送这一次','取消'],defaultId:1,cancelId:1
         });
         return answer.response===0 && current();

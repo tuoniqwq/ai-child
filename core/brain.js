@@ -640,6 +640,33 @@ class Brain {
     throw new Error(fails.length ? fails.join('；') : '没有可用的服务商：请在设置里添加一家并填写钥匙');
   }
 
+  // 本机听音没有聊天上下文、授权头、重定向或备用服务。先核对端口上实际加载的模型。
+  async hearLocal(port,model,content,valid) {
+    if(!Number.isInteger(port) || port<1 || port>65535)throw Error('本机端口无效。');
+    const url='http://127.0.0.1:'+port+'/v1/';
+    const signal=AbortSignal.timeout(120000);
+    const request=async(path,options)=>{
+      let resp;
+      try { resp=await fetch(url+path,{...options,redirect:'error',signal}); }
+      catch { throw Error(signal.aborted?'本机听音超时。':'无法连接本机听音服务，请运行 start-server.bat 并检查端口。'); }
+      if(!resp.ok){
+        void resp.body?.cancel().catch(()=>{});
+        throw Error('本机听音服务返回 HTTP '+resp.status+'，请检查模型是否已加载。');
+      }
+      return resp;
+    };
+    const list=await request('models');
+    let models;
+    try { models=JSON.parse(await readResponseText(list,128*1024,false,signal)).data; }
+    catch { throw Error('无法核对本机模型，未发送音频。'); }
+    if(!Array.isArray(models) || !models.some(item=>item?.id===model))throw Error('该端口未找到 MiDashengLM 模型，未发送音频。');
+    if(!valid())throw Error('接收方已变更，请重新确认。');
+    const resp=await request('chat/completions',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({model,messages:[{role:'user',content}],temperature:0,max_tokens:80,stream:false})});
+    const result=await this._readJson(resp,signal);
+    return {reply:result.content,outputLimit:result.outputLimit};
+  }
+
   async chat(messages, systemSuffix, opts = {}) {
     return this._withFallback(messages, systemSuffix, false, null, opts);
   }

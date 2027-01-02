@@ -268,6 +268,11 @@ function createSettings(store, recipients, petPosition) {
       petState = applyAvatarSettings(inc);
       webAccessChanged = applyWebSettings(inc);
       applyImageSettings(inc);
+      if(inc.audio) {
+        const audio=require('./system-sound').audioConfig(inc.audio);
+        if(!audio.port)throw Error('本机听音端口应为 1 到 65535 的整数。');
+        store.settings.audio=audio;
+      }
       // 图片接收方只在保存时选定。后续请求和重试不能因冷却而把图转给别人。
       const visionOrder=store.settings.routes.vision;
       if(visionOrder) {

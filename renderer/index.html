@@ -341,7 +341,7 @@
         <meter id="sound-meter" min="0" max="100" value="0"></meter>
         <span id="sound-value">已关闭</span>
       </div>
-      <p class="hint">想让它听内容时，单独录制 8 秒。可先试听，确认后才发给当前对话模型。需要模型支持音频输入，录音可能包含通话，请确保你有权分享。</p>
+      <p class="hint">想听内容时，单独录制 8 秒。录音可能包含通话，请确保你有权分享。</p>
       <div class="sound-row">
         <button class="mini" id="sound-record" disabled>录制 8 秒</button>
       </div>
@@ -351,6 +351,7 @@
         <input id="web-sound-url" type="url" maxlength="2048" autocomplete="off" aria-label="网页或录音地址" placeholder="https://…">
         <button class="mini" id="web-sound-read">读取片段…</button>
       </div>
+      <p id="sound-target" class="hint"></p>
       <div class="sound-row">
         <button class="mini" id="sound-play" disabled>试听</button>
         <button class="mini" id="sound-share" disabled>确认发送…</button>
@@ -676,6 +677,22 @@
       </div>
       <p class="hint" id="image-hint">画图和看图默认关闭。打开后：你说"画一只猫"它就去画；你可以点「图片」、粘贴截图或拖入图片给它看。关闭看图时，单发图片只保存到本机；开启看图才把图片交给模型。图片存在 data\图片 里，会跟着备份；聊天记录只存路径，不存图片本身。</p>
 
+      </details>
+
+      <details class="group">
+        <summary>听音</summary>
+        <div class="field-row">
+          <label for="set-audio-mode">电脑和网站声音</label>
+          <select id="set-audio-mode">
+            <option value="chat">当前对话模型</option>
+            <option value="midasheng">本机 MiDashengLM-0.6B</option>
+          </select>
+        </div>
+        <div class="field-row">
+          <label for="set-audio-port">本机端口（127.0.0.1）</label>
+          <input type="number" id="set-audio-port" min="1" max="65535" required>
+        </div>
+        <p class="hint">本机听音适合辨认环境声。先运行 MiDashengLM 的 start-server.bat，默认端口 8080。每段都要确认，连接失败不会转给其他模型。切回对话模型需要它支持 WAV 音频输入。</p>
       </details>
 
       <details class="group">

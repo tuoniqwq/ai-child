@@ -53,10 +53,16 @@ const server=http.createServer((req,res)=>{
   if(req.method==='GET' && req.url.endsWith('/models')){
     modelListAuth=req.headers.authorization || '';
     res.writeHead(200,{'Content-Type':'application/json'});
-    res.end(JSON.stringify({data:[{id:'fixture-text'}]}));return;
+    res.end(JSON.stringify({data:[{id:'fixture-text'},...(auditMode==='priority'?[{id:'backbone-bf16.gguf'}]:[])]}));return;
   }
   const chunks=[];req.on('data',c=>chunks.push(c));req.on('end',()=>{
     const body=JSON.parse(Buffer.concat(chunks)), draw=req.url.endsWith('/images/generations');
+    if(auditMode==='priority' && body.model==='backbone-bf16.gguf'){
+      calls.push({route:req.url,auth:req.headers.authorization,body});
+      res.writeHead(200,{'Content-Type':'application/json'});
+      res.end(JSON.stringify({choices:[{message:{content:'模拟的鸟叫声'},finish_reason:'stop'}]}));
+      return;
+    }
     lastRequest=body;
     lastUserText=body.messages?.filter(m=>m.role==='user').at(-1)?.content;
     const image=body.messages?.some(m=>Array.isArray(m.content)&&m.content.some(part=>part.type==='image_url'));
@@ -1204,6 +1210,30 @@ server.listen(0,'127.0.0.1',async()=>{try {
       assert.equal(lastRequest.messages.length,1);
       assert.equal(lastRequest.messages[0].content[1].type,'input_audio');
       assert.doesNotMatch(JSON.stringify(lastRequest),/example\.org|纸船/);
+      const before=read('settings.json'),port=server.address().port;
+      await js("$('sound-close').click();$('btn-settings').click();$('set-web').checked=true;true");
+      assert.equal(await js("$('set-audio-mode').value"),'chat');
+      await js("$('set-audio-mode').value='midasheng';$('set-audio-mode').dispatchEvent(new Event('change'));$('set-audio-port').value=65536;$('btn-save-settings').click();true");
+      assert.equal(await js("$('set-audio-port').closest('details').open"),true);
+      await js("$('set-audio-port').value="+port+";true");
+      await saveOrder();
+      const after=read('settings.json');
+      assert.deepEqual(after.audio,{mode:'midasheng',port});
+      assert.equal(after.active,before.active);
+      let question;
+      dialog.showMessageBox=async(_win,options)=>{question=options;return {response:0};};
+      await js("$('btn-sound').click();$('web-sound-url').value='https://example.org/test.wav';$('web-sound-read').onclick()");
+      assert.match(await js("$('sound-target').textContent"),/本机 MiDashengLM/);
+      await js("$('sound-share').onclick()");
+      assert.match(await js("$('sound-status').textContent"),/本机听音结果[\s\S]*模拟的鸟叫声/);
+      assert.ok(question.message.includes('127.0.0.1:'+port));
+      assert.match(question.detail,/example\.org.*不转给聊天模型/);
+      const local=calls.at(-1);
+      assert.equal(local.route,'/v1/chat/completions');
+      assert.equal(local.auth,undefined);
+      assert.equal(local.body.messages[0].content[1].type,'input_audio');
+      assert.doesNotMatch(JSON.stringify(local.body),/example\.org|纸船/);
+      assert.doesNotMatch(JSON.stringify(read('chat-history.json')),/模拟的鸟叫声|input_audio/);
     } finally {mod('web').fetchLimited=fetch;}
     await js("$('sound-close').click();$('btn-settings').click();$('set-image-provider').value='other';document.querySelector('.provider-card[data-id=other] .p-del').click();true");
     assert.equal(await js("$('set-image-provider').value"),'other');

@@ -118,6 +118,7 @@ function capabilityParts(store,now,{question=false,text='',vision=false,proactiv
   if (relevant('声音')) {
     lines.push('桌面小人'+(s.pet?.enabled?'已开':'已关')+'，系统朗读'+(s.voice?.enabled?'已开':'已关')+'。不能窥屏或听麦克风。');
     lines.push((soundHint(store,now)?'现在只感知播放音量':'当前没有实时音量读数')+'。「声音」里录制8秒、试听确认后才可识别内容。');
+    if(s.audio?.mode==='midasheng')lines.push('已选择本机听音，主要辨认环境声，结果只在声音面板显示。没收到结果时不能声称自己听过。');
     if(/音频|录音|播客|网站.*听|听.*网站/.test(text))lines.push((web.enabled?'':'先打开允许上网。')+'「声音 → 听网站音频」可读公开 MP3、WAV 或普通网页播放器，逐次确认站点和模型后识别开头最多8秒。没有结果不能说听过。');
   }
   if ((question || relevant('约定') || topics.includes('小屋') || topics.includes('主动联系')) && comfort.canUse(store,'intent')) {

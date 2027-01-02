@@ -199,6 +199,7 @@ class MemoryStore {
     this.settings.voice = Object.assign({ enabled: false, rate: 1.05 }, this.settings.voice || {});
     this.settings.onboarded = this.settings.onboarded === true;
     this.settings.image = Object.assign({}, DEFAULT_IMAGE_CFG, this.settings.image || {});
+    this.settings.audio = require('./system-sound').audioConfig(this.settings.audio);
     this.settings.prompt = Object.assign({}, DEFAULT_PROMPT_CFG, this.settings.prompt || {});
     this.settings.avatar = Object.assign({ enabled: true, side: 'right', size: 160, expressionMode: 'keyword' }, this.settings.avatar || {});
     this.settings.pet = Object.assign({ enabled: false, size: 160 }, this.settings.pet || {});

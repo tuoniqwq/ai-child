@@ -1,0 +1,109 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {fixture}=require('./scenario.cjs');
+const {Brain}=require('../core/brain');
+const {hearClip}=require('../core/system-sound');
+const samples=new Int16Array(128000).fill(100);
+const model='backbone-bf16.gguf';
+const models=()=>Response.json({data:[{id:model}]});
+const answer=(text,finish_reason='stop')=>Response.json({choices:[{message:{content:text},finish_reason}]});
+
+function setup(t){
+  const {s}=fixture(t);
+  s.settings.audio={mode:'midasheng',port:8080};
+  s.settings.providers=[];
+  const brain=new Brain(s);
+  t.mock.method(brain,'chat',()=>assert.fail('不应转给聊天服务'));
+  const listen=(confirm=()=>true,visible=()=>true,web=false)=>hearClip(s,brain,samples,confirm,visible,web);
+  return {s,brain,listen};
+}
+
+test('两种声音来源都能独立在本机识别，不需要聊天服务和钥匙',async t=>{
+  const {s,listen}=setup(t);
+  const requests=[];
+  t.mock.method(global,'fetch',async(url,opts)=>{
+    requests.push({url,opts});
+    return opts.body?answer(' 一只小狗在叫。 '):models();
+  });
+  for(const web of [false,true]){
+    const result=await listen(target=>{
+      assert.equal(target.host,'127.0.0.1:8080');
+      assert.equal(target.model,model);
+      assert.equal(target.local,true);
+      return true;
+    },()=>true,web);
+    assert.equal(result.reply,'一只小狗在叫。');
+    assert.equal(result.local,true);
+  }
+  assert.equal(requests.length,4);
+  for(const {url,opts} of requests){
+    assert.equal(opts.redirect,'error');
+    assert.equal(new Headers(opts.headers).has('authorization'),false);
+    assert.equal(url,'http://127.0.0.1:8080/v1/'+(opts.body?'chat/completions':'models'));
+    if(!opts.body)continue;
+    const body=JSON.parse(opts.body);
+    assert.equal(body.model,model);
+    assert.equal(body.temperature,0);
+    assert.equal(body.stream,false);
+    assert.equal(body.messages.length,1);
+    const parts=body.messages[0].content;
+    assert.deepEqual(parts.map(p=>p.type),['text','input_audio']);
+    assert.equal(parts[1].input_audio.format,'wav');
+    const wav=Buffer.from(parts[1].input_audio.data,'base64');
+    assert.equal(wav.length,256044);
+    assert.equal(wav.toString('ascii',0,4),'RIFF');
+    assert.doesNotMatch(opts.body,/想看看鸟儿|https?:\/\//);
+  }
+  assert.equal(s.settings.active,'fake');
+});
+
+test('取消、换端口、非法配置和错误的本机服务都不能收到录音',async t=>{
+  const {s,listen,brain}=setup(t);
+  const request=t.mock.method(global,'fetch',async()=>Response.json({data:[{id:'other'}]}));
+  assert.equal((await listen(()=>false)).canceled,true);
+  await assert.rejects(listen(()=>{s.settings.audio.port=9999;return true;}),/变更/);
+  for(const port of [0,-1,65536,'8080@other.test',1.2]){
+    s.settings.audio.port=port;
+    await assert.rejects(listen(),/端口|设置/);
+  }
+  assert.equal(request.mock.callCount(),0);
+  s.settings.audio.port=8080;
+  await assert.rejects(listen(),/模型|MiDasheng/);
+  assert.equal(request.mock.callCount(),1);
+  assert.ok(!request.mock.calls[0].arguments[1].body);
+  request.mock.mockImplementation(async()=>{s.settings.audio.mode='chat';return models();});
+  await assert.rejects(listen(),/变更/);
+  assert.equal(request.mock.callCount(),2);
+  assert.equal(brain.chat.mock.callCount(),0);
+});
+
+test('本机服务未启动、端口异常或返回非 JSON 时，不暴露错误正文，不传片段',async t=>{
+  const {s,listen,brain}=setup(t);
+  const request=t.mock.method(global,'fetch',async()=>{throw Error('私密错误');});
+  await assert.rejects(listen(),/start-server\.bat/);
+  request.mock.mockImplementation(async()=>new Response('私密错误'));
+  await assert.rejects(listen(),/未发送音频/);
+  s.settings.audio.mode='unexpected';
+  await assert.rejects(listen(),/端口/);
+  assert.equal(request.mock.callCount(),2);
+  assert.ok(request.mock.calls.every(c=>!c.arguments[1].body));
+  assert.equal(brain.chat.mock.callCount(),0);
+});
+
+test('本机识别失败不改投，隐藏或截断时不显示内容',async t=>{
+  const {listen,brain}=setup(t);
+  let visible=true;
+  const queue=[new Response('私密错误',{status:503}),answer('NO_AUDIO'),answer('半句话','length'),answer('过期原话')];
+  const request=t.mock.method(global,'fetch',async(url,opts)=>{
+    if(!opts.body)return models();
+    if(queue.length===1)visible=false;
+    return queue.shift();
+  });
+  await assert.rejects(listen(),e=>/503/.test(e.message)&&!e.message.includes('私密'));
+  await assert.rejects(listen(),/听音|识别/);
+  await assert.rejects(listen(),/截断/);
+  await assert.rejects(listen(()=>true,()=>visible),/已发送.*未显示/);
+  assert.equal(request.mock.callCount(),8);
+  assert.equal(brain.chat.mock.callCount(),0);
+});
