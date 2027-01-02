@@ -33,14 +33,18 @@ const SUSPICIOUS_TARGETS = [
   { file: 'memory.json', pick: d => [d.summary, ...d.facts.map(f => f.content), ...(d.events || []).map(e => e.text)] },
   {
     file: 'persona.json',
-    pick: d => [...(Array.isArray(d.traits) ? d.traits : []), d.speechStyle, d.selfNote]
+    pick: d => [d.name, ...(Array.isArray(d.traits) ? d.traits : []), d.speechStyle, d.selfNote]
   },
   { file: 'profile.json', pick: d => d.notes || [] },
   { file: 'diary.json', pick: d => d.entries.flatMap(e => [e.title, e.content, e.innerVoice]) },
   { file: 'monologue.json', pick: d => (d.items || []).map(i => i && i.text) },
   { file: 'chat-history.json', pick: d => d.messages.flatMap(m=>[m.content,m.drawingSubject]) },
   { file: 'promises.json', pick: d => (d.items || []).map(p => p && p.text) },
-  { file: 'workshop.json', pick: d => [...(d.wishes || []).map(w => w?.subject), ...(d.topics || []).map(t => t?.text)] }
+  { file: 'workshop.json', pick: d => [
+    ...d.wishes.map(w=>w.subject), ...(d.topics || []).map(t=>t.text),
+    ...(d.story?.plans || []).map(p=>p.subject),
+    ...(d.story?.snapshots || []).flatMap(t=>[t.saying,t.growth,t.traits,t.style])
+  ] }
 ];
 
 function suspiciousLines(obj) {

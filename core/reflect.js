@@ -25,10 +25,11 @@ async function completeSummary(brain, content, canContinue) {
 }
 
 // 要检查引用所在的原句，否则截取“我没答应”里的“答应”也会通过。
-function uncertain(content,quote) {
+function uncertain(content,quote,drawing) {
   const start=content.indexOf(quote);
   if(start!==content.lastIndexOf(quote)) return true;
   const before=content.slice(0,start).split(/[。！？!?；;\n]/u).at(-1);
+  if(drawing && (!/画/.test(quote) || require('./proactive').drawingDeferred(content.slice(start),before))) return true;
   const after=content.slice(start+quote.length).match(/^[^。！？!?；;\n]*[？?]?/u)[0];
   const sentence=(before+quote+after)
     .replace(/(?:没问题|不会忘(?:记|了)?)(?=[，,。！!？?\s]|$)/gu,'')
@@ -40,7 +41,7 @@ function uncertain(content,quote) {
 // 关闭过的约定不能凭旧摘要复活。再次约定时要能定位到关闭之后的新原话。
 function reflectedPromises(store,items,rows,now) {
   const {subjectKey}=require('./image');
-  const {drawingSubject,drawingDeferred}=require('./proactive');
+  const {drawingSubject}=require('./proactive');
   const stops=Array.isArray(store.emotion.drawingStops)?store.emotion.drawingStops:[];
   return items.flatMap(item=>{
     if(typeof item?.text!=='string' || !['child','user'].includes(item.by)) return [];
@@ -56,9 +57,8 @@ function reflectedPromises(store,items,rows,now) {
       typeof m.content==='string' && !m.fileOrigin && !m.image && !Number.isInteger(m.textLength) && !m.content.includes('附件《') &&
       m.content.includes(quote) && Date.parse(m.time)<=+now) : [];
     const source=matches.length===1?matches[0]:null;
-    if(!source || uncertain(source.content,quote) ||
+    if(!source || uncertain(source.content,quote,role==='assistant' && /画/.test(text)) ||
        /^(?:[。！!，,；;\s]*(?:不过|但是|但|我|后来|现在|又|已经|决定|还是)*)?(?:算了|反悔|不做了|改主意了)/u.test(source.content.slice(source.content.indexOf(quote)+quote.length)) ||
-       (key && (!/画/.test(quote) || drawingDeferred(source.content.slice(source.content.indexOf(quote))))) ||
        !/答应|约好|说好|我会|我一定|保证|承诺/.test(quote) ||
        !(key?subjectKey(quote).includes(key):quote.includes(text))) return [];
     if(stop || closed.length) {

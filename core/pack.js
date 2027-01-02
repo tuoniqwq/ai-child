@@ -369,7 +369,8 @@ function preparePack(store, obj) {
     let diaryCopies=0;
     const writes = new Map(checked.files.map(n => [n, obj.files[n]]));
     if(writes.has(WORKSHOP_FILE)) {
-      const home=readPackEntry(obj,WORKSHOP_FILE);
+      // 只改写待落盘副本，保留预览和校验共用的原始解码结果。
+      const home=structuredClone(readPackEntry(obj,WORKSHOP_FILE));
       if(home.topics?.some(t=>t.thread)) {
         for(const t of home.topics) if(t.thread) t.proactive=false;
         writes.set(WORKSHOP_FILE,JSON.stringify(home));
@@ -377,7 +378,15 @@ function preparePack(store, obj) {
       if(home.story) {
         home.story.semantic=false;
         delete home.story.revisit;
-        if(home.story.book) home.story.book.uid=require('node:crypto').randomUUID();
+        const book=home.story.book;
+        if(book) {
+          // 隔离本机独立书签，同时保留随这本书迁移的压花。
+          const old=book.uid;
+          book.uid=require('node:crypto').randomUUID();
+          for(const {mark} of home.garden?.flowers || []) {
+            if(old && mark?.uid===old && book.pages[mark.page]) mark.uid=book.uid;
+          }
+        }
         const ids=new Set();
         for(const p of home.story.plans) if(['research','draw'].includes(p.stage)) {p.paused=true;ids.add(p.id);}
         for(const w of home.wishes) if(ids.has(w.id)) w.pausedUntil=8640000000000000;

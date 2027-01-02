@@ -76,6 +76,12 @@ function cancelsDrawing(text) {
   return stopDrawing.test(s) || /(?:先|暂时)?不画了|(?:画图|绘图)(?:任务)?(?:先)?(?:取消|暂停|停止)/.test(s) ||
     withdrawnAtEnd(s) || /[，,。；;！!]\s*(?:先|暂时)?(?:别|不要|不用)(?:再)?生成[了吧啦。！!]*$/u.test(withoutThanks(s));
 }
+// 私人画和草稿既不能当作待分享的心愿，也不能由旧约定重新带入主动聊天。
+function privateDrawing(text) {
+  return /留给(?:我)?自己|(?:只|就)(?:想)?(?:给|画给|让)?(?:我)?自己(?:看|欣赏)|(?<!你)自己留着/u.test(text) ||
+    /(?:先|只)(?:当|做|留作|存为|存成)(?:个|一张)?草稿/u.test(text) ||
+    /(?:别|不(?:想|打算|准备|要|愿意)?)(?:公开|分享|给(?:你|别人|其他人)看|发(?:出来|出去|给你|到聊天|[了啦吧。！？！，,；;]|$))/u.test(text);
+}
 function subjectKey(text) {
   return String(text || '').trim().toLowerCase().replace(/\s+/gu, '').replace(/^(?:[这那]一?|一)[只张幅朵个条棵](?=.)/u, '').replace(/[。！!\s]+$/u, '');
 }
@@ -369,7 +375,7 @@ function attachImage(messages, dataUrl) {
 }
 
 module.exports = {
-  DEFAULT_IMAGE_CFG, EDITABLE_PIXEL_SIZES, DRAW_SIZES, IMAGE_MAX_BYTES, cfgOf,
+  DEFAULT_IMAGE_CFG, EDITABLE_PIXEL_SIZES, DRAW_SIZES, IMAGE_MAX_BYTES, cfgOf, privateDrawing,
   subjectKey, drawingStopped, isPrivateSketch, queuedDrawingReady, mayScheduleDrawing, formatRetry, drawingInquiry, looksLikeDrawAsk, cancelsDrawing, simpleDrawCancellation, drawSubject, recentArtwork, originalArtwork, artworkMemoryReply, generatedImagePath, artworkQuestion, buildGenBody, extractImage,
   decodeDataUrl, extForMime, toDataUrl, saveImage, isInsideDir, attachImage,
   IMAGE_DIR_NAME, relFor, storedImageRoot

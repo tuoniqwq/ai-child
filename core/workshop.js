@@ -95,12 +95,12 @@ function validDrawing(rel) {
   return typeof rel === 'string' && rel.startsWith('图片/') && generatedImagePath(rel);
 }
 
-function candidateWishes(messages) {
+function candidateWishes(store) {
   const candidates = [];
-  for (const turn of backgroundRows(messages,160,new Date()).reverse()) {
+  for (const turn of backgroundRows(store.history.messages,160,new Date()).reverse()) {
     if (turn?.role !== 'assistant' || turn.image || turn.drawingCancelledAt || !Number.isFinite(Date.parse(turn.time))) continue;
     const subject = drawingSubject(turn.content);
-    if (subject) candidates.push({
+    if (subject && !released(store,subject,turn.time)) candidates.push({
       id:turn.archiveId || digest(turn), subject, quote:String(turn.content).slice(0,180), time:turn.time
     });
   }
@@ -337,13 +337,12 @@ class Workshop {
       awaitingDelivery:w.status!=='finished' && plans.drawingStatus(this.store,w.subject,w.time,w.id,now,w.resumedAt || w.time)==='已画好，待分享'
     }));
     return { wishes,
-      suggestions:candidateWishes(this.store.history.messages).filter(w => !pinned.has(w.id) && visible(w) &&
-        !released(this.store,w.subject,w.time)).slice(0,limit).map(withPause) };
+      suggestions:candidateWishes(this.store).filter(w => !pinned.has(w.id) && visible(w)).slice(0,limit).map(withPause) };
   }
 
   pin(id) {
     if (this.state.wishes.some(w => w.id === id)) return this.getWishes();
-    const source = candidateWishes(this.store.history.messages).find(item => item.id === id);
+    const source = candidateWishes(this.store).find(item => item.id === id);
     if (!source || drawingStopped(this.store, source.subject, source.time, new Date(), false)) throw new Error('这条想法已离开近期聊天，请刷新想法列表');
     const alreadyDrawn = this.deliveryRows().findLast(m =>
       m?.role === 'assistant' && !m.fileOrigin && validDrawing(m.image) && Date.parse(m.time) >= Date.parse(source.time) &&

@@ -232,7 +232,13 @@ function backupSchedule(store,run,notify,log=console.log) {
         return;
       }
       failures=0;
-      if(mirror!==mirrorRoot(store)) return;
+      const current=mirrorRoot(store);
+      if(mirror!==current) {
+        // 旧任务没有写入刚启用的另存位置，下次定时检查再补一份。
+        if(current) last=null;
+        warnedMirror='';
+        return;
+      }
       if(!mirror || result.mirrored) { warnedMirror=''; return; }
       if(warnedMirror!==mirror) notify('本机备份已完成，第二份备份失败，请检查另存目录。');
       warnedMirror=mirror;

@@ -29,11 +29,21 @@ async function originalQuote(store,v) {
   return !store.locked && store.memory.facts[v.index]===fact ? result:'';
 }
 function facts(store) {
-  const recent=new Map(store.history.messages.map(m=>[m.time,m]));
+  // 导入或连续收发时可能共用时间戳。只在同一组里按原文摘要核对。
+  const recent=new Map();
+  for(const m of store.history.messages) {
+    if(m.role!=='user') continue;
+    if(!recent.has(m.time)) recent.set(m.time,[]);
+    recent.get(m.time).push(m);
+  }
   return store.memory.facts.flatMap((f,index)=>{
     if(f.source==='self-name') return [];
-    const proof=f.evidence, m=proof && recent.get(proof.at);
-    const excerpt=quote(m,proof);
+    const proof=f.evidence;
+    let excerpt='';
+    for(const m of recent.get(proof?.at) || []) {
+      excerpt=quote(m,proof);
+      if(excerpt) break;
+    }
     return [{index,text:f.content,time:f.time,source:f.source,at:proof?.at,excerpt,correctedAt:f.correctedAt}];
   }).reverse();
 }
@@ -61,7 +71,7 @@ function correct(store,v) {
 
 // 仅临时续聊遵守这个窗口。旧便签继续使用原有的单次授权。
 function topicOpen(t,now=new Date()) {
-  if(!t.proactive || t.done || t.offered) return false;
+  if(!t.proactive || t.done || t.offered || Date.parse(t.created)>+now) return false;
   if(!t.thread) return true;
   if(t.passed) return false;
   const created=new Date(t.created);

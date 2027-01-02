@@ -249,9 +249,13 @@ function tick(home,now=new Date()) {
   if(s.goal?.kind==='interest' && enabled(store,'interest') && clean(thought?.text))
     next.goal=goals.advance(s,'interest',new Date(thought.time),now).goal;
   if(s.goal?.kind==='drawing' && !s.goal.paused && s.goal.days.length<s.goal.target && s.goal.days.at(-1)!==day) {
-    const drawing=store.history.messages.findLast((m,i,rows)=>m.role==='assistant' && Date.parse(m.time)<=+now &&
-      generatedImagePath(m.image) && !m.localOnly && !fromFile(m,rows[i-1]));
-    if(drawing) next.goal=goals.advance(s,'drawing',new Date(drawing.time),now).goal;
+    // 恢复存档后的追加顺序不一定是分享顺序。只补记最近的一次实际分享。
+    const latest=store.history.messages.reduce((last,m,i,rows)=>{
+      if(m.role!=='assistant' || !generatedImagePath(m.image) || m.localOnly || fromFile(m,rows[i-1])) return last;
+      const time=Date.parse(m.time);
+      return time<=+now && time>last?time:last;
+    },-Infinity);
+    if(Number.isFinite(latest)) next.goal=goals.advance(s,'drawing',new Date(latest),now).goal;
   }
   const pages=s.journal?.pages || [];
   if(enabled(store,'interest') && !s.journal?.paused && pages.length<3 && !pages.some(p=>p.day===day) &&

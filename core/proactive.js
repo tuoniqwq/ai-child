@@ -5,7 +5,7 @@ const {withoutThanks}=require('./dialogue');
 const {reminisce}=require('./life-links');
 const {canUse}=require('./comfort');
 const agency=require('./agency');
-const { subjectKey, drawingStopped, queuedDrawingReady, mayScheduleDrawing, generatedImagePath } = require('./image');
+const { subjectKey, privateDrawing, drawingStopped, queuedDrawingReady, mayScheduleDrawing, generatedImagePath } = require('./image');
 const { decision, silentReply } = require('./model-decision');
 const { buildProactivePrompt, collectCues } = require('./prompt');
 const { inQuietHours, proactiveInterval } = require('./util');
@@ -95,14 +95,8 @@ const awaitsConsent=/[，,。！!；;]\s*(?:等你(?:同意|允许|确认|点头
 function acceptedDrawing(text) {
   return drawingSubject(String(text || '').replace(awaitsConsent,''));
 }
-// 闲聊中的私人画和草稿不作为待分享的心愿，也不能被一句“画吧”改成公开作画。
-function privateDrawing(text) {
-  return /留给(?:我)?自己|(?:只|就)(?:想)?(?:给|画给|让)?(?:我)?自己(?:看|欣赏)|(?<!你)自己留着/u.test(text) ||
-    /(?:先|只)(?:当|做|留作|存为|存成)(?:个|一张)?草稿/u.test(text) ||
-    /(?:别|不(?:想|打算|准备|要|愿意)?)(?:公开|分享|给(?:你|别人|其他人)看|发(?:出来|出去|给你|到聊天|[了啦吧。！？！，,；;]|$))/u.test(text);
-}
-function drawingDeferred(tail) {
-  if(privateDrawing(tail)) return true;
+function drawingDeferred(tail,lead='') {
+  if(privateDrawing(lead) || privateDrawing(tail)) return true;
   const decision=tail.replace(/(?:先)?不(?:想)?画(?:背景|底色|边框|阴影)/gu,'');
   if(/先(?:放一放|搁着|搁置)|等我有空了?再说|不(?:想|再|打算|准备)?动笔|(?:等我?|等到|等有空|改天|晚点|以后)[^。！？!?；;\n]{0,24}再(?:开始)?(?:画|动笔)/u.test(decision)) return true;
   if(awaitsConsent.test(decision) || /算了|反悔|不(?:想|再|打算|准备)?画|没答应|取消画|改天再画|先不急|等你(?:说|同意|答应|确认|允许|点头)|你(?:同意|愿意|答应|允许|觉得).{0,12}[？?吗呢]|好不好|行不行|可以吗|怎么样[？?]/u.test(decision)) return true;
@@ -121,13 +115,11 @@ function drawingSubject(text, promise = false) {
     const wish = line.match(/^(?:(?:下次|等会儿?|回头|待会儿?|这次|接下来)\s*)?(?:我(?:还|也|突然|有点|一直|刚好|好)?(?:想要?|打算|准备|要|会|答应|决定|来)|(?:想要?|打算|准备))\s*(?:(?:给|为|帮)(?:你|您|他|她|养育者|主人))?画(.+)$/u);
     const named = wish || (promise && line.match(/^(?:答应)?(?:(?:给|为|帮)(?:你|您|他|她|养育者|主人))?画(.+)$/u));
     if (!named) continue;
-    if(!promise) {
-      // 同句前面的条件和后面的征询、撤回都要看。后面另起一句作出的新选择仍然有效。
-      const lead=full.slice(0,start).split(/[。！？!?；;\n]/u).at(-1);
-      const tail=full.slice(start);
-      if(/如果|要是|假如|也许|或许|可能|有空的话|等(?:我|你)?有空/u.test(lead) ||
-         privateDrawing(lead) || drawingDeferred(tail)) continue;
-    }
+    // 旧约定也可能带有私藏说明。另起一句的新选择仍然有效。
+    const lead=full.slice(0,start).split(/[。！？!?；;\n]/u).at(-1);
+    const tail=full.slice(start);
+    if(promise ? privateDrawing(lead) || privateDrawing(tail) :
+       /如果|要是|假如|也许|或许|可能|有空的话|等(?:我|你)?有空/u.test(lead) || drawingDeferred(tail,lead)) continue;
     const subject = named[1].replace(/^(?:一?[张幅只个条朵棵]|一下)/u, '')
       .replace(/(?:给你看|送给你|给你|给他看)?[啦吧呀呢啊哦～~]*$/u, '').trim().slice(0, 100);
     if (subject && !/^(?:画|图|一?幅画|一?张图|些什么|什么|了|过|完|好)/u.test(subject)) return subject;
@@ -177,11 +169,13 @@ function pendingDrawing(store, now, includePaused = false, wantedKey) {
   const history = backgroundRows(store.history.messages,100,now);
   const completed = new Map(), legacy = [], commitments = new Map();
   for (const [index, m] of history.entries()) {
-    if (m?.role !== 'assistant' || !m.image) continue;
+    if (m?.role !== 'assistant' || m.fileOrigin || !m.image) continue;
     const key = subjectKey(m.drawingSubject);
+    // 旧版有带明确画题、没有“画-”前缀的作品。共创图不抵扣独立作画的愿望。
+    if (!generatedImagePath(m.image) && !(key && /^图片[\\/](?!共创-)[^\\/:]+\.(?:png|jpe?g|webp|gif)$/i.test(m.image))) continue;
     const time = Date.parse(m.time);
-    if (key) completed.set(key, {index, time:Math.max(completed.get(key)?.time ?? -Infinity, time || 0)});
-    else legacy.push({index, time, text:String(m.content || '')});
+    if (!key) legacy.push({index, time, text:String(m.content || '')});
+    else if (!(completed.get(key)?.time > time)) completed.set(key,{index,time});
   }
   const promises = store.promises?.items || [];
   const due = new Set(store.duePromises?.(now) || []);
@@ -205,8 +199,11 @@ function pendingDrawing(store, now, includePaused = false, wantedKey) {
     if (!subject || (includePaused ? drawingStopped(store,subject,m.time,now,false) : !mayScheduleDrawing(store,subject,m.time,now))) continue;
     const key = subjectKey(subject);
     if (wantedKey && key !== wantedKey) continue;
-    if (completed.get(key)?.index > i || legacy.some(pic => pic.index > i && pic.text.includes(subject))) continue;
-    if (commitments.get(key) >= (Date.parse(m.time) || 0)) continue;
+    // 恢复或调钟后，发图可能排在想法前。同一时刻或旧记录缺时间才按原顺序。
+    const time=Date.parse(m.time);
+    const after=pic=>pic && (pic.time-time || pic.index-i)>0;
+    if (after(completed.get(key)) || legacy.some(pic => after(pic) && pic.text.includes(subject))) continue;
+    if (commitments.get(key) >= (time || 0)) continue;
     return { subject, time:m.time };
   }
   return null;
@@ -465,10 +462,11 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
       const { recent, keyOf, priorTries, cues, sources, generate } = proactiveChoices(store, hooks, now);
       const drawing=sources.includes(hooks.tryDrawCue);
       const pending=scheduledDrawing(store,hooks,sources,generate,now);
-      const wantsQuiet=next==='skip' || sulkPlan(store,now,next);
+      const privateArt=next==='sketch' || next==='draft';
+      const wantsQuiet=privateArt || next==='skip' || sulkPlan(store,now,next);
       // 暂停或被占用的旧图由绘画轮次重试，不能一直抢走下一次说话机会。
       if(pending?.promise) next='draw';
-      else if(next==='sketch' || next==='draft') {
+      else if(privateArt) {
         // 画给自己时，就算没有画成也不改为发送一条闲聊。
         recordAttempt(store,now,null,priorTries);
         if(!drawing || !generate) return '这次留给自己';
@@ -487,7 +485,7 @@ function startProactive(store, brain, deliver, log = console.log, hooks = {}) {
         wish = choice.wish;
         if (selected) {
           try { source = await selected(now, wish?.subject || '',wish?.time,!!wish?.promise); }
-          catch { log('[冒泡] 本轮工具不可用，继续尝试文字聊天'); }
+          catch { log('[冒泡] 本轮工具不可用'); }
         }
         const blockedAfterTool = unavailable();
         if (blockedAfterTool) return blockedAfterTool;

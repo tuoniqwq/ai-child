@@ -555,7 +555,10 @@ function collectCues(store, now = new Date()) {
 
   // 1) 它答应过、现在该提的事
   if (typeof store.duePromises === 'function') {
-    for (const p of store.duePromises(now)) push('promise', p.text, p);
+    for (const p of store.duePromises(now)) {
+      if(/画/.test(p.text) && require('./image').privateDrawing(p.text)) continue;
+      push('promise', p.text, p);
+    }
     for (const p of store.duePromises(now, 'user')) push('userPromise', p.text, p);
   }
   // 2) 往年的今天
