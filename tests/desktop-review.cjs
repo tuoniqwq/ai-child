@@ -754,7 +754,7 @@ server.listen(0,'127.0.0.1',async()=>{try {
     await click('#pixel-wave');
     await wait(()=>js("$('room-sprite').dataset.pose==='wave'"));
     await js("(()=>{const c=$('room-scene'),r=c.getBoundingClientRect();c.dispatchEvent(new MouseEvent('click',{clientX:r.left+r.width*.8,clientY:r.top+r.height*.84}));return true})()");
-    await wait(()=>js("$('room-sprite').dataset.pose==='walk' || matchMedia('(prefers-reduced-motion: reduce)').matches"));
+    await wait(()=>js("$('room-sprite').dataset.pose==='walk' && $('room-walker').getAnimations().length>0"));
     await click('#pixel-expand');
     assert.ok(await js("$('room-home').classList.contains('expanded')"));
     await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));true");
@@ -1263,11 +1263,22 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.ok(await js("$('room-sprite').getContext('2d').getImageData(0,0,896,128).data.some(v=>v)"));
     assert.ok(await js("$('room-prop').classList.contains('hidden')"),'读书帧已有书页，不重复叠道具');
     assert.equal(read('workshop.json').room.coins,7);
-    // 模拟系统减少动态效果，先保持静止，只有明确点“走动”才播放。
+    // 减少动态效果时，手动散步只播一趟，不开启自动走动。
+    w.webContents.setBackgroundThrottling(false);
     w.webContents.debugger.attach('1.3');
     try {
       await w.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
       await wait(()=>js("matchMedia('(prefers-reduced-motion: reduce)').matches && $('room-sprite').classList.contains('still')"));
+      assert.equal(await js("$('room-motion').getAttribute('aria-pressed')"),'false');
+      await click('pixel-walk');
+      assert.equal(await js("$('room-sprite').dataset.pose"),'walk');
+      const frame=()=>js("[getComputedStyle($('room-sprite')).objectPosition,$('room-walker').getBoundingClientRect().left]");
+      const [pose,x]=await frame();
+      await wait(async()=>{
+        const [next,y]=await frame();
+        return next!==pose && Math.abs(x-y)>2;
+      });
+      await wait(()=>js("$('room-sprite').dataset.pose==='idle' && $('room-sprite').classList.contains('still') && !$('room-walker').getAnimations().length"));
       assert.equal(await js("$('room-motion').getAttribute('aria-pressed')"),'false');
       await click('room-motion');
       assert.ok(await js("$('room-prop').classList.contains('hidden')"));

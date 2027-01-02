@@ -211,15 +211,15 @@ function createHouseUI({control,show,changeRoom,tell,refresh,active,water}) {
     let pos=kit.route(items,dest,dest)[0]||[115,117];
     function at([x,y]){position(walker,x,y);position(prop,x,y);}
     at(pos);
-    // 系统要求减少动画时，只有亲手点了走动才允许路径和逐帧动画。
-    const canWalk=!paused && (moving || (!reduce.matches && (preview || walkPreference!==false)));
+    // 手动散步和点地板只走这一趟，不改变自动走动偏好。
+    const canWalk=!paused && (moving || preview?.pose==='walk' || (!reduce.matches && (preview || walkPreference!==false)));
     const still=moving?'idle':({sleep:'rest',rest:'rest',water:'water',book:'book',wave:'wave',show:'show'})[pose]||'idle';
     const hasProp=!moving && !(builtin && ['book','water'].includes(pose)) && drawRoomAction(prop,pose);
     function stance(direction=0){
+      sprite.classList.toggle('still',!canWalk || (reduce.matches && !moving && !direction));
       if(builtin)pixelChild.strip(sprite,direction?'walk':still,direction||1);
       prop.classList.toggle('hidden',!hasProp || !!direction);
     }
-    sprite.classList.toggle('still',!canWalk);
     stance();
     if(!canWalk)return;
     const reading=goal?.use==='read' && data.bookPage && !shared && !['yard','balcony'].includes(space);
