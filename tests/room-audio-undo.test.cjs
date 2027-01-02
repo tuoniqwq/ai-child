@@ -8,6 +8,43 @@ const web=require('../core/web');
 const {readAudio}=require('../core/web-audio');
 const {lastTurn,undoTurn}=require('../core/undo-turn');
 
+test('听音拒绝把工具标记、无音频标记当成听到的内容，正常听不清仍如实显示',async t=>{
+  const {s}=fixture(t);
+  const {hearClip}=require('../core/system-sound');
+  const samples=new Int16Array(128000);
+  let reply;
+  const listen=()=>hearClip(s,{isUsable:()=>true,chat:async()=>({reply})},samples,()=>true);
+  for(reply of ['<｜DSML｜ calls>\n<｜DSML｜ invoke name="tool">','<tool_call>{}</tool_call>','NO_AUDIO',' NO_AUDIO。']){
+    await assert.rejects(listen(),/音频输入/);
+  }
+  reply='有轻微杂音，没听清。';
+  assert.equal((await listen()).reply,reply);
+});
+
+test('像素画只选了已停用的服务时，能力说明不能说可以继续画',t=>{
+  const {s}=fixture(t);
+  s.settings.providers.push({...s.settings.providers[0],id:'art',disabled:true});
+  s.settings.routes.pixel=['art'];
+  s.settings.image={enabled:true,drawMode:'pixel',vision:true,autonomous:true,maxPerDay:2};
+  const status=()=>require('../core/capabilities').capabilityLines(s,clock,{question:true,text:'你会画图吗？'}).join('\n');
+  assert.match(status(),/像素画暂停中/);
+  assert.doesNotMatch(status(),/主动画图今日剩|共创看图已开/);
+  s.settings.providers[1].disabled=false;
+  assert.match(status(),/像素画256/);
+});
+
+test('家具用途在单问和本机房间判断中都能回答，现实物品不混进小屋',t=>{
+  const {s}=fixture(t);
+  const {localRoomAnswer}=require('../core/room');
+  s.workshopRoom={coins:13,items:[],house:{extra:[{id:'scope'}],places:{scope:{space:'store'}},decor:{}}};
+  assert.match(localRoomAnswer('望远镜有什么用？',s.workshopRoom),/收纳箱.*看天空/);
+  const r=require('../core/intent').propose(s,{action:'room'},'你小屋的望远镜能干嘛？','',clock);
+  assert.match(r.reply,/收纳箱.*看天空/);
+  assert.doesNotMatch(r.reply,/家具价格/);
+  assert.doesNotMatch(buildSystemPrompt(s,'我的沙发坏了，你觉得怎么修？',{now:clock,basic:true}),/软沙发|【小屋】/);
+  assert.equal(localRoomAnswer('你喜欢望远镜吗？',s.workshopRoom),'');
+});
+
 test('画图指定一家就不改投，暂停后不借用聊天服务，图片仍按单独的授权',t=>{
   const {s}=fixture(t);
   const {pixelProvider}=require('../core/recipients').createRecipients(s);
@@ -27,7 +64,7 @@ test('网页录音只跟随 audio 内的音源，每个新来源单独确认，�
   const calls=[],asked=[];
   const wav=require('../core/system-sound').waveform(new Int16Array(128000));
   const page='<script>"<audio src=/false>"</script><video><source src="/wrong"></video>'+
-    '<audio controls><source src="//cdn.example.org/talk.wav?a=1&amp;b=2"></audio>';
+    '<audio controls><source type="audio/ogg" src="/wrong.ogg"><source src="//cdn.example.org/talk.wav?a=1&amp;b=2"></audio>';
   t.mock.method(web,'fetchLimited',async (url,opts)=>{
     calls.push(url);
     assert.equal(opts.allowPrivate,undefined);
@@ -92,6 +129,16 @@ test('旧档只选紧随的回复，新版只有图片的发言不回填占位�
   s.addMessage('assistant','主动说话');
   assert.equal(lastTurn(s).text,'');
   assert.deepEqual(lastTurn(s).replies,[]);
+});
+
+test('升级前最后一句没有回复，升级后主动发来的消息不属于上一轮',t=>{
+  const {s}=fixture(t);
+  s.addMessage('user','先让我想想');
+  const spontaneous=s.addMessage('assistant','我在看星星',{independent:true});
+  const turn=lastTurn(s);
+  assert.deepEqual(turn.replies,[]);
+  undoTurn(s,turn);
+  assert.equal(s.history.messages.at(-1),spontaneous);
 });
 
 test('撤回恢复输入、计数和历史，保留主动消息、提醒及附件隐私',async t=>{

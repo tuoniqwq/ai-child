@@ -186,7 +186,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
 
   async function makePixelDrawing(subject, vision, maxAttempts = 2, onAttempt, reference, stillWanted=()=>true, privateDraft=false, illustrationProvider='') {
     const provider = reference ? store.getProvider(store.settings.active) : pixelProvider(vision);
-    if (!provider) throw new Error('像素画没画成：请先配置可用的对话服务商。');
+    if (!provider) throw new Error('像素画没画成：请在「设置 → 图片」检查像素画服务商是否已启用并配置完整。');
     if(illustrationProvider && provider.id!==illustrationProvider) throw Error('插图接收方已变化');
     const opts = { task:'pixel',providerId:provider.id,illustration:!!illustrationProvider, onlyPreferred:!!(reference || vision || illustrationProvider), beforeFallback:onAttempt,
       outputLimit:PIXEL_OUTPUT_LIMIT, model:vision?.target.model };
@@ -233,7 +233,7 @@ function createDrawing({ store, brain, workshop, artworks, recipients, notifyNot
     if (![x,y,width,height].every(Number.isInteger) || x < 0 || y < 0 || width < 3 || height < 3 ||
         x + width > size || y + height > size) throw new Error('请在画布上框出要添笔的位置');
     const provider = pixelProvider();
-    if (!provider) throw new Error('请先配置可用的对话服务商');
+    if (!provider) throw new Error('请在「设置 → 图片」检查像素画服务商是否已启用并配置完整。');
     const idea = typeof edit.idea === 'string' ? edit.idea.trim().slice(0,100) : '';
     const colors = Array.isArray(edit.colors) ? edit.colors.slice(0,4).filter(c => typeof c === 'string' && /^[a-f0-9]{6}$/i.test(c)) : [];
     const content = [

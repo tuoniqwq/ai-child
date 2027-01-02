@@ -10,7 +10,12 @@ function audioSource(html) {
     if(/^<\/?audio\b/i.test(tag))audio=tag[1]!=='/';
     if(!audio)continue;
     const attr=/\ssrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'<>]+))/i.exec(tag);
-    if(attr)return web.decodeEntities(attr[1]||attr[2]||attr[3]);
+    if(!attr)continue;
+    const src=web.decodeEntities(attr[1]||attr[2]||attr[3]).trim();
+    // 同一播放器经常先列 Ogg，再给兼容的 MP3。跳过明确不支持的格式，不试下载。
+    if(!src || /\stype\s*=\s*["']?audio\/(?:ogg|opus|flac|webm|mp4|aac)\b/i.test(tag) ||
+        /\.(?:ogg|oga|opus|flac|webm|m4a|aac|m3u8)(?:[?#]|$)/i.test(src))continue;
+    return src;
   }
 }
 

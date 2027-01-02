@@ -133,7 +133,7 @@
     const urls=text.match(/https?:\/\/[^\s，。；！？、<>“”]+/gi);
     if(urls?.length!==1)return false;
     const instruction=text.replace(urls[0],'').trim();
-    if(!/(?:听听|听一下|听一听|听下|听这个|听这段|听网页|听网站|听音频|听录音|听播客|(?:请|帮我|你来|你能不能|你能|可以|去|^)听[：:\s]*$)/.test(instruction) ||
+    if(!/(?:听听|听一下|听一听|听下|听(?:这|那)?(?:个|段|条|份)?(?:网页|网站|音频|录音|播客|语音)|听这个|听这段|(?:请|帮我|你来|你能不能|你能|可以|去|^)听[：:\s]*$)/.test(instruction) ||
        /不要听|不用听|别听|先不听|取消|别联网|不要联网|算了|不要发|别发/.test(instruction))return false;
     chatRequest=text;
     if(!webUrl.disabled)webUrl.value=urls[0].replace(/[.,;!?]+$/,'');

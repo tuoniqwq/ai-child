@@ -7,7 +7,7 @@ function lastTurn(store) {
   const user=rows[i];
   if(!user?.archiveId)return null;
   // 老版本没记回复归属，只在确认框中列出紧邻的一条，后续主动消息不动。
-  const replies=rows.slice(i+1).filter((m,index)=>m.role==='assistant' &&
+  const replies=rows.slice(i+1).filter((m,index)=>m.role==='assistant' && !m.independent &&
     (m.replyTo===user.archiveId || (!user.chatTurn && !m.replyTo && index===0)));
   const original=Number.isSafeInteger(user.textLength)?user.content.slice(0,user.textLength):user.content.split(/\n\n附件《/)[0];
   const text=user.noInputText || (!user.chatTurn && original==='（给你看一张图）')?'':original;

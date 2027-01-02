@@ -53,7 +53,9 @@ function capabilityParts(store,now,{question=false,text='',vision=false,proactiv
   const quiet=inQuietHours(s.quiet,now);
   const paused=key=>s.routes?.[key]?.length===0;
   const contact=!s.proactive ? '已关' : paused('proactive') || Date.parse(e.contactPausedUntil)>+now ? '暂停中' : quiet ? '勿扰中' : '已开';
-  const pixelPaused=image.enabled && image.drawMode==='pixel' && paused('pixel');
+  const pixelUnavailable=paused('pixel') || (!!s.routes?.pixel && typeof store.isUsableProvider==='function' &&
+    !require('./provider-routing').taskAvailable(store,'pixel'));
+  const pixelPaused=image.enabled && image.drawMode==='pixel' && pixelUnavailable;
   const draw=!image.enabled ? '画图已关' : pixelPaused ? '像素画暂停中' :
     image.drawMode==='pixel' ? '像素画'+image.pixelSize+'×'+image.pixelSize : '独立画图服务';
   const sight=paused('vision') ? '看图暂停中' : image.vision ? '看图已开' : vision ? '仅本次看图' : '看图已关';
@@ -110,7 +112,7 @@ function capabilityParts(store,now,{question=false,text='',vision=false,proactiv
   if (topics.includes('画作')) {
     lines.push('说“重发最近一幅画”可在聊天中查看旧画，只有实际出现图片才算发出。');
     lines.push('点开原画可选「就这张画提问」，看图可单次授权。一起画可选像素画和区域，点「轮到它」，另存修改版。');
-    if (image.enabled && image.vision && !paused('vision') && !paused('pixel') && comfort.canUse(store,'canvas')) lines.push('共创看图已开，可将整张画布交给看图服务。');
+    if (image.enabled && image.vision && !paused('vision') && !pixelUnavailable && comfort.canUse(store,'canvas')) lines.push('共创看图已开，可将整张画布交给看图服务。');
   }
   if (general || /相册|生活手记|画画进度|做了什么|心愿/.test(text)) lines.push('可问今天的小屋活动、完成事项、兴趣或某幅画的进度，也能说“打开成长相册”或“打开生活手记”。只在本机翻记录，不凭标题猜画面或日记内容。');
   if (relevant('声音')) {

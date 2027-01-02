@@ -1142,6 +1142,10 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.equal(calls.length,7);
     await js("$('btn-settings').click();document.querySelector('.provider-card[data-id=test] .p-del').click();true");
     assert.equal(await js("$('set-image-vision-model').value"),'');
+    assert.equal(await js("collectSettings().image.providerId"),'test');
+    assert.deepEqual(await js("collectSettings().routes.pixel"),[]);
+    // 用户主动改回自动选择后，看图切换接收方仍须确认。
+    await js("$('set-image-provider').value='';$('set-image-provider').dispatchEvent(new Event('change'));true");
     const asked=await js(`(()=>{
       const old=window.confirm;let prompt='';
       try{window.confirm=text=>{prompt=text;return false;};$('btn-save-settings').click();}
@@ -1162,8 +1166,14 @@ server.listen(0,'127.0.0.1',async()=>{try {
     assert.equal(await js("$('input').value"),'现在几点了？');
     assert.equal(await js("messagesEl.innerText.includes('现在几点了？')"),false);
     assert.equal(read('chat-history.json').messages.length,rowsBefore.length-2);
-    await js("$('btn-settings').click();(()=>{const inc=collectSettings();inc.web.enabled=true;return window.child.saveSettings(inc)})()");
+    await js("$('btn-settings').click();(()=>{const inc=collectSettings();inc.web.enabled=true;inc.routes.chat=['test'];return window.child.saveSettings(inc)})()");
     await js("$('btn-close-settings').click();true");
+    await js("$('input').value='';send('第一行\\n第二行',undefined,false,true)");
+    assert.equal(read('chat-history.json').messages.at(-2).content,'第一行\n第二行');
+    await js("$('btn-undo-chat').onclick()");
+    assert.equal(await js("$('listen-text').value"),'第一行\n第二行');
+    assert.equal(await js("$('listen-panel').classList.contains('hidden')"),false);
+    await js("$('listen-text').value='';setListening(false);true");
     let reads=0;
     const fetch=mod('web').fetchLimited;
     mod('web').fetchLimited=async url=>{
@@ -1175,6 +1185,9 @@ server.listen(0,'127.0.0.1',async()=>{try {
     try {
       await js("$('input').value='听听这个 https://example.org/test.wav';send()");
       assert.equal(await js("$('web-sound-url').value"),'https://example.org/test.wav');
+      assert.equal(await js("window.offerWebSound('帮我听这条录音 https://example.org/test.wav')"),true);
+      assert.equal(await js("window.offerWebSound('https://example.org/test.wav')"),false);
+      assert.equal(await js("window.offerWebSound('听听这个 https://example.org/test.wav 算了别听')"),false);
       assert.equal(reads,0);
       await js("$('web-sound-read').onclick()");
       assert.equal(reads,1);
@@ -1192,6 +1205,9 @@ server.listen(0,'127.0.0.1',async()=>{try {
       assert.equal(lastRequest.messages[0].content[1].type,'input_audio');
       assert.doesNotMatch(JSON.stringify(lastRequest),/example\.org|纸船/);
     } finally {mod('web').fetchLimited=fetch;}
+    await js("$('sound-close').click();$('btn-settings').click();$('set-image-provider').value='other';document.querySelector('.provider-card[data-id=other] .p-del').click();true");
+    assert.equal(await js("$('set-image-provider').value"),'other');
+    assert.match(await js("$('set-image-provider').selectedOptions[0].textContent"),/已移除/);
     report.priority=true;server.close();return finish();
   }
   if (auditMode==='review-110') {

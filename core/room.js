@@ -138,10 +138,12 @@ function describeRoom(room, includeLayout = true) {
 }
 
 const itemNames = kit.catalog.map(item => item.name).join('|');
+const nicknames={sofa:'沙发',stool:'凳子',desk:'书桌',bed:'床',scope:'天文镜',tank:'鱼缸',chess:'棋桌',feeder:'鸟食台',train:'小火车',bear:'小熊'};
+const personalFurniture=new RegExp('(?:我家(?:里|的)?|我这边的?|我的|现实中的?)(?:那|这)?(?:个|张|把|盏|台|套)?(?:家具|'+itemNames+'|'+Object.values(nicknames).join('|')+')');
 const roomNouns = '(?:房间|小屋|家具|桌|椅|床|地毯|灯|盆栽|' + itemNames + ')';
 const priceQuestion = new RegExp(roomNouns + '.{0,12}(?:多少|价格|买|挑|选|划算|够)|(?:买|挑|选|价格).{0,12}' + roomNouns);
 function realRoom(text) {
-  return /(?:我(?:家|的|家的)|现实(?:中|里的)?|现实世界的)(?:小屋|房间)|(?:小屋|房间).{0,12}(?:漏水|装修施工|怎么修|维修)/.test(text);
+  return personalFurniture.test(text) || /(?:我(?:家|的|家的)|现实(?:中|里的)?|现实世界的)(?:小屋|房间)|(?:小屋|房间).{0,12}(?:漏水|装修施工|怎么修|维修)/.test(text);
 }
 function asksFurniturePrice(text) {
   return !realRoom(text) && priceQuestion.test(text || '');
@@ -182,7 +184,6 @@ function notebookLocation(room) {
   return '绿皮笔记本《'+notebook.title+'》在'+place+'上。';
 }
 
-const nicknames={sofa:'沙发',stool:'凳子',desk:'书桌',bed:'床',scope:'天文镜',tank:'鱼缸',chess:'棋桌',feeder:'鸟食台',train:'小火车',bear:'小熊'};
 function furnitureHint(room,text='') {
   if(realRoom(text) || /我家|我这边|现实中|我的(?:房间|家具)/.test(text))return '';
   const general=/家具/.test(text) || (isRoomTopic(text) && /摆|布置|能玩|能用|互动|都有|有什么|有哪些|收纳/.test(text));
@@ -219,13 +220,22 @@ function localRoomAnswer(text, room, plant) {
   if (/^(?:你|你现在|你的小屋|你的房间|小屋|房间)(?:里|里头)?(?:现在|还)?(?:有|剩|还有|剩下)?多少(?:房间)?零钱$/.test(query)) {
     return room ? '我现在有 ' + room.coins + ' 零钱。' : roomLayout(room);
   }
-  const named = query.replace(/^(?:你的小屋里|你的房间里|小屋里|房间里|你的)/, '');
+  const named = query.replace(/^(?:(?:你的?)?(?:小屋|房间)(?:里面|里)?的?|你的)/, '');
   const book=named.match(/^(?:那本|这本)?(.+?)(?:放|摆)?在(?:哪|哪里|哪儿|什么位置)$/)?.[1];
   if (book && [notebook.title,'《'+notebook.title+'》','绿皮笔记本','旧笔记本','小屋纪念册'].includes(book))
     return notebookLocation(room);
   for (const item of kit.catalog) {
-    if (!named.startsWith(item.name)) continue;
-    const rest = named.slice(item.name.length);
+    const match=[item.name,nicknames[item.id]].find(name=>name && named.startsWith(name));
+    if (!match) continue;
+    const rest = named.slice(match.length);
+    if (/^(?:有什么用(?:处)?|用来做什么|能做什么|能干嘛|能干什么|怎么玩|怎么用|怎么互动)$/.test(rest)) {
+      const placed=kit.layout(room).find(p=>p.id===item.id);
+      const action='点开'+item.name+'可以选「'+kit.labels[item.use]+'」。';
+      if(!placed)return '我还没添'+item.name+'，要 '+item.price+' 房间零钱。摆好后，'+action;
+      if(placed.space!=='store')return action;
+      const pending=room.house.gifts?.some(g=>g.id===item.id && g.state==='pending');
+      return item.name+'还在收纳箱，'+(pending?'礼物还没拆。':'要先摆出来。')+action;
+    }
     if (/^(?:放|摆)?在(?:哪|哪里|哪儿|什么位置)$/.test(rest)) {
       const owned = kit.owned(room).find(entry => entry.id === item.id);
       if(owned && room.house?.places[item.id]) return item.name+'在'+kit.location(room.house.places[item.id])+'。';

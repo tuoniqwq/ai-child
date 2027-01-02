@@ -676,7 +676,14 @@ function fillProviderOptions(sel, want, emptyLabel) {
     o.textContent = p.name;
     sel.appendChild(o);
   }
-  sel.value = want && providers.some(p => p.id === want) ? want : '';
+  // 空值表示自动选第一家。删除曾指定的大图服务商不能悄悄扩大接收范围。
+  if(want && sel.id==='set-image-provider' && !providers.some(p=>p.id===want)){
+    const removed=new Option('原服务商已移除，请重新选择',want);
+    removed.disabled=true;
+    sel.add(removed);
+  }
+  sel.value=want || '';
+  if(sel.selectedIndex<0)sel.value='';
 }
 
 function visionRecipient(list, cfg) {
@@ -1483,11 +1490,12 @@ async function send(textOverride, previousTurn, draw = false, listening = false)
 $('btn-undo-chat').onclick=async()=>{
   const btn=$('btn-undo-chat');
   if(!historyReady || sendBtn.disabled || readingImage || readingAttachment)return;
-  if(inputEl.value || pendingFile || pendingImage || pendingArtworkRef || lastFailedTurn) {
+  const listen=$('listen-text');
+  if(inputEl.value || listen.value || pendingFile || pendingImage || pendingArtworkRef || lastFailedTurn) {
     addBubble('note','请先处理输入框中的草稿、附件或失败的消息，再撤销上一轮。');
     return;
   }
-  btn.disabled=sendBtn.disabled=inputEl.readOnly=true;
+  btn.disabled=sendBtn.disabled=inputEl.readOnly=listen.readOnly=true;
   try {
     const result=await window.child.undoChat();
     if(!result)return;
@@ -1497,15 +1505,22 @@ $('btn-undo-chat').onclick=async()=>{
         el.remove();
       }
     }
-    inputEl.value=result.text;
-    inputEl.dispatchEvent(new Event('input'));
+    // 单行 input 会静默删掉换行，整段讲述应回到倾听框。
+    const multiline=/[\r\n]/.test(result.text);
+    const target=multiline?listen:inputEl;
+    target.value=result.text;
+    target.dispatchEvent(new Event('input'));
+    if(multiline===$('listen-panel').classList.contains('hidden'))setListening(multiline);
     $('turn-detail').replaceChildren();
     $('prompt-size').textContent='本轮说明';
     $('prompt-size').title='最近一轮已撤销';
     delete $('prompt-size').dataset.compact;
     addBubble('note','已撤销最近一轮聊天。');
   } catch(err) {addBubble('note',err.message.split('Error: ').at(-1));}
-  finally {btn.disabled=sendBtn.disabled=inputEl.readOnly=false;inputEl.focus();}
+  finally {
+    btn.disabled=sendBtn.disabled=inputEl.readOnly=listen.readOnly=false;
+    ($('listen-panel').classList.contains('hidden')?inputEl:listen).focus();
+  }
 };
 // 直接挂 send 会把 click 事件当成要发的内容。
 $('btn-draw').addEventListener('click', () => {
@@ -1889,8 +1904,11 @@ $('btn-save-settings').addEventListener('click', async () => {
     const oldVision=settings.image?.resolvedVisionId;
     const address=list=>list.find(p=>p.id===nextVision)?.baseUrl?.trim();
     if(s.routes.vision?.length!==0 && s.image.vision && settings.image?.vision && oldVision &&
-        nextVision && (nextVision!==oldVision || address(providers)!==address(settings.providers)) &&
-        !confirm('看图服务将改为「'+visionRecipient(providers,s.image)+'」。已开启的画后检查和共创看图也会使用它，确认保存？')) return;
+        nextVision && (nextVision!==oldVision || address(providers)!==address(settings.providers))) {
+      const name=visionRecipient(providers,s.image);
+      if(!confirm(name==='服务商不可用'?'看图服务商不可用。重新选择前，看图、画后检查和共创看图都将暂停。确认保存？':
+        '看图服务将改为「'+name+'」。已开启的画后检查和共创看图也会使用它，确认保存？'))return;
+    }
     r = await window.child.saveSettings(s);
   } catch (e) {
     addBubble('note', '设置没保存上——' + friendlyError(e));

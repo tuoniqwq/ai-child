@@ -6,7 +6,7 @@ const {localOnlyRequest,declinesReading} = require('./fileaccess');
 const {deniesWeb} = require('./web');
 const {declinesNewReminder}=require('./reminder-time');
 const {orderFor}=require('./provider-routing');
-const {describeRoom,roomViewFacts,furniturePrices,SLOTS} = require('./room');
+const {describeRoom,roomViewFacts,furniturePrices,localRoomAnswer,SLOTS} = require('./room');
 const kit=require('./house');
 const fileContext = require('./file-context');
 
@@ -130,7 +130,8 @@ function propose(store,p,source,route,now=new Date()) {
   switch(action) {
     case 'clock': return {reply:'现在是本地时间 '+localDateKey(now)+' '+localClockReading(now)+'。'};
     case 'elapsed': return {reply:localClockAnswer('我们多久没聊天',now,store.emotion.lastInteraction)};
-    case 'room': return {reply:describeRoom(store.workshopRoom,false)+roomViewFacts(store.workshopRoom,now,store.workshopPlant,true).join('')+
+    case 'room': return {reply:localRoomAnswer(source,store.workshopRoom,store.workshopPlant) ||
+      describeRoom(store.workshopRoom,false)+roomViewFacts(store.workshopRoom,now,store.workshopPlant,true).join('')+
       require('./garden').hint(store,now,false,true)+' 家具价格：'+furniturePrices()+'。'};
     case 'todos': case 'promises': {
       const items=(action==='todos'?todos:promises).filter(open);

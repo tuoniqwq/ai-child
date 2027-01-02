@@ -800,7 +800,7 @@ function registerChatIPC(sendMessageFlow, publicSettings) {
       const original=store.settings,active=original.active;
       const { reply,provider } = await brain.talk(`[系统事件：养育者刚刚给你取名叫「${trimmed}」。用你自己的方式回应这件事，一两句话]`);
       if(version!==renameVersion || store.locked) return {ok:false};
-      store.addMessage('assistant', reply);
+      store.addMessage('assistant', reply,{independent:true});
       broadcastExpression(reply,{providerId:provider,canContinue:()=>!store.locked && store.settings===original && store.settings.active===active});
       reaction = reply;
     } catch (e) {
@@ -1329,7 +1329,8 @@ app.whenReady().then(() => {
 
   proactiveLoop = startProactive(store, brain, (msg, cue, providerId) => {
     const drawn = cue?.drawn;
-    const item = store.addMessage('assistant', msg, drawn ? { image: drawn.rel, drawingSubject: drawn.subject } : cue?.type === 'file' ? {fileOrigin:fileContext.origin(cue.route)} : undefined);
+    const meta=drawn ? {image:drawn.rel,drawingSubject:drawn.subject} : cue?.type==='file' ? {fileOrigin:fileContext.origin(cue.route)} : {};
+    const item=store.addMessage('assistant',msg,{...meta,independent:true});
     if (drawn) drawing.recordWishDrawing(drawn.subject, drawn.rel, drawn.wishId);
     if (drawn && store.emotion.undeliveredDrawing?.rel === drawn.rel) {
       const paused=store.emotion.pausedDrawings;

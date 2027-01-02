@@ -898,6 +898,7 @@ class MemoryStore {
     }
     const item = { role, content, time: new Date().toISOString(), archiveId: randomUUID() };
     if (meta?.localOnly===true) item.localOnly=true;
+    if (role==='assistant' && meta?.independent) item.independent=true;
     if (role === 'assistant' && meta?.fileOrigin) item.fileOrigin = meta.fileOrigin;
     if (role === 'assistant' && meta?.pendingTodoId) item.pendingTodoId = meta.pendingTodoId;
     if (role === 'user' && Number.isSafeInteger(meta?.textLength)) {
