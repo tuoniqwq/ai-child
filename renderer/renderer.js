@@ -359,6 +359,7 @@ function makeBubble(role, content, meta) {
     div.className = 'msg ' + (role === 'user' ? 'me' : 'child');
     div.textContent = content;
     if (meta) setMeta(div, meta);
+    if(role==='assistant')window.addSoundInvite?.(div,content);
   }
   return div;
 }
@@ -1387,7 +1388,8 @@ async function send(textOverride, previousTurn, draw = false, listening = false)
     draft: fromInput ? inputEl.value : null
   };
   const { text, image: imageToSend } = turn;
-  if(fromInput && !draw && !turn.file && !imageToSend && !turn.artworkRef && window.offerWebSound?.(text))return;
+  if(fromInput && !draw && !turn.file && !imageToSend && !turn.artworkRef &&
+     (window.offerWebSound?.(text) || window.offerLocalSound?.(text)))return;
   if (!text && !imageToSend && !turn.file) return;
   if (text.length > 9000) {
     addBubble('note','消息超过 9000 个字符，请分段发送。文字和附件已留在输入区。');
@@ -1472,6 +1474,7 @@ async function send(textOverride, previousTurn, draw = false, listening = false)
     }
     if (!liveBubble.textContent.trim()) liveBubble.textContent = '……';
     if (streamedText.trim()) speak(streamedText);
+    window.addSoundInvite?.(liveBubble,liveBubble.textContent);
     setMeta(liveBubble, `${fmtTime(new Date().toISOString())} · ${provider} · ${((Date.now() - startedAt) / 1000).toFixed(1)}s`
       + (r?.stats?.outputLimit ? ' · 达到输出上限，回复可能没说完' : r?.stats?.unmarkedEnd ? ' · 未收到明确结束标记' : ''));
     scrollBottom();
@@ -1598,6 +1601,27 @@ function clearPendingFile() {
   $('attach-bar').classList.add('hidden');
 }
 
+function showPendingFile(){
+  const f=pendingFile;
+  const recipient=settings.providers.find(p=>p.id===settings.active)?.name || '当前对话服务商';
+  $('attach-info').textContent='《'+f.name+'》 · '+(f.truncated?'节选 ':'')+f.content.length+' 字 · 送出后交给 '+recipient;
+  $('attach-preview').textContent=f.content;
+  $('attach-details').classList.remove('hidden');
+  $('attach-bar').classList.remove('hidden');
+}
+
+function stageSoundDescription(content){
+  if(sendBtn.disabled || readingAttachment || readingImage || pendingFile || pendingImage || pendingArtworkRef ||
+     !$('listen-panel').classList.contains('hidden')){
+    window.alert('请先处理正在发送的消息、附件或倾听草稿，再分享声音。');
+    return false;
+  }
+  pendingFile={name:'声音识别结果（仅文字）',content,route:fileRoute(),soundResult:true};
+  showPendingFile();
+  $('attach-details').open=true;
+  return true;
+}
+
 async function previewAttachment(load) {
   if (readingImage) clearPendingImage();
   const revision = ++attachmentRevision;
@@ -1619,12 +1643,8 @@ async function previewAttachment(load) {
   } finally {
     if (revision === attachmentRevision) {
       readingAttachment = false;
-      if (pendingFile) {
-        const f = pendingFile;
-        $('attach-info').textContent = `《${f.name}》 · ${f.truncated ? '节选 ' : ''}${f.content.length} 字 · 送出后交给 ${settings.providers.find(p=>p.id===settings.active)?.name || '当前对话服务商'}`;
-        $('attach-preview').textContent = f.content;
-        $('attach-details').classList.remove('hidden');
-      } else clearPendingFile();
+      if (pendingFile) showPendingFile();
+      else clearPendingFile();
     }
   }
 }

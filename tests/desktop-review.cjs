@@ -95,7 +95,8 @@ const server=http.createServer((req,res)=>{
         calls.at(-1).provider=id;
         if(id==='other') {res.writeHead(429);res.end('fixture rate limit');return;}
         res.writeHead(200,{'Content-Type':'application/json'});
-        res.end(JSON.stringify({choices:[{message:{content:'这次由'+id+'回复'}}],usage:{total_tokens:123}}));
+        const content=requestText==='我录了一段鸟叫声'?'能让我听听那段录音吗？':'这次由'+id+'回复';
+        res.end(JSON.stringify({choices:[{message:{content}}],usage:{total_tokens:123}}));
         return;
       }
       if (auditMode==='review-110' && typeof requestText==='string' && requestText.startsWith('以下问答仅供审阅')) {
@@ -1234,6 +1235,50 @@ server.listen(0,'127.0.0.1',async()=>{try {
       assert.equal(local.body.messages[0].content[1].type,'input_audio');
       assert.doesNotMatch(JSON.stringify(local.body),/example\.org|纸船/);
       assert.doesNotMatch(JSON.stringify(read('chat-history.json')),/模拟的鸟叫声|input_audio/);
+      await js("$('sound-chat').click();true");
+      assert.equal(await js("$('attach-preview').textContent"),'模拟的鸟叫声');
+      await js("$('attach-cancel').click();true");
+      const beforeInvite=calls.length;
+      assert.equal(await js("window.offerLocalSound('先别听这段录音')"),false);
+      assert.equal(await js("window.offerLocalSound('你想听一段录音吗？')"),false);
+      assert.equal(await js("window.offerLocalSound('孩子，我给你听个声音')"),true);
+      await js("$('sound-close').click();true");
+      assert.equal(await js("!!makeBubble('assistant','我想听听你的故事。').querySelector('.sound-invite')"),false);
+      assert.equal(await js("makeBubble('assistant','我不想听这段录音。').querySelector('.sound-invite')"),null);
+      await js("$('input').value='帮我听听这段录音';send()");
+      assert.ok(await js("!$('sound-modal').classList.contains('hidden') && !$('sound-pick').disabled"));
+      assert.equal(calls.length,beforeInvite);
+      await js("$('sound-close').click();$('input').value='我录了一段鸟叫声';send()");
+      assert.equal(await js("!!messagesEl.lastElementChild.querySelector('.sound-invite')"),true);
+      assert.equal(await js("$('sound-modal').classList.contains('hidden')"),true);
+      const beforePick=calls.length;
+      await js("messagesEl.lastElementChild.querySelector('.sound-invite').click();true");
+      const loadFile=bytes=>js("(()=>{const input=$('sound-file'),d=new DataTransfer();d.items.add(new File([Uint8Array.from(atob("+JSON.stringify(bytes.toString('base64'))+"),ch=>ch.charCodeAt(0))],'私密文件名.wav',{type:'audio/wav'}));input.files=d.files;return input.onchange()})()");
+      await loadFile(Buffer.from('broken'));
+      assert.match(await js("$('sound-status').textContent"),/没能读取/);
+      const wav=mod('system-sound').waveform(new Int16Array(128000).fill(42));
+      await loadFile(wav);
+      assert.match(await js("$('sound-status').textContent"),/本机文件.*8.0 秒/);
+      assert.equal(calls.length,beforePick);
+      dialog.showMessageBox=async()=>({response:1});
+      await js("$('sound-share').onclick()");
+      assert.equal(calls.length,beforePick);
+      dialog.showMessageBox=async(_win,options)=>{question=options;return {response:0};};
+      await js("$('sound-share').onclick()");
+      assert.match(question.title,/本机音频文件/);
+      assert.doesNotMatch(JSON.stringify(calls.at(-1)),/私密文件名/);
+      assert.equal(calls.length,beforePick+1);
+      assert.equal(await js("$('sound-result').hidden"),false);
+      await js("$('sound-chat').click();true");
+      assert.ok(await js("$('attach-details').open && $('attach-preview').textContent==='模拟的鸟叫声'"));
+      assert.equal(calls.length,beforePick+1);
+      assert.doesNotMatch(JSON.stringify(read('chat-history.json')),/模拟的鸟叫声/);
+      await js("send()");
+      assert.equal(calls.length,beforePick+2);
+      assert.match(JSON.stringify(lastRequest),/模拟的鸟叫声/);
+      assert.match(JSON.stringify(lastRequest),/你没有收到原音/);
+      assert.doesNotMatch(JSON.stringify(lastRequest),/私密文件名|input_audio/);
+      assert.doesNotMatch(JSON.stringify(read('chat-history.json')),/私密文件名|input_audio/);
     } finally {mod('web').fetchLimited=fetch;}
     await js("$('sound-close').click();$('btn-settings').click();$('set-image-provider').value='other';document.querySelector('.provider-card[data-id=other] .p-del').click();true");
     assert.equal(await js("$('set-image-provider').value"),'other');

@@ -277,6 +277,7 @@ footer {
 #set-pixel-provider { max-width:65%; }
 #sound-status { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.6; }
 #sound-modal button:disabled { opacity:.5; cursor:default; }
+.msg .sound-invite { display:block; margin-top:8px; }
 @media (max-width: 400px) {
   footer { padding: 5px 10px 10px; }
   .chat-tools { gap: 1px; }

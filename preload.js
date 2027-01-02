@@ -25,7 +25,7 @@ contextBridge.exposeInMainWorld('child', {
     return status;
   },
   soundLevel: level => ipcRenderer.invoke('sound-level',level),
-  soundClip: (samples,id) => ipcRenderer.invoke('sound-clip',samples,id),
+  soundClip: (samples,id,fromFile) => ipcRenderer.invoke('sound-clip',samples,id,fromFile),
   webSound: url => ipcRenderer.invoke('web-sound',url),
   cancelWebSound: () => ipcRenderer.invoke('web-sound-cancel'),
   setName: (name) => ipcRenderer.invoke('set-name', name),

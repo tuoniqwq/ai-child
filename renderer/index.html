@@ -334,6 +334,11 @@
   <div id="sound-modal" class="modal hidden" role="dialog" aria-labelledby="sound-title">
     <div class="modal-box">
       <h2 id="sound-title">声音</h2>
+      <div class="sound-row">
+        <input type="file" id="sound-file" accept=".mp3,.wav,audio/mpeg,audio/wav" hidden>
+        <button class="mini" id="sound-pick">选择本机音频…</button>
+        <span class="hint">MP3 / WAV · 最多前 8 秒</span>
+      </div>
       <h3>电脑播放</h3>
       <p class="hint">开启后持续在本机测量播放音量，聊天和主动消息只会带上音量等级。不用麦克风，不保存录音。隐藏到托盘仍会测量，退出程序即关闭。</p>
       <div class="sound-row">
@@ -358,6 +363,10 @@
         <button class="mini" id="sound-clear" disabled>丢弃</button>
       </div>
       <p id="sound-status" role="status"></p>
+      <div id="sound-result" hidden>
+        <button class="mini" id="sound-chat">把文字带到聊天</button>
+        <p class="hint">先放入附件预览。点「发送给它」才会把识别文字交给对话服务，文字会保存在聊天记录里。原音频和文件名不随聊天发送。</p>
+      </div>
       <div class="modal-actions"><button id="sound-close">收起并清空片段</button></div>
     </div>
   </div>
@@ -682,7 +691,7 @@
       <details class="group">
         <summary>听音</summary>
         <div class="field-row">
-          <label for="set-audio-mode">电脑和网站声音</label>
+          <label for="set-audio-mode">录音、文件和网站音频</label>
           <select id="set-audio-mode">
             <option value="chat">当前对话模型</option>
             <option value="midasheng">本机 MiDashengLM-0.6B</option>

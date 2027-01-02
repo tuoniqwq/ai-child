@@ -6,6 +6,20 @@ const {Brain}=require('../core/brain');
 const {hearClip}=require('../core/system-sound');
 const samples=new Int16Array(128000).fill(100);
 const model='backbone-bf16.gguf';
+test('听音邀请由孩子选择，安静时和无关话题不额外提示',t=>{
+  const {s}=fixture(t);
+  const {soundHint}=require('../core/system-sound');
+  const {capabilityLines}=require('../core/capabilities');
+  const now=new Date();
+  const hints=text=>capabilityLines(s,now,{text}).join('\n');
+  assert.match(hints('我录了一段雨声'),/MP3\/WAV.*另发文字/);
+  assert.match(hints('我录了一段雨声'),/也可以不听/);
+  assert.doesNotMatch(hints('今天吃过饭了吗'),/MP3|能不能听/);
+  s.soundLevel={level:'安静',at:+now};
+  assert.doesNotMatch(soundHint(s,now),/好奇/);
+  s.soundLevel.level='较响';
+  assert.match(soundHint(s,now),/也可以不问.*拒绝/);
+});
 const models=()=>Response.json({data:[{id:model}]});
 const answer=(text,finish_reason='stop')=>Response.json({choices:[{message:{content:text},finish_reason}]});
 

@@ -328,11 +328,11 @@ function createChatInput({
     const action=plan && !plan.attachment && !plan.drawing && !plan.web && !plan.timed ? suggestion : null;
     const attachmentText = attachmentExcerpt(attachment);
     if (!localReply && !action && !timed && !artwork && (clean || attachmentText || visionOn) && !brain.hasUsable()) throw new Error('还没有可用的服务商：请先打开设置，添加一家并填写钥匙');
-    return { attachmentText, localReply, localProvider, timed, plan, decision, action, capabilityQuestion, view,
+    return { attachmentText, soundResult:attachment?.soundResult===true, localReply, localProvider, timed, plan, decision, action, capabilityQuestion, view,
       intentSettings:suggestion.settings, directDraw, hasAttachment:!!attachment, drawText:pair?.draw };
   }
 
-  async function recordInput({ original }, { ref, decoded, privateAttachment, cancelDraw, fileReply, artwork, localOnly }, attachmentText) {
+  async function recordInput({ original }, { ref, decoded, privateAttachment, cancelDraw, fileReply, artwork, localOnly, attachment }, attachmentText) {
     // 它要看的图先落盘（聊天记录只留路径，绝不留 base64）
     let inputImage = ref;
     if (decoded && !privateAttachment) {
@@ -341,7 +341,8 @@ function createChatInput({
         inputImage = saved.rel;
       } catch (e) { throw new Error('图片保存失败：' + e.message); }
     }
-    const textForHistory = attachmentText ? (original || '请读一下这个文件。') + '\n\n' + attachmentText : original || '（给你看一张图）';
+    const defaultRequest=attachment?.soundResult===true?'（分享了一段声音的识别文字）':'请读一下这个文件。';
+    const textForHistory = attachmentText ? (original || defaultRequest) + '\n\n' + attachmentText : original || '（给你看一张图）';
     // 留住这条消息的引用：发送失败时按引用把它摘掉，比"看最后一条内容对不对"可靠
     const before = store._chatInteraction();
     const previousInteraction = before.lastInteraction;
